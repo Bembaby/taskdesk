@@ -244,20 +244,20 @@ export const SETUP_ITEMS: SetupItem[] = [
   {
     id: 'mail',
     title: 'Mail and calendar',
-    about: 'Gmail and Google Calendar or Microsoft 365 for the agents. On a server at the level “Asks you”: the sign-in lives only on your phone, and each task asks you there once.',
+    about: 'Gmail and Google Calendar or Microsoft 365 for the agents. Its sign-in stays on the server; set it to “Asks you” and each task asks you on your phone first.',
     optional: true,
     manual: {
       open: 'connectors',
       label: 'Open connectors',
       steps: [
-        'Server with the phone sign-in set up (the phone app then shows Add Google and Add Microsoft): phone app › Settings › Protected › Connectors that ask you › Add Google (or Add Microsoft). Pick read only or with writing.',
-        'Or an open connector: taskdesk search google (or ms365), then taskdesk add <name>, and sign in.',
+        'Connectors › Google (or Microsoft 365) › Connect, and sign in.',
+        'On a server: its level “Asks you” if each task should ask you first.',
       ],
     },
     agent: {
-      how: 'Ask which mail and calendar the person uses (Google or Microsoft, which addresses). Connectors at the level "Asks you" (code name protected) when `GET /api/me` says `caps.vault: true` (this server has a Google or Microsoft sign-in set up for them) and the phone is paired: then recommend them (the sign-in stays in the phone Keychain, each task asks once with fingerprint or face, read only or with writing): the person adds the account in the phone app under Settings › Protected › Connectors that ask you › Add Google (or Add Microsoft); it then shows in Connectors as a Google or Microsoft connector at "Asks you"; nothing to install here. When `caps.vault` is false (or `GET /api/logins` shows `vaultClients.google.configured` is false on a self-hosted server) and the phone is paired: if an admin wants Google accounts that ask you, guide them through creating their own Google iOS OAuth client (for `vaultClients.google.bundleId`) in Google Cloud Console and save it with `POST /api/logins/vault-client` (no restart needed), then add the account on the phone under Settings › Protected; otherwise the phone app shows no Add button there, so do not tell them to add such an account yet. Else (a Mac, no phone, or they want it always on): an open connector through the kit (`taskdesk search google` / `ms365`, `taskdesk add <name> --account <a>`), sign-in in the browser.',
-      you: 'Sign in to the mail account (in the phone app for one that asks you)',
-      check: '`GET /api/setup-items`: mail done (a Google or Microsoft connector, also one that asks you); one read-only call (list the calendars) works',
+      how: 'Ask which mail and calendar the person uses (Google or Microsoft, which addresses). Add each as a connector through the kit (`taskdesk search google` / `ms365`, `taskdesk add <name> --account <a>`); the person signs in (Google in the browser, Microsoft with a device code). Every sign-in stays on the server. On a shared server ask whether each task should ask first: then the person sets its level to "Asks you" in Connectors (only the person sets a level, never you). "Asks you" protects it against agents, not against root on the server.',
+      you: 'Sign in to the mail account, and pick its level',
+      check: '`GET /api/setup-items`: mail done (a Google or Microsoft connector); one read-only call (list the calendars) works',
     },
   },
   {

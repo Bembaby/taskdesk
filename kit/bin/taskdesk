@@ -4,7 +4,6 @@ import fs from 'node:fs'
 import crypto from 'node:crypto'
 import path from 'node:path'
 import { directory, search } from '../lib/catalog.mjs'
-import { protectConnector } from '../lib/protected.mjs'
 import { addConnector, annotate, renameConnector, applyAll, blockers, describe, loadConnectors, printHeaders, removeConnector, runServer, secretsOf } from '../lib/connectors.mjs'
 import { DEFAULT_SERVICE, checkItem, getItem, listItems, listSecrets, localValues, ownSecret, promptSecret, readValueOrThrow, removeKey, secretBackend, setItem, setLink, setSecret, setSecrets, tidyNow, vaultLink } from '../lib/secrets.mjs'
 import { LINK_NAME, callLink } from '../lib/vaultlink.mjs'
@@ -285,15 +284,15 @@ async function main() {
       return
     }
     case 'protect': {
-      // Protected connectors (lib/protected.mjs): Taskdesk runs `protect add` when the person adds an account on
-      // their iPhone; the sign-in itself stays on the phone.
-      const [sub, provider] = positional()
-      if (sub === 'add') {
-        const c = protectConnector({ provider, name: opt('--name'), email: opt('--email') })
-        return console.log(JSON.stringify(c))
+      // Phone-held accounts (lib/protected.mjs, until PHONE_ACCOUNTS_UNTIL): no new ones; `move` turns one into the
+      // server's own account connector at "Asks you" (Taskdesk runs it when the person signs it in again).
+      const [sub, name] = positional()
+      if (sub === 'move') {
+        const { moveToServer } = await import('../lib/protected.mjs')
+        return console.log(JSON.stringify(await moveToServer(name)))
       }
       if (sub === 'list') return console.log(JSON.stringify({ connectors: Object.entries(loadConnectors()).filter(([, c]) => c.protected).map(([name, c]) => ({ name, ...c.protected })) }))
-      throw new Error('taskdesk protect add <google|microsoft> --name <name> --email <address> | protect list')
+      throw new Error('taskdesk protect move <name> | protect list')
     }
     case 'level': {
       // A connector's level (lib/connectors.mjs setLevel): free (Fills at once), approval (Asks you) or never (Never

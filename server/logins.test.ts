@@ -127,7 +127,8 @@ test('summarize: groups by how a connector signs in, its keys as secret ids, a m
   );
   assert.deepEqual(by.code.keys, ['taskdesk/CODE_TOKEN']);
   assert.equal(by['home-mail'].email, 'me@home.example');
-  assert.deepEqual(s.broken.map((b) => [b.id, b.reason]), [['connector:chat', 'Key missing: CHAT_TOKEN']]);
+  // A phone-held account (until 2027-06-30) waits for its sign-in again on the server.
+  assert.deepEqual(s.broken.map((b) => [b.id, b.reason]), [['connector:chat', 'Key missing: CHAT_TOKEN'], ['connector:home-mail', 'Sign in again on the server']]);
 });
 
 test('levels: a phone sign-in asks you (or is off), every other connector fills at once (or is off); off needs nobody', () => {
@@ -159,7 +160,8 @@ test('levels: a phone sign-in asks you (or is off), every other connector fills 
   const s = L.summarize(st, []);
   const by = Object.fromEntries(s.connectors.map((c) => [c.name, c.level]));
   assert.deepEqual(by, { 'google-home': 'never', 'microsoft-home': 'approval', bank: 'never', code: 'never' });
-  assert.deepEqual(s.broken, []);
+  // Off needs nobody; the phone-held one still in use waits for its sign-in again on the server.
+  assert.deepEqual(s.broken.map((b) => [b.id, b.reason]), [['connector:microsoft-home', 'Sign in again on the server']]);
 });
 
 test('summarize: a Google account the kit keeps is broken when signed out, with "Sign in again" and its end', () => {
@@ -178,15 +180,16 @@ test('summarize: a Google account the kit keeps is broken when signed out, with 
     s.connectors.map((c) => [c.name, c.state, c.canLogin, c.group, c.expiresAt ?? null]),
     [
       ['google-new', 'needs-login', true, 'account', null],
+      ['google-phone', 'needs-login', true, 'protected', null],
       ['google-work', 'needs-login', true, 'account', '2026-12-09T00:56:00.000Z'],
       ['google-home', 'ok', true, 'account', '2026-12-09T00:56:00.000Z'],
-      ['google-phone', 'ok', false, 'protected', null],
     ],
   );
   assert.deepEqual(
     s.broken.map((b) => [b.id, b.reason]),
     [
       ['connector:google-new', 'Not signed in'],
+      ['connector:google-phone', 'Sign in again on the server'],
       ['connector:google-work', 'Sign-in ended (7 days)'],
     ],
   );

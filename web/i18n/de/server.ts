@@ -136,6 +136,7 @@ export const DE_SERVER: Record<string, string> = {
   'Access to {what} ended: {name} is no longer on the team': 'Zugriff auf {what} beendet: {name} ist nicht mehr im Team',
   'Access to {what} ended: set to Never for agents': 'Zugriff auf {what} beendet: auf „Nie für Agenten“ gestellt',
   'Access to {what} ended: its level changed': 'Zugriff auf {what} beendet: seine Stufe wurde geändert',
+  'Access to {what} ended: signed in again on the server': 'Zugriff auf {what} beendet: auf dem Server neu angemeldet',
   'Request for {what} closed': 'Anfrage für {what} geschlossen',
   'Request for {what} closed with the task': 'Anfrage für {what} mit der Aufgabe geschlossen',
   'Request for {what} closed: the computer is no longer paired': 'Anfrage für {what} geschlossen: der Computer ist nicht mehr gekoppelt',

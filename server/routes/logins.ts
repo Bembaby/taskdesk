@@ -8,13 +8,17 @@
 //   POST /api/logins/finish     { name, url } → { ok, error? }: the desktop app hands over what its listener got
 //   POST /api/logins/check      { connector } | { service, name } → the check, and the page again
 //   POST /api/logins/secret       { service, name, value } → stores it (value on the kit's stdin), checks it
-//   POST /api/logins/vault-client { provider, clientId? } → admin sets or clears the server's protected-account OAuth client
+//   POST /api/logins/device       { name } → { terminalId }: a Microsoft account's sign-in (a device code) in an app
+//                               terminal as the person (`taskdesk login <name>`)
+//   A Google or Microsoft account whose sign-in an older Taskdesk kept on the phone (until PHONE_ACCOUNTS_UNTIL in
+//   vault.ts): its login (Google) or device (Microsoft) first moves it to the server's own connector under the same
+//   name and address, at "Asks you" (`moveToServer`), then signs that one in. The person only, never an agent.
 //   POST /api/logins/level        { name, level } → a connector's level (free, approval, never; levelOf in logins.ts says
 //                               which it can have: every connector all three, one whose sign-in is on the phone not
 //                               free); the person only, never an agent: an agent must not turn a connector back on or
 //                               lower its level
 // Single-user Taskdesk has no per-person kit: { available: false }.
-import { actingPerson, isAdmin } from '../authz.ts';
+import { actingPerson, personHome, trackTerminal } from '../authz.ts';
 import type http from 'node:http';
 import type { Router } from './router.ts';
 import { json, readBody, route } from './router.ts';
@@ -27,7 +31,8 @@ import { forgetPersonServers } from '../mcp.ts';
 import { noSigninHost, noteWebReturn, openAddress, publicHost, signinRedirect } from './connectors.ts';
 import { signinReturnOrigin, signinReturnStatus, startLink } from '../signinreturn.ts';
 import { googleTicket } from '../googlesignin.ts';
-import { setAccountLevel, setKitAsk, setVaultClient, vaultClientsState } from '../vault.ts';
+import { movedToServer, setAccountLevel, setKitAsk } from '../vault.ts';
+import { openTerminal } from '../terminal.ts';
 
 function me(ctx: Ctx): Person | null {
   if (!isMultiplayer()) return null;
@@ -37,10 +42,21 @@ const fail = (res: http.ServerResponse, e: unknown) => json(res, e instanceof Ki
 const page = async (p: Person, ctx: Ctx) => ({
   available: true,
   ...(await refreshLogins(p, { notify: false })),
-  vaultClients: { canEdit: isAdmin(ctx), ...vaultClientsState() },
   // The server's own sign-in address and whether anything outside the server reached it yet (signinreturn.ts).
   signinAddress: signinReturnStatus(),
 });
+
+/**
+ * A phone-held account to the server's own connector: the kit makes it under the same name and address at "Asks you"
+ * (`taskdesk protect move`), the phone account goes and its grants end (vault.ts `movedToServer`), sessions read the
+ * connectors again. Returns its row now (an account connector waiting for its sign-in).
+ */
+async function moveToServer(p: Person, name: string) {
+  await kitText(p, ['protect', 'move', name]);
+  movedToServer(p.id, name);
+  forgetPersonServers(p.id);
+  return (await refreshLogins(p, { notify: false })).connectors.find((c) => c.name === name);
+}
 
 export function register(router: Router) {
   router.add(async (ctx, req, res, url) => {
@@ -66,9 +82,16 @@ export function register(router: Router) {
       if (what === 'login' && method === 'POST') {
         const body = await readBody(req);
         const name = String(body.name ?? '');
+        let row = (lastLogins(p.id) ?? (await refreshLogins(p, { notify: false }))).connectors.find((c) => c.name === name);
+        // A phone-held account: "Sign in again on the server" (from any device) moves it first. Microsoft then signs in
+        // with a code in a terminal (POST /api/logins/device), which only the computer's app shows.
+        if (row?.group === 'protected') {
+          if (ctx.actor.kind === 'agent' || ctx.via) return json(res, 403, { error: 'Only the person signs an account in again on the server, in Taskdesk › Connectors.' });
+          if (row.provider === 'microsoft') return json(res, 409, { error: 'A Microsoft account signs in on the server with a code: open Taskdesk › Connectors on your computer and click “Sign in again on the server”.' });
+          row = await moveToServer(p, name);
+        }
         // A Google account the kit keeps (googlesignin.ts): the server signs in itself in the person's browser; the
         // sign-in's own redirect (localhost) is out of reach for a phone.
-        const row = (lastLogins(p.id) ?? (await refreshLogins(p, { notify: false }))).connectors.find((c) => c.name === name);
         if (row?.group === 'account' && row.canLogin && row.email) {
           // The server's own sign-in address first (every device opens it), through its start link (bound to the
           // browser); else the public name, where the person's identity binds it.
@@ -141,15 +164,17 @@ export function register(router: Router) {
         forgetPersonServers(p.id);
         return json(res, 200, { ok: true, ...(await page(p, ctx)) });
       }
-      if (what === 'vault-client' && method === 'POST') {
-        if (!isAdmin(ctx)) return json(res, 403, { error: 'Only an admin can change the server OAuth client.' });
+      // A Microsoft account's sign-in on the server: a device code in an app terminal, as the person.
+      if (what === 'device' && method === 'POST') {
+        if (ctx.actor.kind === 'agent' || ctx.via) return json(res, 403, { error: 'The sign-in is the person’s own: put `taskdesk login <name>` on a card instead.' });
         const body = await readBody(req);
-        try {
-          setVaultClient(body.provider, body.clientId ?? null);
-        } catch (e) {
-          return json(res, 400, { error: e instanceof Error ? e.message : String(e) });
-        }
-        return json(res, 200, { ok: true, ...(await page(p, ctx)) });
+        const name = String(body.name ?? '');
+        let row = (await refreshLogins(p, { notify: false })).connectors.find((c) => c.name === name);
+        if (row?.group === 'protected') row = await moveToServer(p, name);
+        if (!row || row.group !== 'account' || !/^[a-z0-9][a-z0-9._-]{0,79}$/i.test(name)) return json(res, 404, { error: 'No such account connector.' });
+        const id = openTerminal({ cwd: personHome(p), command: `taskdesk login ${name}`, onExit: () => void refreshLogins(p, { notify: false }).catch(() => {}) });
+        trackTerminal(id, ctx.person);
+        return json(res, 200, { terminalId: id });
       }
     } catch (e) {
       return fail(res, e);

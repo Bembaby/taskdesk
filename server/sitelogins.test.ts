@@ -660,7 +660,7 @@ test("the app's approval card lists every kind of a task's approval: logins and 
   const vault = await import('./vault.ts');
   const sms = await import('./smscode.ts');
   const login = sl.requestLogin({ person: 'alice', taskId: 'card-t', taskTitle: 'Card check', reason: 'sign in', site: 'mybank.de', host: 'banking.mybank.de', vaults: ['privat-auf-anfrage'], item: { vault: 'privat-auf-anfrage', id: ids.bank, title: 'Bank' } }).grant;
-  const acc = vault.addAccount('alice', 'google', 'alice@example.com');
+  const acc = vault._addAccount('alice', 'google', 'alice@example.com');
   const prot = vault.request({ person: 'alice', taskId: 'card-t', taskTitle: 'Card check', account: acc, reason: 'read mails' });
   const code = sms.requestSms({ person: 'alice', taskId: 'card-t', taskTitle: 'Card check', reason: 'bank TAN', site: 'mybank.de', host: 'banking.mybank.de' }).req;
   const req = _openRequests('alice').find((r) => r.id === login.id)!;

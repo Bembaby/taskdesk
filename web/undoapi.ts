@@ -190,7 +190,7 @@ export const UNDO_TABLE: Record<string, Entry> = {
   deleteKey: { what: () => t("Deleted a key"), why: SECRET },
   replaceSecret: { what: () => t("Replaced a key"), why: SECRET },
   loginAgain: { what: () => t("Signed in again"), why: SECRET },
-  setVaultClient: { what: (a) => (a[1] ? t("Saved the server's Google client") : t("Removed the server's Google client")), why: SECURITY },
+  loginDevice: { what: () => t("Signed in again"), why: SECRET },
   setConnectorLevel: { what: () => t("Changed a connector's level"), why: () => t("Set it again in Connectors.") },
   // The GitHub App of the sign-in: a change drops the old app's token, so going back needs a new sign-in too.
   setGithubApp: { what: () => t("Changed the GitHub App"), why: () => t("Set the other app again in Settings › Connectors › GitHub and sign in again.") },

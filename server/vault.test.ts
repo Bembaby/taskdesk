@@ -14,19 +14,18 @@ const TOKEN = 'eyJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiJ9.fake-access-token';
 
 function fresh(write = false) {
   v._reset();
-  return v.addAccount('alice', 'microsoft', 'Someone@Live.de', { write }); // private-scan: allow sample consumer-mail address
+  return v._addAccount('alice', 'microsoft', 'Someone@Live.de', { write }); // private-scan: allow sample consumer-mail address
 }
 
 test('accounts: one per address, each with its own connector name', () => {
   const a = fresh();
   assert.equal(a.email, 'someone@live.de'); // private-scan: allow sample consumer-mail address
   assert.equal(a.connector, 'microsoft-someone');
-  assert.equal(v.addAccount('alice', 'microsoft', 'someone@live.de', { write: true }).id, a.id); // private-scan: allow sample consumer-mail address
+  assert.equal(v._addAccount('alice', 'microsoft', 'someone@live.de', { write: true }).id, a.id); // private-scan: allow sample consumer-mail address
   assert.equal(v.findAccount('alice', 'someone@live.de')?.write, true); // private-scan: allow sample consumer-mail address
-  assert.equal(v.addAccount('alice', 'google', 'me@acme.example').connector, 'google-acme');
-  assert.equal(v.addAccount('alice', 'google', 'x@gmail.com', { label: 'Privat' }).connector, 'google-privat'); // private-scan: allow sample consumer-mail address
-  assert.equal(v.connectorName('google', 'a@b.example', undefined, ['google-b']), 'google-b-2');
-  assert.throws(() => v.addAccount('alice', 'yahoo', 'x@y.z'));
+  assert.equal(v._addAccount('alice', 'google', 'me@acme.example').connector, 'google-acme');
+  assert.equal(v._addAccount('alice', 'google', 'x@gmail.com', { label: 'Privat' }).connector, 'google-privat'); // private-scan: allow sample consumer-mail address
+  assert.throws(() => v._addAccount('alice', 'yahoo', 'x@y.z'));
   assert.equal(v.accountOfConnector('alice', 'google-acme')?.email, 'me@acme.example');
   assert.equal(v.accountOfConnector('bob', 'google-acme'), undefined);
 });
@@ -177,7 +176,7 @@ test('calls from before connectors come out in the new form (tool, ok/error)', a
 test('approve exists only on the phone listener, not in the app API allowlist', async () => {
   assert.equal(allowed('POST', ['api', 'vault', 'grants', 'x', 'approve']), false);
   v._reset();
-  const g = v.request({ person: '', taskId: 't1', taskTitle: 'x', account: v.addAccount('', 'microsoft', 'a@b.example'), reason: 'read one mail' });
+  const g = v.request({ person: '', taskId: 't1', taskTitle: 'x', account: v._addAccount('', 'microsoft', 'a@b.example'), reason: 'read one mail' });
   const res = await new Promise<{ status: number; body: string }>((resolve) => {
     const srv = http.createServer((req, r) => vaultRoute({ person: null, actor: { kind: 'system' } }, req, r, 'POST', ['api', 'vault', 'grants', g.id, 'approve']));
     srv.listen(0, '127.0.0.1', () => {
@@ -221,7 +220,7 @@ test('a failed approval on the phone ends the request with why (not denied); Try
   assert.equal(allowed('POST', ['api', 'vault', 'grants', 'x', 'fail']), false);
   assert.equal(allowed('POST', ['api', 'vault', 'logins', 'x', 'fail']), false);
   v._reset();
-  const g = v.request({ person: '', taskId: 't1', taskTitle: 'x', account: v.addAccount('', 'microsoft', 'a@b.example'), reason: 'read one mail' });
+  const g = v.request({ person: '', taskId: 't1', taskTitle: 'x', account: v._addAccount('', 'microsoft', 'a@b.example'), reason: 'read one mail' });
   const waiting = v.waitFor(g.id, 5000);
   const res = await phonePost(['api', 'vault', 'grants', g.id, 'fail'], { error: 'invalid_grant: AADSTS70008 the refresh token has expired' });
   assert.equal(res.status, 200);
@@ -254,7 +253,7 @@ test('toolMode: Apps Script and Gmail filter tools of Google need writing, also 
   assert.equal(toolMode({ provider: 'microsoft' }, 'list-mail-rules', true), 'read');
 });
 
-test('setVaultClient: admin-saved Google/Microsoft client IDs persist, validate, and follow env > saved > cloud', async () => {
+test('a client an admin saved before still mints for phone-held accounts (env > saved > cloud); nothing saves a new one', async () => {
   v._reset();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gclient-saved-'));
   const cloudId = '100-cloud.apps.googleusercontent.com';
@@ -263,39 +262,17 @@ test('setVaultClient: admin-saved Google/Microsoft client IDs persist, validate,
   fs.writeFileSync(path.join(dir, 'google.json'), JSON.stringify({ phone: cloudId }));
   const noCloud = { TASKDESK_OAUTH_DIR: path.join(dir, 'nope'), TASKDESK_APNS_TOPIC: 'com.example.ios' };
   const withCloud = { TASKDESK_OAUTH_DIR: dir, TASKDESK_APNS_TOPIC: 'com.example.ios' };
-
-  assert.equal(v.vaultClientsState(noCloud).google.configured, false);
-  assert.equal(v.vaultClientsState(noCloud).google.source, null);
-  assert.equal(v.vaultClientsState(noCloud).google.bundleId, 'com.example.ios');
-  assert.equal(v.vaultClientsState(withCloud).google.source, 'cloud');
-
-  // Validation rejects secrets and garbage.
-  assert.throws(() => v.setVaultClient('google', 'GOCSPX-not-a-client-id', noCloud), /\.apps\.googleusercontent\.com/);
-  assert.throws(() => v.setVaultClient('microsoft', 'not a uuid!', noCloud), /Microsoft application/);
-  assert.throws(() => v.setVaultClient('dropbox', 'abc', noCloud), /Unknown provider/);
-
-  // Saving works immediately and beats the Cloud client, while env still wins and off disables.
-  const st = v.setVaultClient('google', `  ${savedId}  `, noCloud);
-  assert.equal(st.google.configured, true);
-  assert.equal(st.google.source, 'saved');
-  assert.equal(st.google.clientId, savedId);
-  assert.equal(v.providers(noCloud)[0]?.clientId, savedId);
-  assert.equal(v.providers(withCloud)[0]?.clientId, savedId);
-  assert.equal(v.providers({ ...withCloud, TASKDESK_VAULT_GOOGLE_CLIENT_ID: envId })[0]?.clientId, envId);
-  assert.equal(v.vaultClientsState({ ...withCloud, TASKDESK_VAULT_GOOGLE_CLIENT_ID: envId }).google.source, 'env');
-  assert.deepEqual(v.providers({ ...noCloud, TASKDESK_VAULT_GOOGLE_CLIENT_ID: 'off' }), []);
-  assert.equal(v.vaultClientsState({ ...noCloud, TASKDESK_VAULT_GOOGLE_CLIENT_ID: 'off' }).google.source, 'off');
-
-  // Persists on disk across a reload.
-  const again = await import(`./vault.ts?clients=${Date.now()}`);
-  assert.equal(again.vaultClientsState(noCloud).google.clientId, savedId);
-  assert.equal(again.providers(noCloud)[0]?.clientId, savedId);
-
-  // Clearing removes it cleanly.
-  const cleared = v.setVaultClient('google', '', noCloud);
-  assert.equal(cleared.google.configured, false);
-  assert.equal(cleared.google.source, null);
   assert.deepEqual(v.providers(noCloud), []);
+  assert.equal(v.providers(withCloud)[0]?.clientId, cloudId);
+  // vault.json from before (an admin's saved client): read after a restart, beats the Cloud's, env still wins.
+  fs.writeFileSync(v._file, JSON.stringify({ accounts: {}, grants: [], clients: { google: savedId } }));
+  const again = await import(`./vault.ts?clients=${Date.now()}`);
+  assert.equal(again.providers(noCloud)[0]?.clientId, savedId);
+  assert.equal(again.providers(withCloud)[0]?.clientId, savedId);
+  assert.equal(again.providers({ ...withCloud, TASKDESK_VAULT_GOOGLE_CLIENT_ID: envId })[0]?.clientId, envId);
+  assert.deepEqual(again.providers({ ...noCloud, TASKDESK_VAULT_GOOGLE_CLIENT_ID: 'off' }), []);
+  assert.equal('setVaultClient' in again, false, 'no way to save a new one');
+  fs.rmSync(v._file, { force: true });
 });
 
 test('level: "Never for agents" ends open requests and accesses and takes the connector from tasks; "Asks you" brings it back', async () => {
@@ -366,7 +343,7 @@ test('"Asks you" for a kit connector: an account of its own, an approval without
   assert.throws(() => v.approve('alice', late.id, undefined, undefined), /expired already/);
   // A protected account with the same connector name wins (no second row).
   v.setKitAsk('alice', 'microsoft-someone', true);
-  v.addAccount('alice', 'microsoft', 'someone@live.de'); // private-scan: allow sample consumer-mail address
+  v._addAccount('alice', 'microsoft', 'someone@live.de'); // private-scan: allow sample consumer-mail address
   assert.deepEqual(v.allAccountsOf('alice').map((a) => a.kind ?? a.provider), ['microsoft']);
 });
 

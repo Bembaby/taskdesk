@@ -1066,7 +1066,8 @@ const rawApi = {
   loginAgain: (name: string, redirect?: string) => call<{ url: string; expiresAt?: string; loopback?: boolean }>('POST', '/api/logins/login', { name, ...(redirect ? { redirect } : {}) }),
   checkLogin: (target: { connector: string } | { service: string; name: string }) => call<LoginsPage & { result: { ok: boolean | null; error?: string; detail?: string } }>('POST', '/api/logins/check', target),
   replaceSecret: (service: string, name: string, value: string) => call<LoginsPage & { ok: boolean; result?: { ok: boolean | null; detail: string } }>('POST', '/api/logins/secret', { service, name, value }),
-  setVaultClient: (provider: 'google' | 'microsoft', clientId: string | null) => call<LoginsPage & { ok: boolean }>('POST', '/api/logins/vault-client', { provider, clientId }),
+  /** A Microsoft account's sign-in on the server: a device code in an app terminal (a phone-held one moves first). */
+  loginDevice: (name: string) => call<{ terminalId: string }>('POST', '/api/logins/device', { name }),
   setConnectorLevel: (name: string, level: ConnectorLevel) => call<LoginsPage & { ok: boolean }>('POST', '/api/logins/level', { name, level }),
   // Multiplayer: Claude accounts with owners and sharing.
   teamAccounts: (refresh = false) => list<TeamAccount>(refresh ? '/api/accounts?refresh=1' : '/api/accounts', 'account list'),
@@ -1147,9 +1148,7 @@ export type SecretsPage = { secrets: SecretRow[]; vaults: { slug: string; name: 
 /** `secrets`: the Secrets page's own "Needs you"; `total`: the shared count, a connector's missing key once. */
 export type SecretsNeeds = { secrets: number; connectors: number; total: number };
 export type LoginSecret = { service: string; name: string; level?: SecretLevel; updatedAt?: string; checkable?: boolean; check?: { ok: boolean | null; at: string; detail?: string } };
-export type VaultClientInfo = { configured: boolean; source: 'env' | 'saved' | 'cloud' | 'off' | null; clientId?: string; bundleId: string };
-export type VaultClients = { canEdit: boolean; google: VaultClientInfo; microsoft: VaultClientInfo };
-export type LoginsPage = { available: boolean; connectors: LoginConnector[]; secrets: LoginSecret[]; broken: { kind: 'connector' | 'secret'; id: string; name: string; reason: string }[]; at?: string; vaultClients?: VaultClients; signinAddress?: { url: string | null; reachedAt: number | null; problem: string | null } };
+export type LoginsPage = { available: boolean; connectors: LoginConnector[]; secrets: LoginSecret[]; broken: { kind: 'connector' | 'secret'; id: string; name: string; reason: string }[]; at?: string; signinAddress?: { url: string | null; reachedAt: number | null; problem: string | null } };
 export type UsageShare = { id: string; label: string; cost: number; share: number; calls: number };
 /** Update channels (server/serverupdate.ts `Channel`): releases, betas and releases, every merge. */
 export type UpdateChannel = 'stable' | 'beta' | 'edge';

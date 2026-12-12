@@ -219,35 +219,6 @@ class VaultModel(private val app: Application, private val scope: CoroutineScope
 
     // Protected connectors
 
-    /** Sign in once at the provider; the refresh token stays here (behind the approval), Taskdesk gets provider + address. */
-    fun addAccount(p: VaultProvider, write: Boolean, label: String) {
-        val a = api ?: return
-        busy.value = p.id
-        scope.launch {
-            try {
-                val verifier = OAuth.verifier()
-                val scope = p.signIn?.get(if (write) "write" else "read") ?: p.signInScope
-                val code = OAuth.authorize(app, p, scope, verifier)
-                val t = OAuth.token(p, mapOf("grant_type" to "authorization_code", "code" to code, "redirect_uri" to p.redirectUri, "code_verifier" to verifier, "scope" to scope))
-                // A read-only account must stay read-only: the provider may hand out what the account granted before.
-                if (!write && !OAuth.onlyReads(p.id, t.scope)) throw IllegalStateException(OAuth.moreThanRead(p))
-                val refresh = t.refresh_token ?: throw IllegalStateException(tr("The provider gave no lasting sign-in (refresh token)."))
-                val email = t.email ?: throw IllegalStateException(tr("The provider did not say which address this is."))
-                val acc = json.decodeFromString(Added.serializer(), a.call("/api/vault/accounts", "POST", mapOf("provider" to p.id, "email" to email, "write" to write, "label" to label), long = true)).account
-                Auth.confirm(tr("Keep the sign-in on this phone"), tr("{name}: tasks ask here before they use it", "name" to (acc.connector ?: acc.email)))
-                SecretStore.save(app, acc.secretName, refresh)
-                note.value = Note(true, tr("{name} is ready. Tasks ask here before they use it.", "name" to (acc.connector ?: acc.email)))
-            } catch (_: Cancelled) {
-                note.value = Note(false, tr("Not kept on this phone: remove the account and add it again."))
-            } catch (_: kotlinx.coroutines.TimeoutCancellationException) {
-            } catch (e: Exception) {
-                note.value = Note(false, e.message ?: tr("Failed."))
-            } finally { busy.value = null }
-            load()
-        }
-    }
-
-    @kotlinx.serialization.Serializable private data class Added(val account: VaultAccount)
 
     fun removeAccount(acc: VaultAccount) {
         val a = api ?: return

@@ -75,21 +75,15 @@ as a link). The app then needs neither the Tailscale app nor a VPN.
   forget, only a loopback answer, host names, one shared start, a bounded wait, the background stop after a send),
   `ConnectionRulesTest` (every case of `web/connection.cases.json`, the send keys).
 
-## Connectors that ask you (server setup)
+## Connectors that ask you
 
-Google and Microsoft connectors at the level "Asks you" (Gmail, Calendar or Microsoft 365 whose sign-in lives only on
-the phone; Settings › Protected › Connectors that ask you; code name protected accounts) sign in with OAuth and PKCE
-in the default browser. Android has fixed redirect schemes, so `GET /api/vault?platform=android` gives the app its own:
-
-- Microsoft: `msauth.<package>://auth` (`TASKDESK_ANDROID_PACKAGE`, default `dev.taskdesk.mobile`, or
-  `TASKDESK_VAULT_MICROSOFT_ANDROID_REDIRECT`); add it to the Entra app as a mobile redirect.
-- Google: the reversed id of an iOS-type client (`TASKDESK_VAULT_GOOGLE_ANDROID_CLIENT_ID`, default the iPhone's
-  client; Google's Android client type has no custom-scheme redirect), built into the app with the Gradle property
-  `taskdesk.vault.googleClientId`. Each server and build names its own (Taskdesk Cloud and the Play build use the
-  Cloud's client, which is not in the repository: Google's API terms allow no client in open source projects). A build
-  whose client differs from the server's says so instead of signing in.
-
-The refresh token never leaves the phone; each approval mints one access token for that mode, as on the iPhone.
+Settings › Protected › Connectors that ask you lists the person's connectors at the level "Asks you" and approves their
+requests with the fingerprint or face. Nothing is added there: every connector, Google and Microsoft too, is added in
+Taskdesk › Connectors, and its sign-in stays on the server. A Google or Microsoft account added on the phone earlier
+(its refresh token in the Android Keystore) keeps working until 2027-06-30 (`PHONE_ACCOUNTS_UNTIL`, server/vault.ts):
+each approval still mints one access token for that mode (`vault/OAuth.kt` `token`, `GET /api/vault?platform=android`
+gives the app its client). Its row says "sign in again on the server: Taskdesk › Connectors"; there "Sign in again on
+the server" moves it to the server under the same name, at "Asks you".
 
 ## The demo, push and privacy
 

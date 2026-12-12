@@ -16,7 +16,7 @@ import path from 'node:path';
 import { DATA_DIR, broadcast } from './store.ts';
 import { isMultiplayer, listPeople } from './people.ts';
 import { publicHosts } from './mode.ts';
-import { accountsOf, syncKitAsks, type Account } from './vault.ts';
+import { PHONE_ACCOUNTS_UNTIL, accountsOf, syncKitAsks, type Account } from './vault.ts';
 
 export type ConnectorRow = {
   name: string;
@@ -72,6 +72,9 @@ export type SecretRow = SecretItem;
 export type Broken = { kind: 'connector' | 'secret'; id: string; name: string; reason: string };
 export type Logins = { connectors: ConnectorRow[]; secrets: SecretRow[]; broken: Broken[]; at: string };
 
+/** Why a phone-held account needs the person (its row's line and "Needs you"). */
+export const PHONE_HELD = `Sign in again on the server: its sign-in on your phone works until ${PHONE_ACCOUNTS_UNTIL}`;
+
 export function groupOf(c: { kind: string; keys?: string[]; email?: string; protected?: string }): ConnectorGroup {
   if (c.protected) return 'protected';
   if (c.kind === 'login') return 'login';
@@ -88,18 +91,22 @@ export function summarize(status: GatewayStatus, secrets: SecretItem[], now = ne
       // A Google account whose sign-in the kit keeps here (kit/lib/signin.mjs): not signed in (never, or past its
       // maximum age, when the kit deleted the token) is broken too, and Taskdesk signs it in again (googlesignin.ts).
       const account = c.loginable === true && !c.protected;
-      const state: LoginState = login ? (c.state ?? (c.signedIn ? 'ok' : 'needs-login')) : account && c.signedIn === false ? 'needs-login' : 'ok';
+      // A phone-held account (until PHONE_ACCOUNTS_UNTIL in vault.ts): it still works, but the person signs it in
+      // again on the server (`protect move` keeps its name and "Asks you"). Google's way works from every device, so
+      // "Sign in again" is offered everywhere; Microsoft's (a code in a terminal) in the computer's app.
+      const phone = !!c.protected;
+      const state: LoginState = phone ? 'needs-login' : login ? (c.state ?? (c.signedIn ? 'ok' : 'needs-login')) : account && c.signedIn === false ? 'needs-login' : 'ok';
       return {
         name: c.name,
         kind: c.kind,
         state,
-        ...(c.error ? { error: c.error } : {}),
-        ...(c.errorAt ? { errorAt: c.errorAt } : {}),
+        ...(phone ? { error: PHONE_HELD } : c.error ? { error: c.error } : {}),
+        ...(c.errorAt && !phone ? { errorAt: c.errorAt } : {}),
         ...(c.expiresAt ? { expiresAt: c.expiresAt } : {}),
         ...(c.refreshedAt ? { refreshedAt: c.refreshedAt } : {}),
         ...(account && c.maxAgeDays ? { maxAgeDays: c.maxAgeDays } : {}),
         // An open server (no sign-in needed) can still be signed in, e.g. for a higher rate limit: optional, never broken.
-        canLogin: login || account || c.kind === 'open',
+        canLogin: login || account || c.kind === 'open' || (phone && c.protected === 'google'),
         group: groupOf(c),
         ...(c.keys?.length ? { keys: c.keys.map((k) => `${KIT_SERVICE}/${k}`) } : {}),
         ...(c.email ? { email: c.email } : {}),
@@ -127,7 +134,7 @@ export function reasonOf(c: Pick<ConnectorRow, 'state' | 'error' | 'expiresAt' |
   if (c.state === 'needs-login' && c.maxAgeDays && c.expiresAt && Date.parse(c.expiresAt) <= now) return `Sign-in ended (${c.maxAgeDays} days)`;
   if (c.state === 'error') return c.error ? `Sign-in broken: ${c.error.replace(/^[^:]*: /, '')}` : 'Sign-in broken';
   if (c.state === 'expired') return 'Sign-in expired';
-  if (c.state === 'needs-login') return 'Not signed in';
+  if (c.state === 'needs-login') return c.error === PHONE_HELD ? 'Sign in again on the server' : 'Not signed in';
   return 'OK';
 }
 

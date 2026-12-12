@@ -149,6 +149,12 @@ export const DE_LOGINS: Record<string, string> = {
   'Fills at once': 'Füllt sofort aus',
   'Agents use these logins without asking you. The key is on this server.': 'Agenten nutzen diese Logins, ohne dich zu fragen. Der Schlüssel liegt auf diesem Server.',
   'Asks you': 'Fragt dich',
+  'Microsoft: sign in': 'Microsoft: anmelden',
+  'A one-time code in a terminal here, typed at Microsoft; it keeps its name and stays at “Asks you”': 'Ein Einmal-Code in einem Terminal hier, den du bei Microsoft eingibst; der Connector behält seinen Namen und bleibt auf „Fragt dich“',
+  'Signs it in on the server; it keeps its name and stays at “Asks you”': 'Meldet ihn auf dem Server an; er behält seinen Namen und bleibt auf „Fragt dich“',
+  'Sign in again on the server': 'Auf dem Server neu anmelden',
+  'Phone sign-in ends': 'Handy-Anmeldung endet',
+  'works on your phone until {date}': 'funktioniert auf deinem Handy bis {date}',
   'Every use needs your approval on your phone or computer (face or fingerprint). The server cannot open it alone.':
     'Jede Nutzung braucht deine Freigabe am Handy oder Computer (Gesicht oder Fingerabdruck). Der Server kann ihn allein nicht öffnen.',
   'Never for agents': 'Nie für Agenten',

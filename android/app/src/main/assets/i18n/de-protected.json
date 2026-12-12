@@ -658,5 +658,7 @@
   "Connectors that ask you": "Connectors, die dich fragen",
   "Taskdesk on the server has no sign-in set up for Google or Microsoft connectors that ask you yet. An admin can add a Google client in Taskdesk › Connectors.": "Taskdesk auf dem Server hat noch keine Anmeldung für Google- oder Microsoft-Connectors eingerichtet, die dich fragen. Eine Admin-Person kann unter Taskdesk › Connectors einen Google-Client hinzufügen.",
   "Google and Microsoft connectors at the level “Asks you”: all their tools, but the sign-in stays on this phone, behind your fingerprint or face; every task needs your approval here first.": "Google- und Microsoft-Connectors auf der Stufe „Fragt dich“: alle ihre Werkzeuge, aber die Anmeldung bleibt auf diesem Handy, hinter deinem Fingerabdruck oder Gesicht; jede Aufgabe braucht zuerst hier deine Freigabe.",
-  "Key or sign-in on the server · asks you here": "Schlüssel oder Anmeldung auf dem Server · fragt dich hier"
+  "Key or sign-in on the server · asks you here": "Schlüssel oder Anmeldung auf dem Server · fragt dich hier",
+  "Connectors at the level “Asks you”: every task needs your approval here first (fingerprint or face). Add Google, Microsoft and the others in Taskdesk › Connectors; their sign-in stays on the server.": "Connectors auf der Stufe „Fragt dich“: Jede Aufgabe braucht zuerst hier deine Freigabe (Fingerabdruck oder Gesicht). Google, Microsoft und die anderen fügst du in Taskdesk › Connectors hinzu; ihre Anmeldung bleibt auf dem Server.",
+  "{email} · sign in again on the server: Taskdesk › Connectors": "{email} · auf dem Server neu anmelden: Taskdesk › Connectors"
 }

@@ -29,9 +29,9 @@ import { toWire } from './publictask.ts';
 import { idempotent, IDEMPOTENT_SERVER_HEADER, tapBody } from './idempotency.ts';
 import { forgetPhoneSeen, notePhoneSeen, notifyTest, previewOf, registerPhone, removeDevice } from './push.ts';
 import { quietAway, viewOf } from '../web/view.ts';
-import { allAccountsOf, addAccount, approve, deny, end, fail as failGrant, grantsOf, providers, removeAccount, retry as retryGrant } from './vault.ts';
+import { allAccountsOf, approve, deny, end, fail as failGrant, grantsOf, providers, removeAccount, retry as retryGrant } from './vault.ts';
 import { readableConnectorError } from './vaulterrors.ts';
-import { kitJson, kitText } from './kit.ts';
+import { kitText } from './kit.ts';
 import { isSealed } from './sealed.ts';
 import { deleteItem, isOwnVault, itemView, phoneVaultsOf, putSealedItem, resealForPhone, restoreItem, setLevel, setKeepMac, macKeepNeeds } from './pwstore.ts';
 import { macSignedKey, failLogin, retryLogin, approveLogin, checkFreeToken, checkOneVault, phoneKeyOf, slugOf, vaultsOf, denyLogin, endLogin, macKeyOf, notePairing, phoneView, putVault, removeMacKey, removeVault, setMacKey, setPhoneKey, setPhoneList, setPhoneToken, vaultInfo } from './sitelogins.ts';
@@ -384,10 +384,10 @@ async function pushRoute(ctx: Ctx, req: http.IncomingMessage, res: http.ServerRe
 
 /**
  * Protected accounts (vault.ts), only here on the phone's listener: not in the app's API router, so the web app and
- * an agent's `api` tool cannot approve anything. GET /api/vault (providers to sign in with, the accounts, the
- * requests and accesses with their call log; never a token), POST /api/vault/accounts (add one after the sign-in on
- * the phone: provider + email only), /api/vault/accounts/remove, /api/vault/grants/<id>/approve (the access token the
- * phone minted after Face ID), /deny, /end.
+ * an agent's `api` tool cannot approve anything. GET /api/vault (the providers a phone-held account mints its access
+ * with, the accounts, the requests and accesses with their call log; never a token), POST /api/vault/accounts (gone:
+ * 410, accounts are added on the server), /api/vault/accounts/remove, /api/vault/grants/<id>/approve (a phone-held
+ * account: the access token the phone minted after Face ID; a connector on the server: nothing), /deny, /end.
  */
 export async function vaultRoute(ctx: Ctx, req: http.IncomingMessage, res: http.ServerResponse, method: string, parts: string[]) {
   const person = ctx.person ?? '';
@@ -520,15 +520,9 @@ export async function vaultRoute(ctx: Ctx, req: http.IncomingMessage, res: http.
       if (parts.length === 5 && parts[4] === 'end') return json(res, 200, { grant: endLogin(person, parts[3]) });
       return json(res, 404, { error: 'Not found' });
     }
-    if (parts.length === 3 && parts[2] === 'accounts') {
-      // The sign-in happened on the phone; here only the account and its connector in the person's kit (no token).
-      const p = getPerson(person);
-      if (!p) return json(res, 400, { error: 'Protected connectors need a shared Taskdesk server (a person with their own kit).' });
-      const taken = await kitJson(p, ['list']).then((j) => ((j as { connectors?: { name: string; protected?: unknown }[] }).connectors ?? []).filter((c) => !c.protected).map((c) => c.name)).catch(() => [] as string[]);
-      const account = addAccount(person, body.provider, body.email, { write: body.write, label: body.label, taken });
-      await kitText(p, ['protect', 'add', account.provider, '--name', account.connector!, '--email', account.email]);
-      return json(res, 200, { account });
-    }
+    // No new account on the phone (vault.ts PHONE_ACCOUNTS_UNTIL): Google and Microsoft sign in on the server, in
+    // Taskdesk › Connectors. An older app that still offers "Add" gets the way there.
+    if (parts.length === 3 && parts[2] === 'accounts') return json(res, 410, { error: 'Google and Microsoft accounts are added in Taskdesk › Connectors now: their sign-in stays on the server, and "Asks you" still asks here first.' });
     if (parts.length === 4 && parts[2] === 'accounts' && parts[3] === 'remove') {
       // A kit connector at "Asks you" is not the phone's to remove: its level is set in Taskdesk › Connectors.
       if (typeof body.id === 'string' && body.id.startsWith('kit_')) return json(res, 400, { error: 'This connector is not on this phone: change its level in Taskdesk › Connectors.' });

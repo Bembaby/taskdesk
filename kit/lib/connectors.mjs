@@ -141,8 +141,9 @@ function ensureSecrets(c, help = {}) {
  * Adds a connector by recipe id, directory name, or URL (`--name` for a URL).
  * Recipes connect with a key; directory entries and plain URLs log in with OAuth in Claude Code.
  */
-export async function addConnector(input, { name: wanted, account, email, clientId, clientSecretKey, noPrompt = false, quiet = false } = {}) {
+export async function addConnector(input, { name: wanted, account, email, clientId, clientSecretKey, level, noPrompt = false, quiet = false } = {}) {
   const log = msg => quiet || console.log(msg)
+  if (level !== undefined && !LEVELS.includes(level)) throw new Error(`level: ${LEVELS.join(', ')}`)
   // A second (third, …) login to the same service: its own instance "<service>-<account>",
   // with its own keys (NAME_ACCOUNT) and, for OAuth, its own login in Claude Code.
   const label = account ? slug(account) : null
@@ -233,6 +234,8 @@ export async function addConnector(input, { name: wanted, account, email, client
     c.oauthClient = { id: clientId, ...(clientSecretKey ? { secret: `\${${clientSecretKey}}` } : {}) }
   }
   for (const k of ['env', 'headers']) if (c[k] && !Object.keys(c[k]).length) delete c[k]
+  // A level from the start (`protect move`: "Asks you"), so it is never registered for sessions in between.
+  if (level && level !== 'free') c.level = level
   const connectors = loadConnectors()
   connectors[name] = c
   save(connectors)

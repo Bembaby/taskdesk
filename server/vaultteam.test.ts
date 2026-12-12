@@ -26,8 +26,8 @@ const store = await import('./store.ts');
 const { taskVaults, findTaskVault, vaultPeople, askAhead } = await import('./vaultmcp.ts');
 
 v._reset();
-const annMail = v.addAccount('ann', 'google', 'ann@acme.example');
-const bobMail = v.addAccount('bob', 'google', 'bob@acme.example');
+const annMail = v._addAccount('ann', 'google', 'ann@acme.example');
+const bobMail = v._addAccount('bob', 'google', 'bob@acme.example');
 const bot = { name: 'Credits', face: '🤖', job: 'j', budget: 0, level: 1 as const, dir: '/tmp', since: 0 };
 
 test('a plain task sees only its owner’s protected connectors', () => {

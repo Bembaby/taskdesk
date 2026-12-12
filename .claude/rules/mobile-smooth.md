@@ -53,4 +53,4 @@ The iPhone's data layer (less work per poll, fast taps):
 - `/api/vault`: `ApprovalCenter` is the one reader (its poll every 6 s, with ETag; `loading` set before the request). `ApprovalsCard` reads `ApprovalCenter.vault` and asks it to read again only when its copy is older than 3 s; `Push.checkVault` uses the same answer. Settings pages that poll (`MacView`, `VaultView`) use a `.task` loop that skips a turn while a load is under way, never a `Timer.publish` kept in the view.
 - The URLSession has no cache (`urlCache = nil`): the app keeps its own copies and sends its own ETags.
 
-See also (notes that name the same files; read them before you change shared rules): `chat-load`, `phone-listener-ios-push`, `mac-guard`, `connectors-logins`, `protected-connectors`, `task-list-sync`.
+See also (notes that name the same files; read them before you change shared rules): `chat-load`, `phone-listener-ios-push`, `mac-guard`, `connectors-logins`, `connectors-asks-you`, `task-list-sync`.

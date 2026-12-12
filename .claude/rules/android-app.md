@@ -41,4 +41,4 @@ paths:
 
 Share links and server pages (docs/mesh.md "Pages and links"): `NetLinks.kt` runs `web/netlinks.cases.json` (`NetLinksTest`); `LinkOpening` routes every link through it first (MainActivity's hook); shares load in `ui/PreviewScreen.kt` at `https://<id>.share.taskdesk.invalid` through `Api.shareFile` (GET/HEAD only: `shouldInterceptRequest` has no body), a port link is shared first (`Api.sharePort`), deep links `taskdesk://netshare/<id>` (manifest).
 
-See also (notes that name the same files; read them before you change shared rules): `http-server-routes`, `cards-iphone`, `cards-web`, `protected-connectors`, `password-manager`, `todos-issues`, `view-lists`.
+See also (notes that name the same files; read them before you change shared rules): `http-server-routes`, `cards-iphone`, `cards-web`, `connectors-asks-you`, `password-manager`, `todos-issues`, `view-lists`.

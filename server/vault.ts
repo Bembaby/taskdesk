@@ -1,8 +1,9 @@
-// Protected connectors: the same connectors as every other one (kit/lib/protected.mjs), but their sign-in (refresh
-// token) lives only in the person's iPhone Keychain, behind Face ID (ios/Taskdesk/VaultView.swift). Nothing on the
-// server can make an access token for them.
+// Connectors at "Asks you": every task needs the person's approval on the phone before it may call one. Every
+// connector's sign-in lives on the server (the kit); protection is only the level. The phone-held kind (a Google or
+// Microsoft account whose refresh token is in the person's phone, code name protected) is on its way out: nothing adds
+// new ones, existing ones keep working until PHONE_ACCOUNTS_UNTIL and move to the server with `movedToServer`.
 //
-// A task's session gets a protected connector through Taskdesk's own endpoint (/vaultmcp/<task>/<connector>,
+// A task's session gets a phone-held connector through Taskdesk's own endpoint (/vaultmcp/<task>/<connector>,
 // vaultmcp.ts). Its tools list freely; the first tool call (or `protected_access`, to ask ahead with a reason) asks
 // the person: a push, and the approval sheet as soon as the app opens. Approve on the phone (Face ID) mints a
 // short-lived access token at the provider, read only or read and write, and posts it to the phone listener. The
@@ -15,7 +16,7 @@
 // neither the web app nor an agent's `api` tool can reach them. Without the phone's refresh token an approval is
 // worth nothing anyway.
 //
-// Kit connectors at "Asks you" (the kit's `level: approval`: a key, a browser sign-in, GitHub) go the same way as
+// Kit connectors at "Asks you" (the kit's `level: approval`: every connector the kit signs in) go the same way as
 // synthetic accounts (`kind: 'connector'`, id `kit_<name>`, `Saved.asks`): their credential stays in the kit, so the
 // phone's approve carries no token and the server makes the grant's own random one, only the key of that task's calls
 // to the gateway. Here the approval itself is what counts, so it rests on the phone listener's own sign-in (the
@@ -92,67 +93,25 @@ export type ProviderConfig = {
   authorizeExtra: Record<string, string>;
 };
 
-/** Saved OAuth client IDs configured by an admin from the app (vault.json), used when no env var overrides them. */
-export type VaultClientSource = 'env' | 'saved' | 'cloud' | 'off' | null;
-export type VaultClientInfo = {
-  configured: boolean;
-  source: VaultClientSource;
-  clientId?: string;
-  bundleId: string;
-};
-export type VaultClientsState = Record<ProviderId, VaultClientInfo>;
-
-const GOOGLE_CLIENT_ID = /^[a-z0-9][a-z0-9._-]{4,180}\.apps\.googleusercontent\.com$/i;
-const MICROSOFT_CLIENT_ID = /^[0-9a-f-]{8,64}$/i;
-
+/** An OAuth client ID an admin saved before (vault.json `clients`): still read for the phone-held accounts until
+ *  PHONE_ACCOUNTS_UNTIL (their refresh tokens belong to it); nothing saves a new one. */
 function savedClient(provider: ProviderId): string {
   return load().clients?.[provider]?.trim() || '';
 }
 
-/** Status of the server's protected-account OAuth clients (for Connectors guided setup). */
-export function vaultClientsState(env: NodeJS.ProcessEnv = process.env): VaultClientsState {
-  const bundleId = env.TASKDESK_APNS_TOPIC?.trim() || 'dev.taskdesk.mobile';
-  const info = (id: ProviderId, envVal: string | undefined, cloudVal: string | null | undefined): VaultClientInfo => {
-    const raw = envVal?.trim() || '';
-    if (raw.toLowerCase() === 'off') return { configured: false, source: 'off', bundleId };
-    if (raw) return { configured: true, source: 'env', clientId: raw, bundleId };
-    const own = savedClient(id);
-    if (own) return { configured: true, source: 'saved', clientId: own, bundleId };
-    const cloud = cloudVal?.trim() || '';
-    if (cloud) return { configured: true, source: 'cloud', bundleId };
-    return { configured: false, source: null, bundleId };
-  };
-  return {
-    google: info('google', env.TASKDESK_VAULT_GOOGLE_CLIENT_ID, googleClient(env)?.phone),
-    microsoft: info('microsoft', env.TASKDESK_VAULT_MICROSOFT_CLIENT_ID, microsoftClient(env)?.phone),
-  };
-}
+/**
+ * The phone-held kind (a Google or Microsoft account whose sign-in an older Taskdesk kept on the phone) goes after
+ * this day (CLAUDE.md "Renames keep the old name working"; tested in vaultmove.test.ts): nothing adds one any more,
+ * Google and Microsoft sign in on the server (Taskdesk › Connectors) with all three levels. Until then an existing
+ * one still works (approve mints its access on the phone with `providers`, TASKDESK_VAULT_GOOGLE_CLIENT_ID /
+ * TASKDESK_VAULT_MICROSOFT_CLIENT_ID or the saved client), and its row says "Sign in again on the server", which moves
+ * it to the server's own connector at "Asks you" (`movedToServer`). Then remove: `providers`, SCOPES' phone use,
+ * `savedClient`, the phones' minting (ApproveActions.connector, vault/Approve.kt), kit/lib/protected.mjs.
+ */
+export const PHONE_ACCOUNTS_UNTIL = '2027-06-30';
 
-/** Saves (or clears, when empty/null) an admin-configured OAuth client ID for protected accounts (no restart needed). */
-export function setVaultClient(provider: unknown, clientId: unknown, env: NodeJS.ProcessEnv = process.env): VaultClientsState {
-  if (provider !== 'google' && provider !== 'microsoft') throw new Error('Unknown provider.');
-  const raw = clientId == null ? '' : String(clientId).trim();
-  const s = load();
-  if (!raw) {
-    if (s.clients) {
-      delete s.clients[provider];
-      if (!Object.keys(s.clients).length) delete s.clients;
-      save();
-    }
-    return vaultClientsState(env);
-  }
-  if (provider === 'google' && !GOOGLE_CLIENT_ID.test(raw)) {
-    throw new Error('Enter a Google OAuth client ID (ends with .apps.googleusercontent.com), not a client secret.');
-  }
-  if (provider === 'microsoft' && !MICROSOFT_CLIENT_ID.test(raw)) {
-    throw new Error('Enter a Microsoft application (client) ID.');
-  }
-  (s.clients ??= {})[provider] = raw;
-  save();
-  return vaultClientsState(env);
-}
-
-/** The providers this server is set up for (env var, admin-saved client in vault.json, or Taskdesk Cloud's file). */
+/** The providers the phones mint a phone-held account's access with, until PHONE_ACCOUNTS_UNTIL (env var, a client
+ *  an admin saved before, or Taskdesk Cloud's file). */
 /** `platform`: the phone that signs in. The Android app has its own redirects (docs/android.md, "Protected"):
  *  Microsoft msauth.<Android package>://auth, Google the reversed id of an iOS-type client (its own, else the iPhone's). */
 export function providers(env: NodeJS.ProcessEnv = process.env, platform: 'ios' | 'android' = 'ios'): ProviderConfig[] {
@@ -240,7 +199,7 @@ export type Grant = {
   /** End of the access (the shorter of the requested minutes and the token's lifetime). */
   until?: number;
   /** task: the task was archived, deleted or handed to another person; replaced: too many open requests of the task. */
-  endedBy?: 'phone' | 'time' | 'restart' | 'error' | 'team' | 'task' | 'replaced' | 'off' | 'level';
+  endedBy?: 'phone' | 'time' | 'restart' | 'error' | 'team' | 'task' | 'replaced' | 'off' | 'level' | 'moved';
   /** The phone could not make the access after Face ID (the provider refused the sign-in, no network): ended, not
    *  denied; the agent may ask again. */
   error?: string;
@@ -354,7 +313,7 @@ export function syncKitAsks(person: string, names: string[]) {
 }
 
 /** The connector name for a new protected account: provider + a short word from the address (google-private …). */
-export function connectorName(provider: ProviderId, email: string, label?: unknown, taken: string[] = []): string {
+function connectorName(provider: ProviderId, email: string, label?: unknown, taken: string[] = []): string {
   const clean = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24);
   const fromLabel = typeof label === 'string' ? clean(label) : '';
   const [local, domain = ''] = email.split('@');
@@ -365,9 +324,9 @@ export function connectorName(provider: ProviderId, email: string, label?: unkno
   return name;
 }
 
-/** Adds an account after the sign-in on the phone (provider, address, whether writing was allowed). The caller
- *  makes its connector in the person's kit with `connector`. `taken`: connector names the person has already. */
-export function addAccount(person: string, provider: unknown, email: unknown, opts: { write?: unknown; label?: unknown; taken?: string[] } = {}): Account {
+/** Tests only: a phone-held account as an older Taskdesk added it after the sign-in on the phone (nothing adds one
+ *  any more; PHONE_ACCOUNTS_UNTIL). `taken`: connector names the person has already. */
+export function _addAccount(person: string, provider: unknown, email: unknown, opts: { write?: unknown; label?: unknown; taken?: string[] } = {}): Account {
   if (provider !== 'microsoft' && provider !== 'google') throw new Error('Unknown provider.');
   const mail = String(email ?? '').trim().toLowerCase();
   if (!EMAIL.test(mail)) throw new Error('No valid email address.');
@@ -397,6 +356,24 @@ export function removeAccount(person: string, accountId: unknown): Account | und
   s.accounts[person] = list.filter((x) => x !== a);
   for (const g of s.grants) if (g.person === person && g.account === a.id && (g.state === 'active' || g.state === 'pending')) finish(g, g.state === 'active' ? 'ended' : 'denied', 'phone');
   save();
+  return a;
+}
+
+/**
+ * "Sign in again on the server": the phone-held account `connector` is now the kit's own account connector under the
+ * same name, at "Asks you" (kit `protect move`). Its phone account goes (open requests and accesses end, `moved`), and
+ * the connector asks through the kit's way from now on (`setKitAsk`), so the person keeps the protection they had.
+ */
+export function movedToServer(person: string, connector: string): Account | undefined {
+  const s = load();
+  const list = s.accounts[person] ?? [];
+  const a = list.find((x) => x.connector === connector);
+  if (a) {
+    s.accounts[person] = list.filter((x) => x !== a);
+    for (const g of s.grants) if (g.person === person && g.account === a.id && (g.state === 'active' || g.state === 'pending')) finish(g, g.state === 'active' ? 'ended' : 'expired', 'moved');
+    save();
+  }
+  setKitAsk(person, connector, true);
   return a;
 }
 

@@ -624,21 +624,34 @@ test('a protected connector: tools list without approval, calls only with one, r
   }
 })
 
-test('protect add writes a protected connector that is never registered for Claude Code', async () => {
-  const { protectConnector, grantEnv } = await import('../lib/protected.mjs')
-  let saved = {}
-  const c = protectConnector({ provider: 'google', name: 'google-private', email: 'Me@Example.com' }, { load: () => ({}), save: x => (saved = x) })
-  assert.equal(c.protected.email, 'me@example.com')
-  assert.equal(saved['google-private'].env.USER_GOOGLE_EMAIL, 'me@example.com')
-  assert.throws(() => protectConnector({ provider: 'google', name: 'google-acme', email: 'a@b.example' }, { load: () => ({ 'google-acme': { type: 'stdio' } }), save: () => {} }), /open connector/)
+test('a phone-held account: the access of its approval as environment; protect move makes it the server account at "Asks you"', async () => {
+  const { moveToServer, grantEnv, PHONE_ACCOUNTS_UNTIL } = await import('../lib/protected.mjs')
+  const entry = { type: 'stdio', command: 'uvx', args: ['workspace-mcp@2.7.0'], env: { USER_GOOGLE_EMAIL: 'me@example.com' }, email: 'me@example.com', protected: { provider: 'google', email: 'me@example.com' } }
   const dir = path.join(root, 'grant-g')
-  const e = grantEnv(saved['google-private'], 'tok', { dir, scopes: ['https://www.googleapis.com/auth/drive.readonly'] })
+  const e = grantEnv(entry, 'tok', { dir, scopes: ['https://www.googleapis.com/auth/drive.readonly'] })
   const file = JSON.parse(fs.readFileSync(path.join(dir, 'me@example.com.json'), 'utf8'))
   assert.equal(file.token, 'tok')
   assert.equal(file.refresh_token, null)
   assert.deepEqual(file.scopes, ['https://www.googleapis.com/auth/drive.readonly'])
   assert.equal(e.env.WORKSPACE_MCP_CREDENTIALS_DIR, dir)
   assert.equal((fs.statSync(path.join(dir, 'me@example.com.json')).mode & 0o777).toString(8), '600')
+  // The move: the same name and address, the server's recipe, "Asks you" from the start.
+  const added = []
+  const add = async (input, o) => added.push([input, o])
+  assert.deepEqual(await moveToServer('google-private', { load: () => ({ 'google-private': entry }), add }), { name: 'google-private', provider: 'google', email: 'me@example.com' })
+  assert.deepEqual(added[0], ['google', { name: 'google-private', email: 'me@example.com', level: 'approval', noPrompt: true, quiet: true }])
+  await moveToServer('microsoft-home', { load: () => ({ 'microsoft-home': { protected: { provider: 'microsoft', email: 'Me@Example.org' } } }), add })
+  assert.equal(added[1][0], 'ms365')
+  assert.equal(added[1][1].email, 'me@example.org')
+  await assert.rejects(moveToServer('slack', { load: () => ({ slack: { type: 'http' } }), add }), /not an account whose sign-in is on the phone/)
+  // Old phone-held accounts work until this day; then this kind goes (server/vault.ts, the phones' approval code).
+  assert.equal(PHONE_ACCOUNTS_UNTIL, '2027-06-30')
+  assert.ok(Date.now() < Date.parse('2027-07-01'), 'remove the phone-held accounts (protected connectors) now: kit/lib/protected.mjs, server/vault.ts, the phones')
+})
+
+test('addConnector with a level: "Asks you" from the start, never registered for sessions', async () => {
+  const { addConnector } = await import('../lib/connectors.mjs')
+  await assert.rejects(addConnector('https://example.com/mcp', { name: 'x', level: 'sometimes', noPrompt: true, quiet: true }), /level: free, approval, never/)
 })
 
 test('a connector at "Never for agents": not listed, every call refused; setLevel takes it out of Claude Code and back', async () => {

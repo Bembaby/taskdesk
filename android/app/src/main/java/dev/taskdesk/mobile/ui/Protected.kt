@@ -153,7 +153,6 @@ fun ProtectedScreen(vm: VaultModel, onBack: () -> Unit) {
     val error by vm.error.collectAsState()
     val busy by vm.busy.collectAsState()
     val now = Ticker()
-    var adding by remember { mutableStateOf<VaultProvider?>(null) }
     var removing by remember { mutableStateOf<VaultAccount?>(null) }
     var vault by remember { mutableStateOf<String?>(null) }
     val passwords by Passwords.list.collectAsState()
@@ -201,27 +200,15 @@ fun ProtectedScreen(vm: VaultModel, onBack: () -> Unit) {
                         Text(a.connector ?: a.email, color = if (has) p.ink else p.danger)
                         Text(when {
                             a.isServerConnector -> tr("Key or sign-in on the server · asks you here")
-                            a.connector == null -> tr("{email} · from before connectors: add it again", "email" to a.email)
-                            !vm.hasSignIn(a) -> tr("{email} · sign-in not on this phone: add it again", "email" to a.email)
-                            a.off == true -> "${a.email} · ${tr("Never for agents")}"
-                            else -> "${a.email} · ${if (a.write == true) tr("read and write") else tr("read only")}"
+                            // Its sign-in on this phone works until 2027-06-30 (server/vault.ts PHONE_ACCOUNTS_UNTIL).
+                            else -> tr("{email} · sign in again on the server: Taskdesk › Connectors", "email" to a.email)
                         }, style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
                     }
                     if (!a.isServerConnector) TextButton(onClick = { removing = a }) { Text(tr("Remove"), color = p.danger) }
                 }
             }
         }
-        pg.providers.forEach { pr ->
-            item(key = "add-" + pr.id) {
-                TextButton(onClick = { adding = pr }, enabled = busy == null, modifier = Modifier.padding(horizontal = 4.dp)) {
-                    if (busy == pr.id) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text(tr("Add {name}", "name" to pr.name))
-                }
-            }
-        }
-        item {
-            Foot(if (pg.providers.isEmpty()) tr("Taskdesk on the server has no sign-in set up for Google or Microsoft connectors that ask you yet. An admin can add a Google client in Taskdesk › Connectors.")
-            else tr("Google and Microsoft connectors at the level “Asks you”: all their tools, but the sign-in stays on this phone, behind your fingerprint or face; every task needs your approval here first."))
-        }
+        item { Foot(tr("Connectors at the level “Asks you”: every task needs your approval here first (fingerprint or face). Add Google, Microsoft and the others in Taskdesk › Connectors; their sign-in stays on the server.")) }
         val past = pg.grants.filter { it.state != "pending" && it.state != "active" }.take(10)
         if (past.isNotEmpty()) {
             item { Head(tr("Earlier")) }
@@ -235,7 +222,6 @@ fun ProtectedScreen(vm: VaultModel, onBack: () -> Unit) {
             }
         }
     }
-    adding?.let { pr -> AddAccountDialog(pr, onDismiss = { adding = null }) { write, label -> adding = null; vm.addAccount(pr, write, label) } }
     removing?.let { a ->
         AlertDialog(
             onDismissRequest = { removing = null },
@@ -273,27 +259,6 @@ private fun Calls(calls: List<VaultCall>) {
     }
 }
 
-@Composable
-private fun AddAccountDialog(pr: VaultProvider, onDismiss: () -> Unit, onSignIn: (Boolean, String) -> Unit) {
-    var write by remember { mutableStateOf(false) }
-    var label by remember { mutableStateOf("") }
-    val ok = OAuth.handles(pr.redirectUri)
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(tr("Add {name}", "name" to pr.name)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) { Text(tr("Allow writing"), Modifier.weight(1f)); Switch(write, { write = it }, colors = tdSwitchColors()) }
-                Text(if (write) tr("Tasks can then ask to send mail, edit files or calendars, too. You still approve each task, and you see read and write apart.") else tr("Tasks can only read. You can add it again later with writing."), style = MaterialTheme.typography.bodySmall)
-                OutlinedTextField(label, { label = it }, singleLine = true, label = { Text(tr("Name (optional)")) }, placeholder = { Text(tr("e.g. private")) })
-                Text(tr("The connector's name is {id}-<name>; empty: from the address.", "id" to pr.id), style = MaterialTheme.typography.bodySmall)
-                if (!ok) Text(tr("This app build cannot take {name}'s sign-in back. Taskdesk on the server needs its Android setup (docs/android.md, Protected).", "name" to pr.name), color = LocalPalette.current.danger, style = MaterialTheme.typography.bodySmall)
-            }
-        },
-        confirmButton = { TextButton(onClick = { onSignIn(write, label) }, enabled = ok) { Text(tr("Sign in")) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Cancel")) } },
-    )
-}
 
 private fun LazyListScope.smsSection(vm: VaultModel, requests: List<SmsRequest>, busy: String?) {
     val open = requests.filter { it.state == "pending" }
