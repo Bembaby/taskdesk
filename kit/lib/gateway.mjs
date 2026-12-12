@@ -450,32 +450,47 @@ class Local {
   start() {
     if (this.ready) return this.ready
     const [cmd, ...args] = this.command
-    const p = spawn(cmd, args, { stdio: ['pipe', 'pipe', 'ignore'], cwd: os.homedir(), env: this.env })
-    this.proc = p
-    readline.createInterface({ input: p.stdout }).on('line', line => this.onLine(line))
-    const ended = err => {
-      for (const { reject } of this.pending.values()) reject(err)
-      this.pending.clear()
-      if (this.proc === p) (this.proc = null), (this.ready = null)
+    let p
+    try {
+      p = spawn(cmd, args, { stdio: ['pipe', 'pipe', 'ignore'], cwd: os.homedir(), env: this.env })
+    } catch (err) {
+      this.ended(null, err) // No child to emit an error. Release any approval files too.
+      throw err
     }
-    p.on('exit', () => ended(new Error(`${this.name} stopped`)))
+    this.proc = p
+    readline.createInterface({ input: p.stdout }).on('line', line => {
+      if (this.proc === p) this.onLine(line)
+    })
+    p.on('exit', () => this.ended(p))
     // A command that does not start (ENOENT, EACCES) emits 'error' and never 'exit': fail its calls at once.
-    p.on('error', err => ended(new Error(`${this.name} did not start: ${err.message}`)))
+    p.on('error', err => this.ended(p, new Error(`${this.name} did not start: ${err.message}`)))
     // A server that exits before it reads its input: the next write gets EPIPE. Unhandled, that ends the gateway.
     p.stdin.on('error', () => {})
     this.ready = (async () => {
       const init = await this.call('initialize', { protocolVersion: PROTOCOL, capabilities: { roots: { listChanged: false } }, clientInfo: { name: 'taskdesk-gateway', version: '1' } }, 120_000)
-      this.write({ jsonrpc: '2.0', method: 'notifications/initialized' })
+      if (this.proc === p) this.write({ jsonrpc: '2.0', method: 'notifications/initialized' })
       return init
     })()
-    this.ready.catch(() => this.stop())
+    this.ready.catch(() => {
+      if (this.proc === p) this.stop()
+    })
     return this.ready
   }
-  stop() {
-    this.proc?.kill('SIGTERM')
+  ended(p, err = new Error(`${this.name} stopped`)) {
+    if (this.proc !== p) return
+    clearTimeout(this.timer)
     this.proc = null
     this.ready = null
+    for (const { reject } of this.pending.values()) reject(err)
+    this.pending.clear()
     this.onStop?.()
+  }
+  stop() {
+    // A replacement can start before SIGTERM takes effect. Settle this child's calls now.
+    const p = this.proc
+    if (!p) return
+    p.kill('SIGTERM')
+    this.ended(p)
   }
   touch() {
     clearTimeout(this.timer)
@@ -518,7 +533,9 @@ class Local {
     if (msg.id === undefined) return null
     this.touch()
     try {
-      const init = await this.start()
+      const ready = this.start()
+      const init = await ready
+      if (this.ready !== ready) throw new Error(`${this.name} stopped`)
       if (msg.method === 'initialize') {
         if (init.error) return { jsonrpc: '2.0', id: msg.id, error: init.error }
         const r = init.result ?? {}

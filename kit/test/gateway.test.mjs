@@ -2,7 +2,8 @@
 // Real HTTP on 127.0.0.1, a fake stdio MCP server, a fake OAuth service; HOME / TASKDESK_KIT_HOME are temp folders.
 // Run: node --test test/*.test.mjs
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { ChildProcess, spawnSync } from 'node:child_process'
+import { once } from 'node:events'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
@@ -10,6 +11,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { until } from '../../server/testuntil.ts'
 
 const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'taskdesk')
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ckgw-')))
@@ -853,6 +855,97 @@ test('ensureToken: a server set up without a Mac makes its own gateway key, once
   assert.equal(gw.ensureToken({ get: () => stored, set: () => (stored = 'the-other-writers'), person: 'alice' }), 'the-other-writers')
 })
 
+test('a protected connector releases its approval files even when spawn throws before returning a child', async t => {
+  const { grantDir } = await import('../lib/protected.mjs')
+  const id = crypto.randomUUID()
+  const dir = grantDir('alice', id)
+  const grant = { 'x-taskdesk-grant': id, 'x-taskdesk-grant-token': 'fixture-token', 'x-taskdesk-grant-mode': 'write' }
+  const { g, u } = await start({ loc: { type: 'stdio', protected: { provider: 'google', email: 'a@example.com' } } }, {
+    runCommand: () => [process.execPath, '\0'],
+  })
+  t.after(() => g.close())
+  const r = await (await post(`${u}/mcp/loc`, { jsonrpc: '2.0', id: 1, method: 'initialize' }, TOKEN, grant)).json()
+  assert.match(r.error.message, /null bytes/)
+  assert.equal(fs.existsSync(dir), false)
+})
+
+test('an idle connector can finish exiting during the next initialize or tool call', async t => {
+  // Keep a real child alive after SIGTERM. It acknowledges each request on disk and answers on SIGUSR2.
+  const file = path.join(root, 'delayed.mjs')
+  fs.writeFileSync(file, `import fs from 'node:fs'
+import readline from 'node:readline'
+const mark = what => fs.writeFileSync(process.pid + '-' + what, '')
+let id
+process.on('SIGTERM', () => mark('stopping'))
+process.on('SIGUSR2', () => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result: { pid: process.pid } }) + '\\n'))
+readline.createInterface({ input: process.stdin }).on('line', line => {
+  const m = JSON.parse(line)
+  if (m.id === undefined) return
+  id = m.id
+  mark(m.method === 'initialize' ? 'init' : 'call')
+})
+`)
+  const spawns = t.mock.method(ChildProcess.prototype, 'spawn')
+  const timers = t.mock.method(globalThis, 'setTimeout')
+  const { g, u } = await start({ loc: { type: 'stdio', command: 'x' } }, { runCommand: () => [process.execPath, file] })
+  const request = body => post(`${u}/mcp/loc`, body, TOKEN, { connection: 'close' }).then(r => r.json())
+  const wait = (i, what) => until(`child ${i}: ${what}`, () => {
+    const child = spawns.mock.calls[i]?.this
+    return child && fs.existsSync(path.join(root, child.pid + '-' + what)) && child
+  })
+  const idle = () => {
+    const timer = timers.mock.calls.findLast(c => c.arguments[1] === 30 * 60_000)
+    clearTimeout(timer.result)
+    timer.arguments[0]()
+  }
+  const exit = async child => {
+    const exited = once(child, 'exit')
+    child.kill('SIGKILL')
+    await exited
+  }
+  try {
+    const init = { jsonrpc: '2.0', id: 1, method: 'initialize' }
+    const tool = { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'echo' } }
+    const first = request(init)
+    const a = await wait(0, 'init')
+    a.kill('SIGUSR2')
+    assert.equal((await first).result.pid, a.pid)
+    idle()
+    await wait(0, 'stopping')
+    const shared = request([init, { ...init, id: 3 }])
+    const b = await wait(1, 'init')
+    await exit(a)
+    b.kill('SIGUSR2')
+    assert.deepEqual((await shared).map(r => r.result?.pid), [b.pid, b.pid])
+
+    idle()
+    await wait(1, 'stopping')
+    const call = request(tool)
+    const c = await wait(2, 'init')
+    c.kill('SIGUSR2')
+    await wait(2, 'call')
+    await exit(b)
+    c.kill('SIGUSR2')
+    assert.equal((await call).result.pid, c.pid)
+
+    // Shutdown must settle an outstanding request even before the child exits.
+    idle()
+    await wait(2, 'stopping')
+    await exit(c)
+    const last = request(tool)
+    const d = await wait(3, 'init')
+    d.kill('SIGUSR2')
+    await wait(3, 'call')
+    const closing = g.close()
+    await wait(3, 'stopping')
+    assert.match((await last).error.message, /loc stopped/)
+    await closing
+  } finally {
+    for (const { this: child } of spawns.mock.calls) child.kill('SIGKILL')
+    if (g.servers[0].listening) await g.close()
+  }
+})
+
 test('a stdio connector that does not start or exits at once: the call fails fast and the gateway keeps running', async () => {
   const dispatch = path.join(root, 'dispatch.sh')
   // `<runCommand> <name>`: "gone" execs a binary that is not there, "quits" exits before reading, "ok" is the fake server.
@@ -869,6 +962,9 @@ test('a stdio connector that does not start or exits at once: the call fails fas
     assert.ok(Date.now() - t0 < 10_000, 'a spawn error fails the call at once, not after the 120 s initialize timeout')
     assert.match(gone.error?.message ?? '', /did not start|stopped/, JSON.stringify(gone))
     await post(`${u}/mcp/gone`, init)
+    fs.writeFileSync(path.join(root, 'no-such-binary'), '', { mode: 0o600 })
+    const denied = await (await post(`${missing.u}/mcp/gone`, init)).json()
+    assert.match(denied.error.message, /EACCES/)
     await post(`${u}/mcp/quits`, init)
     // Give an EPIPE on the dead child's stdin a moment to surface.
     await new Promise(r => setTimeout(r, 200)) // allow: negative check that a late EPIPE does not end the gateway
