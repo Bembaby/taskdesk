@@ -177,9 +177,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function loadState() {
   try {
-    return { reran: [], blocked: {}, errors: {}, pushed: {}, runsLooked: {}, ...JSON.parse(readFileSync(STATE_FILE, 'utf8')) };
+    return { reran: [], blocked: {}, errors: {}, pushed: {}, runsLooked: {}, policyUpdated: {}, ...JSON.parse(readFileSync(STATE_FILE, 'utf8')) };
   } catch {
-    return { reran: [], blocked: {}, errors: {}, pushed: {}, runsLooked: {}, statusIssue: null, lastStatus: '' };
+    return { reran: [], blocked: {}, errors: {}, pushed: {}, runsLooked: {}, policyUpdated: {}, statusIssue: null, lastStatus: '' };
   }
 }
 function saveState(s) {
@@ -476,12 +476,24 @@ function step(pr, entry, { state, status, paused, dryRun, merged }) {
   }
   entry.step = behind ? `merging (${behind} behind, no shared files)` : 'merging';
   if (dryRun) return;
-  const sha = mergePr(pr); // throws when GitHub refuses: counted as an error of this PR
+  let sha;
+  try {
+    sha = mergePr(pr); // throws when GitHub refuses: counted as an error of this PR
+  } catch (err) {
+    // A long-behind branch can miss a check the trunk's rules require now ("the base branch policy prohibits the
+    // merge"): the trunk merged in once runs every check fresh. Done once per head commit, then it counts as an error.
+    if (!/base branch policy/.test(err.message) || !canUpdate(pr) || state.policyUpdated[pr.number] === pr.sha) throw err;
+    state.policyUpdated[pr.number] = pr.sha;
+    entry.step = `merge refused by the branch rules: merging ${TRUNK} into the branch for fresh checks`;
+    updateBranch(pr, 'GitHub refused the merge (the base branch policy).', state);
+    return;
+  }
   merged.n++;
   entry.step = `merged as ${sha.slice(0, 8)}`;
   delete state.errors[pr.number];
   delete state.pushed[pr.number];
   delete state.runsLooked[pr.number];
+  delete state.policyUpdated[pr.number];
 }
 
 // Approves the fork's runs that wait for a maintainer ("action_required") on the PR's head commit. Called only after
