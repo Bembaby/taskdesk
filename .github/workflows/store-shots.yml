@@ -10,6 +10,10 @@ on:
         description: SHOTS_ONLY lane (store = the raw App Store shots from the in-app demo; empty = all)
         required: false
         default: ''
+      devices:
+        description: Devices, a JSON list (empty = iPhone 17 Pro Max, iPad Pro 13-inch and iPhone Duo)
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -23,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        device: ['iPhone 17 Pro Max', 'iPad Pro 13-inch', 'iPhone Duo']
+        device: ${{ fromJSON(inputs.devices || '["iPhone 17 Pro Max", "iPad Pro 13-inch", "iPhone Duo"]') }}
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
