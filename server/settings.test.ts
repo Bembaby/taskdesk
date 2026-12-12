@@ -33,6 +33,22 @@ test('saving a setting keeps the account order of the same file', () => {
   assert.equal(JSON.parse(fs.readFileSync(path.join(data, 'people', 'ana', 'settings.json'), 'utf8')).onlyMine, true);
 });
 
+test('account order refuses non-object settings without replacing them and saves after repair', () => {
+  const file = path.join(data, 'people', 'sam', 'settings.json');
+  accounts.writePersonOrder('sam', ['work']);
+  assert.deepEqual(accounts.readPersonOrder('sam'), ['work']);
+  for (const text of ['[]', '[ 1, 2 ]\n', 'null', '"text"', '42', 'true', 'false']) {
+    fs.writeFileSync(file, text);
+    assert.throws(() => accounts.writePersonOrder('sam', ['private']), /account order.*settings\.json/, text);
+    assert.equal(fs.readFileSync(file, 'utf8'), text);
+    assert.equal(fs.existsSync(file + '.tmp'), false);
+  }
+  const settings = { language: 'de', features: { developer: true } };
+  fs.writeFileSync(file, JSON.stringify(settings));
+  accounts.writePersonOrder('sam', ['private', 'work']);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { ...settings, accountOrder: ['private', 'work'] });
+});
+
 test('saving a setting tells that person\'s open windows to read them again', async () => {
   const { onChange } = await import('./store.ts');
   const seen: unknown[] = [];

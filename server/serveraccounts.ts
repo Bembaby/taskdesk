@@ -681,6 +681,8 @@ export function writePersonOrder(person: string, order: string[]) {
   } catch {
     // first setting of this person
   }
+  // JSON.stringify drops named properties on arrays, so a reorder would appear to succeed.
+  if (!objOf(s)) throw new Error('Could not save your account order. The settings.json file must contain a JSON object.');
   s.accountOrder = order;
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(`${file}.tmp`, JSON.stringify(s, null, 2));

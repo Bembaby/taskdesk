@@ -393,6 +393,12 @@ const own = p.ownerSession(or, 'qwen/qwen3-coder', 'walt');
 out.own = { url: own.settings?.env.ANTHROPIC_BASE_URL, model: own.settings?.env.ANTHROPIC_MODEL, helper: own.settings?.apiKeyHelper ?? null, keyInSettings: JSON.stringify(own.settings).includes('or-walt-secret'), secrets: own.secrets };
 out.ownAlice = await (async () => { try { p.ownerSession(or, 'qwen/qwen3-coder', 'alice'); return 'ok'; } catch (e) { return /not set/.test(e.message) ? 'no key' : e.message; } })();
 out.ownClaude = p.ownerSession(p.getProvider('claude'), 'opus', 'walt');
+// A list parses, but cannot keep accountOrder. Neither action should report a change.
+const file = path.join(D, 'people/alice/settings.json');
+fs.writeFileSync(file, '[ 1 ]');
+out.badOrder = await call('alice', 'POST', '/api/accounts/order', { order: ['acme'] });
+out.badSwitch = await call('alice', 'POST', '/api/accounts/switch', { account: 'acme' });
+out.keptSettings = fs.readFileSync(file, 'utf8');
 out.leak = outputs.filter((t) => /sk-ant-|or-walt-secret/.test(t)).length;
 console.log(JSON.stringify(out));
 `;
@@ -453,6 +459,11 @@ test('multiplayer: tokens move into the store, owners from the env, loginFor per
   assert.equal(r.walt4, 'personal');
   assert.equal(r.sw, true);
   assert.deepEqual(r.aliceOrder, ['acme', 'personal']);
+  for (const response of [r.badOrder, r.badSwitch]) {
+    assert.equal(response.status, 400);
+    assert.match(response.body.error, /account order.*settings\.json/);
+  }
+  assert.equal(r.keptSettings, '[ 1 ]');
   // The agent of Walt's own task acts for Walt (every app action without a click); nobody else's agent, not the system.
   assert.equal(r.agent, 'allowed');
   assert.equal(r.otherAgent, 'Forbidden');
