@@ -64,7 +64,7 @@ the machine (AWS security groups, Google Cloud's VPC firewall) must let in 22/tc
 With a setup token (the easy way above) the link shows on your setup page and the desktop app joins with it: nothing
 to do here. With the plain user data: after 10 to 15 minutes, `ssh root@<the machine's IP>`. The login message shows a join code (`taskdesk://join?…`) and
 a QR code. The code is for a computer: paste it into the desktop app's start page (Windows, Linux; on a Mac File ›
-Change Server…, or open the link). The phone app needs a phone code: once the computer is in, Settings › Taskdesk
+Server › Add Server…, or open the link). The phone app needs a phone code: once the computer is in, Settings › Taskdesk
 network › Add a phone there (the phone apps answer the computer code with that hint). You are in as the
 server's first person and its admin. The welcome tour connects your model account and walks you through the rest:
 GitHub for your repos, the server browser for sign-ins, passwords, the phone app. GitHub goes through Taskdesk's GitHub

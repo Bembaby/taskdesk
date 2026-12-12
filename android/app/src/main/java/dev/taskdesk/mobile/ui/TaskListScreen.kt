@@ -69,6 +69,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.runtime.Composable
@@ -183,6 +184,8 @@ fun TaskListScreen(
     /** "Share to…" (SharePickerScreen.kt): the list picks where a share goes. A row or a Bot is the pick (`onOpen`),
      *  New task sits on top, a search filters the rows; no swipes, no menus. */
     pick: ListPick? = null,
+    /** Two saved servers or more: the current one's name under the title, a tap lists them to switch (or add one). */
+    servers: ServerChoice? = null,
 ) {
     val p = LocalPalette.current
     val segments = Segment.shown(workingChip)
@@ -203,7 +206,7 @@ fun TaskListScreen(
                 navigationIcon = { IconButton(onClick = pick.onCancel) { Icon(Icons.Filled.Close, tr("Cancel")) } },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = p.bg),
             ) else TopAppBar(
-                title = { Text(tr("Tasks"), fontWeight = FontWeight.SemiBold) },
+                title = { if (servers != null) ServerSwitcher(servers) else Text(tr("Tasks"), fontWeight = FontWeight.SemiBold) },
                 actions = { QuickLinkButton() },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = p.bg),
             )
@@ -592,3 +595,40 @@ private fun sectionHead(head: String): String {
 
 /** A swipe's word of rowActionsOf (tested in English) in the app's language; "Archive" is the verb there. */
 private fun rowActionLabel(label: String): String = if (label == "Archive") tr("Archive##verb") else tr(label)
+
+/** The task list's title with the current server's name under it; a tap lists the saved servers (a check on the
+ *  current one) and "Add server…" (web/servers.ts serverLabels). */
+@Composable
+private fun ServerSwitcher(servers: ServerChoice) {
+    val p = LocalPalette.current
+    var open by remember { mutableStateOf(false) }
+    Box {
+        Row(
+            Modifier.clip(RoundedCornerShape(8.dp)).clickable { open = true }.padding(end = 4.dp)
+                .semantics { contentDescription = tr("Server: {name}. Switch server", "name" to (servers.currentLabel ?: "")) },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column {
+                Text(tr("Tasks"), fontWeight = FontWeight.SemiBold)
+                servers.currentLabel?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = p.inkMuted, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
+            }
+            Icon(androidx.compose.material.icons.Icons.Filled.ArrowDropDown, null, tint = p.inkMuted, modifier = Modifier.size(20.dp))
+        }
+        DropdownMenu(open, onDismissRequest = { open = false }) {
+            servers.entries.forEach { e ->
+                val here = e.id == servers.current
+                DropdownMenuItem(
+                    text = { Text(e.label, fontWeight = if (here) FontWeight.SemiBold else null, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
+                    leadingIcon = { if (here) Icon(Icons.Filled.Check, tr("Current")) else Spacer(Modifier.size(24.dp)) },
+                    onClick = { open = false; if (!here) servers.onSwitch(e.id) },
+                )
+            }
+            HorizontalDivider(color = p.line)
+            DropdownMenuItem(
+                text = { Text(tr("Add server…")) },
+                leadingIcon = { Icon(Icons.Filled.Add, null) },
+                onClick = { open = false; servers.onAdd() },
+            )
+        }
+    }
+}

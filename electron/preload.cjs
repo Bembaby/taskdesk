@@ -81,8 +81,19 @@ const calls = {
   // The channel this app updates on (stable, beta, edge) and its switch. The page keeps it equal to the server's (web/App.tsx).
   updateChannel: () => ipcRenderer.invoke('update:channel'),
   setUpdateChannel: (channel) => ipcRenderer.invoke('update:set-channel', String(channel)),
-  // Settings › General › Server › Change server… (also File › Change Server…): the start page with the address field.
-  changeServer: () => ipcRenderer.invoke('server:change'),
+  // The saved servers (servers.cjs; Settings › General › Server, ⌘K, the sidebar's switcher, File › Server): the list
+  // {list: [{id, name, host, current}], current}, switch to one (the app starts again on it), remove one (the app asks
+  // first), add one (the start page with Cancel), and the current server's own name (GET /api/setup's hub).
+  servers: () => ipcRenderer.invoke('servers:list'),
+  switchServer: (id) => ipcRenderer.invoke('servers:switch', String(id)),
+  removeServer: (id) => ipcRenderer.invoke('servers:remove', String(id)),
+  addServer: () => ipcRenderer.invoke('server:change'),
+  nameServer: (name) => ipcRenderer.invoke('servers:name', String(name)),
+  onServersChanged: (cb) => {
+    const on = () => cb();
+    ipcRenderer.on('servers:changed', on);
+    return () => ipcRenderer.removeListener('servers:changed', on);
+  },
   // New task › Private: start the task in this computer's own Taskdesk and open the private window (main.cjs).
   privateTask: (task) => ipcRenderer.invoke('private:task', { prompt: String(task?.prompt ?? ''), cwd: String(task?.cwd ?? ''), model: String(task?.model ?? '') }),
   // The welcome tour's "Where should your agents run?": join a server with the pasted code ({ok, error}), or open the

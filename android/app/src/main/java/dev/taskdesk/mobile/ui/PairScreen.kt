@@ -10,6 +10,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -55,12 +60,12 @@ import java.net.URLEncoder
 private enum class Cam { Asking, Granted, Denied, None }
 
 /**
- * Not paired yet: ⇧I in Taskdesk on the computer shows a QR code of a taskdesk://pair link. This screen asks for the
+ * Not paired yet (or "Add server", `onCancel` set: a back arrow, no demo; a pairing adds the server and switches to it): ⇧I in Taskdesk on the computer shows a QR code of a taskdesk://pair link. This screen asks for the
  * camera and scans it right away; typing the details (or pasting the link) is the fallback below, opened by itself
  * when the camera is denied or missing. The phone's own camera app still opens such a link here too.
  */
 @Composable
-fun PairScreen(onPair: (String) -> Boolean, onDemo: () -> Unit, joining: Boolean = false, joinError: String? = null) {
+fun PairScreen(onPair: (String) -> Boolean, onDemo: () -> Unit, joining: Boolean = false, joinError: String? = null, onCancel: (() -> Unit)? = null) {
     val p = LocalPalette.current
     val clip = LocalClipboardManager.current
     val context = LocalContext.current
@@ -105,7 +110,10 @@ fun PairScreen(onPair: (String) -> Boolean, onDemo: () -> Unit, joining: Boolean
         Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text(tr("Connect to Taskdesk"), style = MaterialTheme.typography.headlineSmall, color = p.ink)
+        if (onCancel != null) Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onCancel, modifier = Modifier.padding(end = 4.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, tr("Back")) }
+            Text(tr("Add server"), style = MaterialTheme.typography.headlineSmall, color = p.ink)
+        } else Text(tr("Connect to Taskdesk"), style = MaterialTheme.typography.headlineSmall, color = p.ink)
         Text(
             tr("Scan the phone code from Settings › Places › Taskdesk network › Add a phone, on a computer that is in already. The join link of your server's setup is for a computer: join with the desktop app there first. No Tailscale needed."),
             color = p.inkMuted,
@@ -202,12 +210,14 @@ fun PairScreen(onPair: (String) -> Boolean, onDemo: () -> Unit, joining: Boolean
                 if (!badLink) link = ""
             }) { Text(if (link.isBlank()) tr("Paste and connect") else tr("Connect with the link")) }
         }
-        Text(
-            tr("No Taskdesk yet? Try the app with sample tasks first. Nothing leaves this phone."),
-            color = p.inkMuted,
-            modifier = Modifier.padding(top = 8.dp),
-        )
-        OutlinedButton(onClick = onDemo) { Text(tr("Try the demo")) }
+        if (onCancel == null) {
+            Text(
+                tr("No Taskdesk yet? Try the app with sample tasks first. Nothing leaves this phone."),
+                color = p.inkMuted,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+            OutlinedButton(onClick = onDemo) { Text(tr("Try the demo")) }
+        }
         TextButton(onClick = { openPrivacy(context) }) { Text(tr("Privacy policy")) }
     }
 }

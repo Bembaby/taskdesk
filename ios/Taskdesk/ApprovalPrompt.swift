@@ -49,6 +49,17 @@ final class ApprovalCenter: ObservableObject {
         poll = nil
     }
 
+    /// Another server became current (Store.connect), or the last one went: nothing of the old server's requests stays.
+    func reset() {
+        vaultEtag = nil
+        loadedAt = nil
+        if vault != nil { vault = nil }
+        if !items.isEmpty { items = [] }
+        if !later.isEmpty { later = [] }
+        if result != nil { result = nil }
+        update()
+    }
+
     /// Reads the open requests from Taskdesk and shows or hides the popup. `force`: a push or a tap asked for it, so a
     /// request put off with Later comes back.
     func refresh(force: Bool = false) async {

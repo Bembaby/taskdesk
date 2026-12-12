@@ -30,6 +30,7 @@ import {
   RemindDialog,
   type PaletteCommand,
 } from "./dialogs.tsx";
+import { AddServerDialog, SERVER_PICK_KEY, ServerSwitcher, serverCommands, serverKeyLabel, useServers } from "./ServerSwitch.tsx";
 import { here, setMode } from "./mode.ts";
 import { VOICE_CANCEL, VOICE_RETRY, VOICE_SETTING } from "./Voice.tsx";
 import { VoicePage } from "./VoiceSettings.tsx";
@@ -212,10 +213,11 @@ const SETTINGS_EVENT = "taskdesk:settings";
 const inElectron = navigator.userAgent.includes("Electron");
 // The desktop app on a Mac: only there is there a local service for private sessions (Windows and Linux show a server).
 const inMacApp = inElectron && navigator.userAgent.includes("Macintosh");
-// Change the server this app shows (File › Change Server…, every computer): the desktop app's start page with the address field.
-type ServerApp = { changeServer?: () => Promise<boolean>; openCreateServer?: (preset: { provider?: string; size?: string }) => Promise<boolean> };
-const changeServerApp = () => (window as Window & { taskdeskApp?: ServerApp }).taskdeskApp?.changeServer;
-const changeServer = () => void changeServerApp()?.();
+// Add a server (File › Server › Add Server…, every computer): the desktop app's start page with the address field.
+// The saved servers and switching between them: useServers (ServerSwitch.tsx).
+type ServerApp = { addServer?: () => Promise<boolean>; openCreateServer?: (preset: { provider?: string; size?: string }) => Promise<boolean> };
+const addServerApp = () => (window as Window & { taskdeskApp?: ServerApp }).taskdeskApp?.addServer;
+const addServer = () => void addServerApp()?.();
 // Private sessions (⌥⌘P): the Mac app opens the Mac's own Taskdesk in a window of its own (electron/main.cjs).
 const openPrivate = () => {
   window.open("taskdesk://private");
@@ -621,6 +623,11 @@ export function App() {
   const [awakeFor, setAwakeFor] = useState({ awakeServer: true, awakeComputerUse: true });
   // Server mode (TASKDESK_MODE=server on Linux): no keep awake, no Electron menu.
   const [server, setServer] = useState(false);
+  // The server's own name (/api/setup `hub` on a server): the saved servers keep it (ServerSwitch.tsx).
+  const [hubName, setHubName] = useState("");
+  const servers = useServers(hubName);
+  // G S: the quick server picker (the palette with only the saved servers).
+  const [serverPick, setServerPick] = useState(false);
   // Private sessions (the Mac's own Taskdesk while a server is set up): nothing here goes to the server.
   const [privateSide, setPrivateSide] = useState(false);
   // What is set up here (caps.ts): keys, commands and Settings rows show only with their prerequisite.
@@ -642,6 +649,7 @@ export function App() {
       .then((s) => {
         setMode(s.mode, s.hub);
         setServer(s.mode === "server");
+        setHubName(s.mode === "server" ? s.hub ?? "" : "");
         setPrivateSide(!!s.private);
         setCaps({ incognito: s.mode === "server", ...(s.incognito !== undefined ? { incognito: s.incognito } : {}), ...s.caps });
         setSrvCaps(getCaps());
@@ -4214,13 +4222,16 @@ export function App() {
         hint: updateReady ? tr("Ready to load") : appUpdate ? tr("The desktop app's new version is downloaded") : undefined,
         run: updateNow,
       },
+      // The saved servers (ServerSwitch.tsx): switch to each other one (⌥⌘1 – ⌥⌘9), add one; G S lists only these.
+      ...serverCommands(servers, tr),
       {
-        id: "change-server",
-        label: tr("Change server…"),
-        hint: tr("Connect this app to another server, or sign out of this one"),
-        group: "Taskdesk",
-        when: inElectron && !!changeServerApp(),
-        run: changeServer,
+        id: "server-pick",
+        label: tr("Switch server…"),
+        hint: tr("Your saved servers"),
+        group: "Servers",
+        keys: SERVER_PICK_KEY,
+        when: servers.list.length > 1,
+        run: () => setServerPick(true),
       },
       ...(["economy", "balanced", "quality"] as const).map((m) => ({
         id: `route-${m}`,
@@ -4706,6 +4717,7 @@ export function App() {
     // Groups stay English above (they order the list); the palette shows them in the person's language.
     return c.filter((x) => x.when !== false).map((x) => ({ ...x, group: tr(x.group) }));
   }, [
+    servers,
     besideSettings,
     toggleSettingsBeside,
     devOn,
@@ -5022,6 +5034,7 @@ export function App() {
         taskModel ||
         (browserOpen && !browserDockMode) ||
         palette ||
+        serverPick ||
         remind ||
         report ||
         e.metaKey ||
@@ -5073,6 +5086,12 @@ export function App() {
         if (k === "m") {
           e.preventDefault();
           showInbox();
+          return;
+        }
+        // G S: switch server (the saved servers, ServerSwitch.tsx).
+        if (k === "s" && servers.list.length > 1) {
+          e.preventDefault();
+          setServerPick(true);
           return;
         }
         const t = TABS.find((x) => x.key.toLowerCase() === k);
@@ -5161,6 +5180,8 @@ export function App() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [
+    servers,
+    serverPick,
     devOn,
     toggleSide,
     navGo,
@@ -5427,17 +5448,37 @@ export function App() {
                 {notifyOn && <WebPushRow />}
               </SetGroup>
             )}
-            {(server || (inElectron && changeServerApp())) && (
-              // One place for the server this app shows, like the phone apps' Server page (web/serverinfo.ts).
+            {(server || inElectron || servers.list.length > 1) && (
+              // One place for the server this app shows, like the phone apps' Server page (web/serverinfo.ts), and the
+              // saved servers of this device (ServerSwitch.tsx): switch (⌥⌘1 – ⌥⌘9, G S), remove, add.
               <SetGroup title="Server">
-                <SetRow label={tr("Address")} tip={tr("The server this app shows. Change server… opens the start page with the address field; Cancel there keeps this one.")}>
+                <SetRow label={tr("Address")} tip={servers.desktop ? tr("The server this app shows. Add server… opens the start page with the address field; Cancel there keeps this one.") : undefined}>
                   <span style={{ fontFamily: "var(--font-mono)" }}>{window.location.host}</span>
-                  {inElectron && changeServerApp() && (
-                    <Button size="sm" onClick={changeServer} tip={tr("Connect to another server, or disconnect from this one")}>
-                      {tr("Change server…")}
-                    </Button>
-                  )}
                 </SetRow>
+                {servers.available && (
+                <SetRow label={tr("Your servers")} tip={tr("Every server this device was connected to. Switch with ⌥⌘1 to ⌥⌘9 or G S; the list stays on this device.")}>
+                  <Button size="sm" onClick={servers.add} tip={servers.desktop ? tr("Connect to another server with its join code or address") : tr("Open another Taskdesk server in this browser")}>
+                    {tr("Add server…")}
+                  </Button>
+                </SetRow>
+                )}
+                {servers.list.map((s, i) => (
+                  <SetRow key={s.id} label={s.name} sub={s.host && s.host !== s.name && !s.name.endsWith(`(${s.host})`) ? s.host : undefined}>
+                    {!s.current && !!s.needs && <Badge tone="now">{tr("{n} need you", { n: s.needs })}</Badge>}
+                    {s.current ? (
+                      <Badge tone="ok">{tr("Current")}</Badge>
+                    ) : (
+                      <Button size="sm" onClick={() => servers.switchTo(s.id)} tip={serverKeyLabel(i + 1) ? tr("Switch to this server · {key}", { key: serverKeyLabel(i + 1) }) : tr("Switch to this server")} kbd={serverKeyLabel(i + 1) || undefined}>
+                        {tr("Switch##verb")}
+                      </Button>
+                    )}
+                    {servers.canRemove(s.id) && (
+                      <Button size="sm" variant="ghost" onClick={() => servers.remove(s.id)} tip={tr("Forget this server on this device; nothing on it is deleted")}>
+                        {tr("Remove")}
+                      </Button>
+                    )}
+                  </SetRow>
+                ))}
                 {server && srvUpdate && (
                   <SetRow label={tr("Updates")} tip={tr("Update now, the channel and automatic updates are in Settings › Care › Server updates")}>
                     {(() => {
@@ -6135,7 +6176,9 @@ export function App() {
       <Dividers />
       <aside className="side">
         <div className="side-top">
-          {!phone && (
+          {!phone && servers.list.length > 1 ? (
+            <ServerSwitcher servers={servers} onManage={() => setSettings("general")} />
+          ) : !phone && (
             <span className="side-brand" aria-label="Taskdesk">
               <svg className="side-logo" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="14" fill="none" stroke="currentColor" strokeWidth="5" strokeLinecap="round" strokeDasharray="60.9 27.0" transform="rotate(-112 24 24)" /><circle cx="11.1" cy="18.5" r="4.5" fill="var(--live)" /></svg>
               <span>Taskdesk</span>
@@ -6599,7 +6642,7 @@ export function App() {
             onShortcuts={() => setHelp(true)}
             onTour={() => setTour(true)}
             onReport={() => void openReport({ task: task?.id ?? null })}
-            onSignOut={inElectron && changeServerApp() ? changeServer : undefined}
+            onSignOut={servers.desktop ? servers.add : undefined}
           />
         </div>
         </div>
@@ -6897,6 +6940,16 @@ export function App() {
           onClose={() => setPalette(false)}
         />
       )}
+      {serverPick && (
+        // G S: the palette with only the saved servers (ServerSwitch.tsx serverCommands).
+        <CommandPalette
+          commands={serverCommands(servers, tr).map((c) => ({ ...c, group: tr(c.group) }))}
+          placeholder={tr("Switch to a server")}
+          onRun={(id) => serverCommands(servers, tr).find((c) => c.id === id)?.run()}
+          onClose={() => setServerPick(false)}
+        />
+      )}
+      {servers.adding && <AddServerDialog servers={servers} />}
       {remind && task && (
         <RemindDialog
           title={task.title}
@@ -7337,8 +7390,8 @@ function ReconnectBanner({ state, onRetry }: { state: { since: number; nextAt: n
         {tr("Reconnect")}
       </Button>
       {/* The desktop app, after a couple of failed tries: another server is one click away (File › Change Server…). */}
-      {state.attempt > 1 && changeServerApp() && (
-        <Button variant="ghost" size="sm" className="netbar-btn" onClick={changeServer} data-tip={tr("Connect to another server, or join one with a code")}>
+      {state.attempt > 1 && addServerApp() && (
+        <Button variant="ghost" size="sm" className="netbar-btn" onClick={addServer} data-tip={tr("Connect to another server, or join one with a code")}>
           {tr("Change server")}
         </Button>
       )}

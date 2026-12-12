@@ -583,6 +583,21 @@ class VaultModel(private val app: Application, private val scope: CoroutineScope
         }
     }
 
+    /** Another server is current: what was shown of the last one goes; this one's settings load (ServerFiles moved them). */
+    fun switched() {
+        Passwords.reset()
+        page.value = null
+        mac.value = null
+        error.value = null
+        note.value = null
+        pairCode.value = null
+        confirmLogins.value = null
+        later.value = emptySet()
+        result.value = null
+        front.value = null
+        window.value = prefs.getInt("macWindow", 120).takeIf { w -> Signed.windows.any { it.first == w } } ?: 120
+    }
+
     fun forgetAll() {
         Passwords.forget(app)
         SecretStore.clear(app)

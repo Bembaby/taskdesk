@@ -58,6 +58,8 @@ export function Help({ onClose, server = false, caps: given, whatsapp = false }:
     ['⇧T', 'New to-do'], ['⇧J', 'To-dos beside the task (again: hide)'],
     ['G M', 'Inbox: mail and chats'],
     ['⌘K', 'All commands'],
+    ['G S', 'Switch server: your saved servers'],
+    ['⌥⌘1 – ⌥⌘9', 'Switch to your first to ninth saved server'],
     ['G I   or   ⌘1', 'Needs you'],
     ['G W   or   ⌘2', 'Working'],
     ['G A   or   ⌘3', 'Archive'],
@@ -1175,7 +1177,7 @@ function score(cmd: PaletteCommand, q: string): number {
   return label.startsWith(words[0]) ? 3 : label.split(/\s+/).some((w) => w.startsWith(words[0])) ? 2 : 1;
 }
 
-export function CommandPalette({ commands, extra, onRun, onClose }: { commands: PaletteCommand[]; extra?: (q: string) => PaletteCommand[]; onRun: (id: string) => void; onClose: () => void }) {
+export function CommandPalette({ commands, extra, onRun, onClose, placeholder }: { commands: PaletteCommand[]; extra?: (q: string) => PaletteCommand[]; onRun: (id: string) => void; onClose: () => void; /** The field's hint (G S: "Switch to a server"); default "Search commands". */ placeholder?: string }) {
   const tr = useT();
   const [q, setQ] = useState('');
   const [active, setActive] = useState(0);
@@ -1221,7 +1223,7 @@ export function CommandPalette({ commands, extra, onRun, onClose }: { commands: 
   let lastGroup = '';
   return (
     <Surface className="palette" onClose={onClose} aria-label={tr('Command palette')}>
-        <Input bare autoFocus className="pal-input" value={q} onChange={(e) => setQ(e.target.value)} placeholder={tr('Search commands')} aria-label={tr('Search commands')} spellCheck={false} />
+        <Input bare autoFocus className="pal-input" value={q} onChange={(e) => setQ(e.target.value)} placeholder={placeholder ?? tr('Search commands')} aria-label={placeholder ?? tr('Search commands')} spellCheck={false} />
         <div className="pick-list pal-list" ref={listRef}>
           {shown.length === 0 && <Empty center>{tr('No command matches.')}</Empty>}
           {shown.map((c, i) => {

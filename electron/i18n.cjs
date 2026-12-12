@@ -23,6 +23,27 @@ const DE = {
   'Your Computer…': 'Dein Computer …',
   "I'm Closing My Computer…": 'Ich klappe meinen Computer zu …',
   'Change Server…': 'Server wechseln …',
+  // File › Server (main.cjs serverMenu): the saved servers, add one, remove the current one.
+  Server: 'Server',
+  'Add Server…': 'Server hinzufügen …',
+  '{n} need you': '{n} brauchen dich',
+  // Notifications from the other saved servers (watch.cjs)
+  'Has a question': 'Hat eine Frage',
+  'Is done': 'Ist fertig',
+  'Hit a usage limit': 'Hat ein Nutzungslimit erreicht',
+  'Stopped with an error': 'Mit einem Fehler gestoppt',
+  Stopped: 'Gestoppt',
+  'Needs you': 'Braucht dich',
+  '(+{n} more)': '(+{n} weitere)',
+  'A task': 'Eine Aufgabe',
+  Remove: 'Entfernen',
+  'This computer': 'Dieser Computer',
+  'Remove This Server…': 'Diesen Server entfernen …',
+  'Remove {name} from this app?': '{name} aus dieser App entfernen?',
+  'Taskdesk forgets this server and opens the next one. Nothing on the server is deleted; you can add it again with a new join code or its address.':
+    'Taskdesk vergisst diesen Server und öffnet den nächsten. Auf dem Server wird nichts gelöscht; du kannst ihn mit einem neuen Beitrittscode oder seiner Adresse wieder hinzufügen.',
+  'Taskdesk forgets this server. Nothing on the server is deleted; you can add it again with a new join code or its address.':
+    'Taskdesk vergisst diesen Server. Auf dem Server wird nichts gelöscht; du kannst ihn mit einem neuen Beitrittscode oder seiner Adresse wieder hinzufügen.',
   'Set Up a New Server…': 'Neuen Server einrichten …',
   'Ask Again for Every Task': 'Bei jeder Aufgabe wieder fragen',
   'This computer: {state}': 'Dieser Computer: {state}',

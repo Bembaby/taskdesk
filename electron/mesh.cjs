@@ -88,7 +88,7 @@ function stateDir(userData, control) {
 
 /**
  * Where a join code's new node comes up: a fresh folder next to the server's own, never the old node's keys. tsnet
- * ignores a join key while its folder holds a node, so a join as another person (File › Change Server…) kept the old
+ * ignores a join key while its folder holds a node, so a join as another person (File › Server › Add Server…) kept the old
  * node and Headscale got two nodes of one machine key, the new one never online (#1112). Only a join that worked
  * replaces the server's folder (replaceState); a failed one leaves the old node as it was.
  */

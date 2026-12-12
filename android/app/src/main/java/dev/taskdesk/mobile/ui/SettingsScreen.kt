@@ -215,7 +215,7 @@ fun SettingsScreen(
                 val named = server?.isServer ?: isServer
                 item { Head(tr("Server")) }
                 item { SettingsRow(if (named) tr("Server") else "Taskdesk", value = if (server?.track?.mismatch == true) tr("Not on the server's channel") else ServerInfo.summary(offline, server?.update, server?.behind), onClick = actions.server) }
-                item { SetFoot(if (named) tr("The server this phone is connected to: how it is reached, its version and updates. Disconnect there, also to switch to another server.") else tr("The Taskdesk this phone is connected to: how it is reached, its version and updates. Disconnect there, also to switch to another server.")) }
+                item { SetFoot(if (named) tr("The server this phone is connected to: how it is reached, its version and updates. Switch to another server, add one or disconnect there.") else tr("The Taskdesk this phone is connected to: how it is reached, its version and updates. Switch to another server, add one or disconnect there.")) }
             }
             item { Spacer8() }
             item { SettingsRow(tr("Privacy policy"), chevron = false, onClick = { openPrivacy(ctx) }) }

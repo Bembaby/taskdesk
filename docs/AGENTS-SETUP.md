@@ -176,6 +176,6 @@ ssh -t root@<server> 'curl -fsSL https://taskdesk.dev/install.sh | bash'
 ```
 
 It takes 10 to 15 minutes and prints a join code (`taskdesk://join?…`) at the end: the person pastes it into the
-desktop app's start page (File › Change Server… later). No server yet: the desktop app makes one (File › Set Up a New
+desktop app's start page (File › Server › Add Server… later). No server yet: the desktop app makes one (File › Set Up a New
 Server…), or [deploy.md](deploy.md) per cloud provider, with the user data to paste. Then steps 3 to 5 as above, in
 the app that shows the server.

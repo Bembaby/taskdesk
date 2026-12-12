@@ -23,6 +23,8 @@ struct TaskdeskApp: App {
 
     init() {
         KeychainNames.migrate()  // before anything reads a key: older builds named the items differently
+        Servers.migrate()  // the one pairing of older builds becomes the first saved server (Servers.swift)
+        if let id = Servers.currentId { PwShared.adoptPage(id) }  // AutoFill's vaults as last seen are the current server's
         URLProtocol.registerClass(DemoURLProtocol.self) // the demo's calls through URLSession.shared too (push, vault)
         PerfMetrics.start() // MetricKit's daily numbers and hang stacks, kept for a bug report (Perf.swift)
         #if DEBUG
@@ -148,6 +150,9 @@ enum RootLinks {
 /// (opened by itself when the camera is off or denied).
 struct PairView: View {
     @EnvironmentObject var store: Store
+    /// Opened from Settings › Server › Add server or the switcher in the task list (a sheet): Cancel closes it, and a
+    /// new server closes it once it is added and current. nil: the first start (no server yet).
+    var onClose: (() -> Void)? = nil
     @Environment(\.scenePhase) private var phase
     @State private var camera = CameraAccess.current
     @State private var manual = false
@@ -178,7 +183,7 @@ struct PairView: View {
                         TextField(tr("Port"), text: $port).keyboardType(.numberPad)
                         SecureField("Token", text: $token).textInputAutocapitalization(.never).autocorrectionDisabled()
                         Button(tr("Connect")) {
-                            store.pair(Pairing(host: host.trimmingCharacters(in: .whitespaces), port: Int(port) ?? 5272, token: token.trimmingCharacters(in: .whitespaces)))
+                            connect(Pairing(host: host.trimmingCharacters(in: .whitespaces), port: Int(port) ?? 5272, token: token.trimmingCharacters(in: .whitespaces)))
                         }
                         .disabled(!Pairing.isTailnet(host.trimmingCharacters(in: .whitespaces)) || token.count < 32)
                         Button(tr("Paste the link")) { pasteLink() }
@@ -188,13 +193,22 @@ struct PairView: View {
                         }
                     }
                 }
-                Section {
-                    Button(tr("Try the demo")) { store.startDemo() }
-                } footer: {
-                    Text(tr("No Taskdesk yet? The demo shows the app with sample tasks. Nothing runs and nothing leaves this {device}; leave it in Settings.", ["device": Device.name]))
+                // The demo only on the first start: once a server is saved, the app shows real tasks.
+                if onClose == nil {
+                    Section {
+                        Button(tr("Try the demo")) { store.startDemo() }
+                    } footer: {
+                        Text(tr("No Taskdesk yet? The demo shows the app with sample tasks. Nothing runs and nothing leaves this {device}; leave it in Settings.", ["device": Device.name]))
+                    }
                 }
             }
-            .navigationTitle(tr("Connect to Taskdesk"))
+            .navigationTitle(onClose == nil ? tr("Connect to Taskdesk") : tr("Add server"))
+            .navigationBarTitleDisplayMode(onClose == nil ? .automatic : .inline)
+            .toolbar {
+                if let onClose {
+                    ToolbarItem(placement: .cancellationAction) { Button(tr("Cancel")) { onClose() } }
+                }
+            }
             .task {
                 camera = await CameraAccess.request()
                 if camera != .granted { manual = true }
@@ -249,7 +263,13 @@ struct PairView: View {
         notPairing = false
         computerCode = false
         UINotificationFeedbackGenerator().notificationOccurred(.success)
+        connect(p)
+    }
+
+    /// Adds the server and makes it current (Store.pair); from Add server the sheet closes.
+    private func connect(_ p: Pairing) {
         store.pair(p)
+        onClose?()
     }
 
     private func pasteLink() {
@@ -257,7 +277,7 @@ struct PairView: View {
         if let link, let p = Pairing.from(url: link) {
             badLink = false
             computerCode = false
-            store.pair(p)
+            connect(p)
         } else {
             badLink = true
             computerCode = link.map(Pairing.isComputerJoin) ?? false

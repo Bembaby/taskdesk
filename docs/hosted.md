@@ -62,7 +62,7 @@ The provider's metadata service, where the user data stays, answers only root on
 Send the customer the join code (`taskdesk://join?…`) through a private channel. It works once, for one device, and
 runs out after 30 minutes. `watch` stops at the first one; `watch acme --no-once` keeps going and shows each newer
 code until the first device joined. The customer pastes it on the
-desktop app's start page (or File › Change Server…), and is the server's admin. The code is for a computer: the phone
+desktop app's start page (or File › Server › Add Server…), and is the server's admin. The code is for a computer: the phone
 app gets its own code on that computer afterwards (Settings › Taskdesk network › Add a phone).
 
 `node hosted/provision.mjs list` shows every customer, its state (installing, ready, joined, destroyed), the server

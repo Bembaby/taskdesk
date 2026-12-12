@@ -32,6 +32,7 @@ const cuaDriver = require('./cuadriver.cjs');
 const serverVersion = require('./serverversion.cjs');
 const linux = require('./linux.cjs');
 const mesh = require('./mesh.cjs');
+const watch = require('./watch.cjs');
 const chromeRelay = require('./chromerelay.cjs');
 const oauthListen = require('./oauthcallback.cjs');
 const joinhandover = require('./joinhandover.cjs');
@@ -61,7 +62,7 @@ const LINUX_KIND = LINUX ? linux.installKind() : null;
 // The AppImage's runtime sets these for the app; they must not reach what the app starts (Chrome, the commands of
 // "Run on your computer"): a program started from there would take itself for this AppImage.
 const APPIMAGE = LINUX_KIND === 'appimage' ? process.env.APPIMAGE : null;
-// Every restart of the app goes through here (a join, Change Server, a new port, the Allow panel's restart). Linux: a
+// Every restart of the app goes through here (a join, a server switch, a new port, the Allow panel's restart). Linux: a
 // waiter of its own starts the app (an AppImage from its file, not its mount) once this process is gone, and the app
 // quits the normal way (linux.cjs restartApp, #1110). Mac and Windows: Electron's relaunch, then exit.
 let restarting = false;
@@ -115,6 +116,16 @@ const BUNDLE = process.env.TASKDESK_LOCAL_SERVICE === '0' ? null : localService.
 // while the app shows a server: it is the private side and the server's link to this Mac (server/macagent.ts).
 // A port below 1024 is no service of ours (a person cannot bind it; the checks use 127.0.0.1:9 for "no server").
 const SELF_SERVICE = !!BUNDLE && (MAC || LINUX) && !MESH && connect.isLocal(URL) && localService.portOf(URL) >= 1024;
+// The saved servers (servers.cjs, File › Server): "This computer" is one of them wherever the app carries its own
+// service (Mac, Linux), so one can always go back to it. The first start with the list brings the server of before
+// into it (server.migrate), so nobody loses theirs.
+const HAS_LOCAL = !!BUNDLE && (MAC || LINUX);
+const serversOpts = () => ({ local: HAS_LOCAL, localName: L('This computer') });
+try {
+  server.migrate(SERVER_FILE, { local: HAS_LOCAL });
+} catch (err) {
+  console.log('[servers]', err.message);
+}
 // Without a service of its own (Windows) the first screen is the welcome tour's "Where should your agents live?"
 // (web/where.tsx, shipped in resources/web; apppage.cjs) instead of the plain start page, so setting up or joining a
 // server looks the same as on a Mac or Linux. A dev run (`pnpm app`) uses the repository's dist/ once it is built.
@@ -525,10 +536,35 @@ ipcMain.handle('permissions:ask', async (e, kind) => {
   return true;
 });
 
-// Settings › General › Server › Change server…: the same as File › Change Server… (only from the Taskdesk window).
+// Settings › General › Server › Add server… (also File › Server › Add Server…): the start page with Cancel; a server
+// it connects to joins the saved ones and becomes the current one.
 ipcMain.handle('server:change', (e) => {
   if (!fromTaskdesk(e)) throw new Error('not allowed');
   changeServer();
+  return true;
+});
+// The saved servers (servers.cjs): the list for the page's switcher ({list: [{id, name, host, current}], current}),
+// switch to one (the app starts again on it), remove one (after the person's yes), and the current one's own name.
+ipcMain.handle('servers:list', (e) => {
+  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  return withNeeds(server.savedServers(SERVER_FILE, serversOpts()));
+});
+ipcMain.handle('servers:switch', (e, id) => {
+  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  return switchServer(String(id || ''));
+});
+ipcMain.handle('servers:remove', (e, id) => {
+  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  return removeSavedServer(String(id || ''));
+});
+ipcMain.handle('servers:name', (e, name) => {
+  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  try {
+    server.nameCurrent(SERVER_FILE, String(name || ''), serversOpts());
+    menu();
+  } catch (err) {
+    console.log('[servers]', err.message);
+  }
   return true;
 });
 // The welcome tour's first screen (web/Onboarding.tsx, "Where should your agents run?"): the person's own paste of a
@@ -735,7 +771,7 @@ let attempt = 0;
 let retryTimer = null;
 let loading = false;
 let showingOffline = false;
-// File › Change Server… shows the start page with no retry waiting: its Cancel (and Esc) must still load the server again.
+// File › Server › Add Server… shows the start page with no retry waiting: its Cancel (and Esc) must still load the server again.
 let changingServer = false;
 let lastKickstart = 0;
 // While the app's own service starts, a quick look every second whether it answers (stopWatchStart, scheduleRetry).
@@ -763,7 +799,7 @@ const onOwnPage = () => {
 function showOffline(state) {
   if (!win || setupOpen) return;
   // No server set yet (Windows): the tour's "Where" screen of the app's own (START_PAGE). The plain start page stays for
-  // File › Change Server… (it has Cancel) and for an error to show.
+  // File › Server › Add Server… (it has Cancel) and for an error to show.
   if (START_PAGE && state.kind === 'noservice' && !state.cancel && !state.failed) {
     showingOffline = true;
     if (win.webContents.getURL() === appPage.WHERE_URL) return;
@@ -987,7 +1023,7 @@ let joining = false;
 async function joinServer(code) {
   if (!win || joining) return;
   let j;
-  // The app had a server to go back to (File › Change Server…, or a join link while the server's page was open): the
+  // The app had a server to go back to (File › Server › Add Server…, or a join link while the server's page was open): the
   // page that says why a join failed keeps Cancel (and Esc), which loads that server again (#1112).
   const back = changingServer || !showingOffline;
   const fail = (err, value = '') => {
@@ -1010,6 +1046,10 @@ async function joinServer(code) {
   clearTimeout(retryTimer);
   retryTimer = null;
   stopWatchStart();
+  // A background node of that network (watch.cjs) holds its folder: it ends before the join replaces it.
+  try {
+    await stopWatcher(`net:${new globalThis.URL(j.control).host.toLowerCase()}`);
+  } catch {}
   showingOffline = false;
   showOffline({ ...connect.pageState({ url: URL, reason: { kind: 'joining' }, mac: MAC }), host: mesh.serverName(j.target) });
   let node = null;
@@ -1119,7 +1159,8 @@ async function load() {
     if (!win) return;
     if (!verifyLocalOwner()) throw new Error('Local service is not ready');
     answered = true;
-    await withTimeout(win.loadURL(meshNode ? mesh.firstPage(URL, meshNode.secret) : URL), connect.loadTimeout(attempt), () => win?.webContents.stop());
+    const openTask = takeOpen();
+    await withTimeout(win.loadURL(watch.withTask(meshNode ? mesh.firstPage(URL, meshNode.secret) : URL, openTask)), connect.loadTimeout(attempt), () => win?.webContents.stop());
     attempt = 0;
     showingOffline = false;
     void checkServiceVersion();
@@ -1258,7 +1299,7 @@ function createWindow() {
       setServer(url);
       return;
     }
-    // The server cannot be reached: the offline page's "Change server" (the same as File › Change Server…).
+    // The server cannot be reached: the offline page's "Change server" (the same as File › Server › Add Server…).
     if (url.startsWith(connect.CHANGE_URL)) {
       e.preventDefault();
       changeServer();
@@ -1753,7 +1794,7 @@ function menu() {
         { type: 'separator' },
         ...appItems,
         { type: 'separator' },
-        { label: L('Change Server…'), click: () => changeServer() },
+        serverMenu(),
         { label: L('Set Up a New Server…'), click: () => openSetup(null) },
         ...cloudItems(),
         ...(computer ? [{ label: computerLabel(), enabled: false }, ...(computer.grants().size ? [{ label: L('Ask Again for Every Task'), click: () => (computer.forgetGrants(), menu()) }] : [])] : []),
@@ -1783,7 +1824,7 @@ function menu() {
         ...(PRIVATE_URL ? [{ label: L('New Private Task (Only This Computer)…'), click: () => openPrivate() }] : []),
         item('Command Palette…', 'palette', 'Cmd+K'),
         { type: 'separator' },
-        { label: L('Change Server…'), click: () => changeServer() },
+        serverMenu(),
         { label: L('Set Up a New Server…'), click: () => openSetup(null) },
         ...cloudItems(),
       ],
@@ -2029,7 +2070,7 @@ function keepServiceLoaded() {
   });
 }
 
-// File › Change Server… (every computer, also Settings › General and the welcome tour's "Join your server"): the start
+// File › Server › Add Server… (every computer, also Settings › General and the welcome tour's "Join your server"): the start
 // page with the join-link field (a tailnet address works too), the current address filled in, and a Cancel back to it.
 function changeServer() {
   if (!win) return;
@@ -2043,6 +2084,251 @@ function changeServer() {
     body: L('Paste the join code of your Taskdesk server (taskdesk://join?…): the one its setup gave you, or a new one from Settings › Taskdesk network. Taskdesk starts again on it. On a tailnet, the server’s https address works too.'),
   });
 }
+
+// File › Server (every computer, one code path): one item per saved server (⌘⌥1 to ⌘⌥9, Ctrl+Alt elsewhere; the
+// checked one is current), Add Server… (the start page with Cancel) and Remove This Server…. The page has the same
+// list (Settings › General › Server, ⌘K, the sidebar's switcher; web/serverswitch.ts).
+function serverMenu() {
+  let saved = { list: [], current: null };
+  try {
+    saved = server.savedServers(SERVER_FILE, serversOpts());
+  } catch (err) {
+    console.log('[servers]', err.message);
+  }
+  const cur = saved.list.find((s) => s.current);
+  return {
+    label: L('Server'),
+    submenu: [
+      ...withNeeds(saved).list.map((s, i) => ({
+        label: `${s.host && s.host !== s.name ? `${s.name} (${s.host})` : s.name}${s.needs ? ` · ${L('{n} need you', { n: s.needs })}` : ''}`,
+        type: 'radio',
+        checked: s.current,
+        ...(i < 9 ? { accelerator: platform.accel(`Cmd+Alt+${i + 1}`) } : {}),
+        click: () => void switchServer(s.id),
+      })),
+      ...(saved.list.length ? [{ type: 'separator' }] : []),
+      { label: L('Add Server…'), click: () => changeServer() },
+      { label: L('Remove This Server…'), enabled: !!cur && cur.id !== 'local', click: () => cur && void removeSavedServer(cur.id) },
+    ],
+  };
+}
+
+/** Switch to the saved server `id`: it becomes the current one in server.json and the app starts again on it. */
+function switchServer(id) {
+  const saved = server.savedServers(SERVER_FILE, serversOpts());
+  const to = saved.list.find((s) => s.id === id);
+  if (!to) return false;
+  if (to.current) return true;
+  // A join under way holds its own pages and folders: never switch in the middle of it.
+  if (joining) return false;
+  if (!server.switchSaved(SERVER_FILE, id, serversOpts())) return false;
+  console.log('[servers] switch to', to.host || id);
+  // A server on the Taskdesk network keeps its node folder per control host (mesh.stateDir): switching back needs no
+  // new join code, and nothing logs the node we leave out of its network. The background nodes of the watchers end
+  // first (the target's own one holds the folder and port the restarted app takes).
+  leaving = true;
+  void stopAllWatchers().then(() => restart({ args: process.argv.slice(1).filter((a) => !a.startsWith('--server=') && !/^taskdesk:\/\//i.test(a)) }));
+  return true;
+}
+
+/**
+ * Forget a saved server after the person's yes (servers.ts removeServer rule: the current one hands over to the next,
+ * the last one leaves the start page). A server on the Taskdesk network: this computer's node leaves that network and
+ * its folder goes (best effort). This computer's own entry stays (the app carries that service).
+ */
+async function removeSavedServer(id) {
+  const saved = server.savedServers(SERVER_FILE, serversOpts());
+  const s = saved.list.find((x) => x.id === id);
+  if (!s || id === 'local' || joining) return false;
+  const { response } = await dialog.showMessageBox(win, {
+    type: 'warning',
+    message: L('Remove {name} from this app?', { name: s.name }),
+    detail: s.current
+      ? L('Taskdesk forgets this server and opens the next one. Nothing on the server is deleted; you can add it again with a new join code or its address.')
+      : L('Taskdesk forgets this server. Nothing on the server is deleted; you can add it again with a new join code or its address.'),
+    buttons: [L('Remove'), L('Cancel')],
+    defaultId: 1,
+    cancelId: 1,
+    noLink: true,
+  });
+  if (response !== 0) return false;
+  await stopWatcher(id);
+  if (s.current && MESH) await stopMeshAndWait();
+  const r = server.removeSaved(SERVER_FILE, id, serversOpts());
+  const control = r.entry?.mesh?.control;
+  if (control) {
+    const state = mesh.stateDir(app.getPath('userData'), control);
+    if (mesh.hasNode(state)) {
+      const out = await mesh.logout({ bin: mesh.helperPath(__dirname), control, state });
+      console.log(`[servers] node of ${new globalThis.URL(control).host} ${out.ok ? 'logged out' : `not logged out: ${out.why}`}`);
+    }
+    try {
+      mesh.removeDir(state);
+    } catch {}
+  }
+  if (r.switched) {
+    leaving = true;
+    await stopAllWatchers();
+    restart({ args: process.argv.slice(1).filter((a) => !a.startsWith('--server=') && !/^taskdesk:\/\//i.test(a)) });
+    return true;
+  }
+  menu();
+  win?.webContents.send('servers:changed');
+  void syncWatchers();
+  return true;
+}
+
+// Notifications from the other saved servers (watch.cjs; phase 2 of several servers). One light watcher per saved
+// server that is not the current one: its task list every minute (an ETag makes most reads a 304), a system
+// notification when a task newly needs the person there, and the count for File › Server and the page's switcher. A
+// click on one switches to that server and opens the task (open-after-switch.json, read by load()). A server on the
+// Taskdesk network is reached through a node of its own in the background: its folder per control host (the same node
+// as when it is current, no new join code), the server's saved proxy port when free; it ends with the app, before a
+// join to that network and before the server is removed. This computer's own service only where it runs beside a
+// server (the Mac's private side) and while the private window is closed (that window tells itself). Not in the CI
+// smoke test, and not with TASKDESK_URL (development: the shown server is not the one in server.json).
+const OPEN_FILE = path.join(app.getPath('userData'), 'open-after-switch.json');
+const watchers = new Map();
+const needsCount = new Map();
+function withNeeds(saved) {
+  return { ...saved, list: saved.list.map((s) => (s.current || !needsCount.get(s.id) ? s : { ...s, needs: needsCount.get(s.id) })) };
+}
+// The app is about to start again on another server: no new watcher (or background node) from now on.
+let leaving = false;
+function watchersOff() {
+  return leaving || process.env.TASKDESK_SMOKE === '1' || !!process.env.TASKDESK_URL || quitting();
+}
+let syncing = null;
+function syncWatchers() {
+  syncing ??= (async () => {
+    try {
+      if (watchersOff()) return;
+      const { list, current } = server.savedEntries(SERVER_FILE, serversOpts());
+      const plan = watch.watchPlan(list, current, { localRuns: !!PRIVATE_URL, privateOpen: !!privateWin });
+      const want = new Set(plan.map((e) => e.id));
+      for (const id of [...watchers.keys()]) if (!want.has(id)) await stopWatcher(id);
+      for (const e of plan) if (!watchers.has(e.id)) await startWatcher(e);
+    } catch (err) {
+      console.log('[watch]', err?.message || err);
+    } finally {
+      syncing = null;
+    }
+  })();
+  return syncing;
+}
+async function startWatcher(e) {
+  const slot = { id: e.id, watcher: null, node: null, stopped: false };
+  watchers.set(e.id, slot);
+  let base = e.id === 'local' ? server.DEFAULT_URL : e.url;
+  let headers = {};
+  if (e.mesh) {
+    const state = mesh.stateDir(app.getPath('userData'), e.mesh.control);
+    const bin = mesh.helperPath(__dirname);
+    // No node there (never joined from this app, or removed by hand): nothing to watch without a new join code.
+    if (!bin || !mesh.hasNode(state) || joining) return;
+    try {
+      const saved = Number(e.mesh.port);
+      const port = saved && saved !== MESH?.port && (await mesh.waitPortFree(saved, 1000)) ? saved : await mesh.freePort(0);
+      slot.starting = mesh.start({ bin, control: e.mesh.control, target: e.mesh.target, state, port, log: (l) => console.log(`[watch ${e.id}]`, l) });
+      const node = await slot.starting;
+      // Kept on the slot first: a stopWatcher waiting for this start ends it (and waits for its exit).
+      slot.node = node;
+      if (slot.stopped) return;
+      if (watchersOff()) return void stopWatcher(e.id);
+      base = `http://127.0.0.1:${port}`;
+      headers = { [mesh.HEADER]: node.secret };
+      node.child.on('exit', () => {
+        if (slot.stopped) return;
+        // The background node ended by itself: try again at the next sync.
+        slot.watcher?.stop();
+        watchers.delete(e.id);
+      });
+    } catch (err) {
+      console.log(`[watch ${e.id}] no node: ${err?.message || err}`);
+      // Tried again at the next sync (every few minutes).
+      setTimeout(() => watchers.get(e.id) === slot && watchers.delete(e.id), 10 * 60_000).unref?.();
+      return;
+    }
+  }
+  slot.watcher = watch.createWatcher({
+    base,
+    headers,
+    fetchImpl: (u, o) => net.fetch(u, o),
+    log: (l) => console.log('[watch]', l),
+    onRead: ({ count, fresh }) => {
+      if ((needsCount.get(e.id) || 0) !== count) {
+        needsCount.set(e.id, count);
+        menu();
+        win?.webContents.send('servers:changed');
+      }
+      if (fresh.length) notifyFromServer(e.id, fresh);
+    },
+  });
+  slot.watcher.start(e.mesh ? 2000 : 0);
+}
+async function stopWatcher(id) {
+  const slot = watchers.get(id);
+  if (!slot) return;
+  watchers.delete(id);
+  needsCount.delete(id);
+  slot.stopped = true;
+  slot.watcher?.stop();
+  // A node still starting: wait for it, then end it like a running one.
+  if (slot.starting) await slot.starting.catch(() => {});
+  const child = slot.node?.child;
+  if (!child || child.exitCode !== null || child.signalCode !== null) return;
+  const ended = new Promise((r) => child.once('exit', () => r(true)));
+  slot.node.stop();
+  // It must be gone before anything else uses its folder (a join, a switch to that server): a helper that does not end
+  // in 5 s gets SIGKILL.
+  if (await Promise.race([ended, new Promise((r) => setTimeout(() => r(false), 5000))])) return;
+  try {
+    child.kill('SIGKILL');
+  } catch {}
+  await Promise.race([ended, new Promise((r) => setTimeout(r, 2000))]);
+}
+/** Every watcher stopped and its background node gone (before a switch restarts the app). */
+async function stopAllWatchers() {
+  await Promise.all([...watchers.keys()].map((id) => stopWatcher(id).catch(() => {})));
+}
+function killWatchers() {
+  for (const slot of watchers.values()) {
+    slot.stopped = true;
+    slot.watcher?.stop();
+    try {
+      slot.node?.child.kill('SIGTERM');
+    } catch {}
+  }
+}
+function notifyFromServer(id, fresh) {
+  if (!Notification.isSupported()) return;
+  const item = server.savedServers(SERVER_FILE, serversOpts()).list.find((s) => s.id === id);
+  if (!item) return;
+  const n = new Notification(watch.notifyText(item.name, fresh, L));
+  n.on('click', () => openOnServer(id, fresh[0].id));
+  n.show();
+}
+/** A click on another server's notification: switch to it, and open the task once its page loads. */
+function openOnServer(id, task) {
+  try {
+    server.writeJson(OPEN_FILE, { server: id, task, at: Date.now() });
+  } catch (err) {
+    console.log('[watch]', err.message);
+  }
+  if (!switchServer(id)) reopen();
+}
+/** The task a notification click asked to open on this server (once, within 2 minutes), else null. */
+function takeOpen() {
+  const saved = server.readSmall(OPEN_FILE);
+  if (!saved) return null;
+  fs.rmSync(OPEN_FILE, { force: true });
+  return watch.pendingOpen(saved, server.savedServers(SERVER_FILE, serversOpts()).current);
+}
+// The watchers start a little after the app (the current server and its node first) and follow the list every 5 min.
+app.whenReady().then(() => {
+  setTimeout(() => void syncWatchers(), 20_000).unref?.();
+  setInterval(() => void syncWatchers(), 5 * 60_000).unref?.();
+});
 
 // Set up a new server without SSH (docs/deploy.md, "Without SSH"; setupclaim.cjs, setupwatch.cjs, setuppage.cjs): a
 // setup token made here (or pasted), the user data to paste into the cloud provider, then the server's install live
@@ -2740,14 +3026,15 @@ app.whenReady().then(async () => {
     openProtocol(linux.protocolUrl(process.argv));
   }
 });
-app.on('before-quit', () => (quitGuard.begin('quit'), stopOauthWait(), dict?.quit(), cua?.stop(), computer?.stop(), stopMesh(), local?.stop(), allowProc?.kill('SIGTERM')));
-// app.exit() (a restart on the Mac and Windows: a join, Change Server, a new port; Linux's fallback) skips before-quit: the helper gets its SIGTERM here, so
+app.on('before-quit', () => (quitGuard.begin('quit'), stopOauthWait(), dict?.quit(), cua?.stop(), computer?.stop(), stopMesh(), killWatchers(), local?.stop(), allowProc?.kill('SIGTERM')));
+// app.exit() (a restart on the Mac and Windows: a join, a server switch, a new port; Linux's fallback) skips before-quit: the helper gets its SIGTERM here, so
 // it never outlives the app holding its port and node (the app that starts again needs both).
 process.on('exit', () => {
   quitGuard.begin('exit');
   try {
     meshNode?.child.kill('SIGTERM');
   } catch {}
+  killWatchers(); // the other servers' background nodes (watch.cjs) too
   local?.stop(); // a child service ends with the app (launchd's job keeps running)
   try {
     allowProc?.kill('SIGTERM'); // the drag helper's panel goes with the app, also on app.exit() (restart, join)
@@ -2763,6 +3050,7 @@ app.whenReady().then(() =>
       win?.webContents.invalidate();
       retryNow(); // back from sleep while waiting: try at once, not after the backoff
       computer?.retryNow();
+      for (const slot of watchers.values()) slot.watcher?.poke();
     }, 1000),
   ),
 );

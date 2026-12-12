@@ -210,9 +210,9 @@ object MeshNode {
         true
     }
 
-    /** Unpair: the node stops and its keys go. */
+    /** Unpair or remove a server: its node stops (another server's keeps running) and its keys go. */
     suspend fun forget(link: MeshLink) {
-        stop()
+        lock.withLock { withContext(Dispatchers.IO) { if (runningFor == null || runningFor == link) stopLocked() } }
         root?.let { stateDir(it, link).deleteRecursively() }
     }
 

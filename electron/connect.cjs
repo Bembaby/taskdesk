@@ -86,7 +86,7 @@ function pageState({ url, reason, nextAt = null, attempt = 0, mac = true, privat
   // Without a service of its own (Windows, a Linux app without one) nothing starts a local service: ask for the
   // server's address instead of waiting for one. `selfService`: the app carries the service and starts it
   // (electron/localservice.cjs), so the page waits for it and offers a server only as the second choice.
-  // File › Change Server… (every computer, the Mac too) asks the same way and has a Cancel back to the current server.
+  // File › Server › Add Server… (every computer, the Mac too) asks the same way and has a Cancel back to the current server.
   if (((!mac && !selfService) || changing) && reason.kind === 'starting') reason = { kind: 'noservice' };
   // The network check (netcheck.cjs) knows better than the interface flag: a Wi-Fi without internet is offline.
   const net = reason.net || null;
@@ -127,11 +127,11 @@ function pageState({ url, reason, nextAt = null, attempt = 0, mac = true, privat
     server: url,
     // The server is down or unreachable: the Mac's own Taskdesk still runs its local tasks, so offer it.
     useMac: Boolean(mac && privateSide && (mesh || !isLocal(url)) && ['error', 'unreachable', 'offline', 'meshdown'].includes(reason.kind)),
-    // The server cannot be reached: offer another one right here (the same as File › Change Server…), so nobody has
+    // The server cannot be reached: offer another one right here (the same as File › Server › Add Server…), so nobody has
     // to catch the menu between two tries. Not while the field is already there, and not for this Mac's own service.
     change: Boolean(!(ask ?? ((!mac && !selfService) || changing)) && (mesh || !isLocal(url)) && ['error', 'unreachable', 'offline', 'meshdown'].includes(reason.kind)),
     mesh: !!mesh,
-    // The app's own service is starting: "Connect to a server instead" (File › Change Server…) as the second choice.
+    // The app's own service is starting: "Connect to a server instead" (File › Server › Add Server…) as the second choice.
     server2: Boolean(selfService && reason.kind === 'starting' && !changing && !calm),
     calm,
     nextAt,

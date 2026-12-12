@@ -81,6 +81,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   { section: "care", label: "Channel", group: "Keeps itself healthy", words: "update channel stable beta edge trunk release", only: ["mac"] }, // i18n-ignore
   { section: "general", label: "Server", words: "server connection address connect disconnect sign out log out switch change tailscale network" }, // i18n-ignore
   { section: "general", label: "Address", group: "Server", words: "server address connect disconnect sign out log out switch change url host" }, // i18n-ignore
+  { section: "general", label: "Your servers", group: "Server", words: "servers saved list switch change another several multiple add remove forget server picker" }, // i18n-ignore
   { section: "general", label: "Updates", group: "Server", words: "server update version behind upgrade", only: ["server"] }, // i18n-ignore
   { section: "general", label: "Windows", words: "window layout arrange", only: ["electron"] }, // i18n-ignore
   { section: "general", label: "Private sessions, only on this computer", group: "Windows", words: "private local incognito", only: ["electron", "server"] }, // i18n-ignore

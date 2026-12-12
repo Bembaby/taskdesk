@@ -100,26 +100,8 @@ data class Pairing(val host: String, val port: Int, val token: String, val mesh:
             return n.all { it in 0..255 } && n[0] == 100 && n[1] in 64..127
         }
 
-        fun load(ctx: Context): Pairing? {
-            val prefs = ctx.getSharedPreferences("pairing", Context.MODE_PRIVATE)
-            val host = prefs.getString("host", null)?.takeIf { it.isNotEmpty() } ?: return null
-            val token = TokenStore.read(ctx) ?: return null
-            val control = prefs.getString("meshControl", null)
-            val target = prefs.getString("meshTarget", null)
-            val mesh = if (control != null && target != null) MeshLink(control, target) else null
-            return Pairing(host, prefs.getInt("port", DEFAULT_PORT), token, mesh)
-        }
-
-        fun clear(ctx: Context) {
-            ctx.getSharedPreferences("pairing", Context.MODE_PRIVATE).edit().clear().apply()
-            TokenStore.clear(ctx)
-        }
-    }
-
-    fun save(ctx: Context) {
-        TokenStore.write(ctx, token)
-        ctx.getSharedPreferences("pairing", Context.MODE_PRIVATE).edit().putString("host", host).putInt("port", port)
-            .putString("meshControl", mesh?.control).putString("meshTarget", mesh?.target).apply()
+        /** The current server (SavedServers), or the demo; null: not connected. */
+        fun load(ctx: Context): Pairing? = SavedServers.currentPairing(ctx)
     }
 }
 
@@ -131,10 +113,13 @@ data class Join(val pairing: Pairing, val key: String) {
     override fun toString() = "Join(${pairing.mesh})"
 }
 
-/** The pairing token, AES-GCM with a Keystore key (StrongBox when the phone has one). */
+/** The servers' tokens (one file each, SavedServers.tokenFile), AES-GCM with one Keystore key (StrongBox when the
+ *  phone has one). */
 object TokenStore {
     private const val ALIAS = "taskdesk-token"
-    private fun file(ctx: Context) = File(ctx.noBackupFilesDir, "token.bin")
+    /** The single pairing's token of before (SavedServers' migration). */
+    const val LEGACY = "token.bin"
+    private fun file(ctx: Context, name: String) = File(ctx.noBackupFilesDir, name)
 
     private fun key(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -153,15 +138,15 @@ object TokenStore {
         return runCatching { make(true) }.getOrElse { make(false) }
     }
 
-    fun write(ctx: Context, token: String) {
+    fun write(ctx: Context, name: String, token: String) {
         val c = Cipher.getInstance("AES/GCM/NoPadding")
         c.init(Cipher.ENCRYPT_MODE, key())
         val out = c.iv + c.doFinal(token.toByteArray())
-        file(ctx).writeText(Base64.encodeToString(out, Base64.NO_WRAP))
+        file(ctx, name).writeText(Base64.encodeToString(out, Base64.NO_WRAP))
     }
 
-    fun read(ctx: Context): String? = runCatching {
-        val f = file(ctx)
+    fun read(ctx: Context, name: String): String? = runCatching {
+        val f = file(ctx, name)
         if (!f.exists()) return null
         val raw = Base64.decode(f.readText(), Base64.NO_WRAP)
         val c = Cipher.getInstance("AES/GCM/NoPadding")
@@ -169,8 +154,8 @@ object TokenStore {
         String(c.doFinal(raw.copyOfRange(12, raw.size)))
     }.getOrNull()
 
-    fun clear(ctx: Context) {
-        file(ctx).delete()
-        runCatching { KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(ALIAS) }
-    }
+    fun delete(ctx: Context, name: String) { file(ctx, name).delete() }
+
+    /** The last server is gone: the key goes too. */
+    fun clearKey() { runCatching { KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(ALIAS) } }
 }
