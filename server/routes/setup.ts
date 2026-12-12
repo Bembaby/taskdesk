@@ -7,6 +7,7 @@
 //   GET  /api/mac-permissions          (Mac) { installed, accessibility, screenRecording }: Cua Driver's own permissions (read-only)
 //   POST /api/mac-permissions/cua      (Mac) opens Cua Driver's guide that walks through both switches
 //   POST /api/github/login             { star? }: the GitHub sign-in in a terminal; star: true stars Taskdesk after it worked
+//   GET  /api/github/login/<id>        { code, url, done, ok }: that sign-in's one-time code (the phone apps, no terminal view)
 //   GET  /api/github/app               the GitHub App the sign-in uses { slug, clientId, own, installUrl, signedIn }
 //   POST /api/github/app               { slug, clientId } the person's own app | { reset: true } Taskdesk Agents (the
 //                                      person only; another app drops the old sign-in: { signedOut: true })
@@ -18,7 +19,8 @@ import path from 'node:path';
 import type { Router } from './router.ts';
 import { DEMO, json, readBody, route } from './router.ts';
 import type { Ctx } from '../ctx.ts';
-import { ctxPerson, personHome, trackTerminal } from '../authz.ts';
+import { canAttachTerminal, ctxPerson, personHome, trackTerminal } from '../authz.ts';
+import { githubDeviceOf } from '../ghdevice.ts';
 import { MODE, isServer } from '../mode.ts';
 import { getProvider, listProviders } from '../providers.ts';
 import { defaultProvider } from '../modelready.ts';
@@ -50,7 +52,7 @@ import { capsFor, setupBase } from './system.ts';
 import { dictationStatus } from '../dictate.ts';
 import { cuaPermissions, startCuaGrant } from '../macperms.ts';
 import { GH_LOGIN_CARD, forgetGithubLogin, ghLoginCommand, githubApp, githubAppProblem, githubLoginSettled, setGithubApp } from '../github.ts';
-import { openTerminal } from '../terminal.ts';
+import { openTerminal, terminalOutput } from '../terminal.ts';
 import { ACTIONS, applyAction, isItemId, sessionItems, isMailConnector, itemsFor, loadStored, loginsState, openItems, phoneItemFor, phoneState, resolve, saveStored, serverCuaState, type Action, type Detected, type ItemId, type Platform } from '../setupitems.ts';
 import { createServerPreset, desktopOpen } from '../desktopwindows.ts';
 
@@ -140,7 +142,7 @@ async function checklist(ctx: Ctx) {
   const states = resolve(items, await detect(ctx), loadStored(ctx.person));
   return {
     platform,
-    items: items.map((i, n) => ({ title: i.title, about: i.about, optional: !!i.optional, ...(i.recommended ? { recommended: true } : {}), manual: i.manual, you: i.agent.you, ...states[n] })),
+    items: items.map((i, n) => ({ title: i.title, about: i.about, optional: !!i.optional, ...(i.recommended ? { recommended: true } : {}), manual: i.manual, ...(i.phone ? { phone: i.phone } : {}), you: i.agent.you, ...states[n] })),
     open: states.filter((s) => s.state === 'todo' || s.state === 'running').length,
     agentTask: setupTaskOf(ctx.person)?.status === 'working' ? setupTaskOf(ctx.person)!.id : null,
     // The setup task while it is not archived (working or waiting for the person): the app shows the checklist next to it.
@@ -400,6 +402,18 @@ export function register(router: Router) {
       return json(res, 200, await cuaPermissions());
     }
     return false;
+  });
+  // The GitHub sign-in for an app without a terminal view (the phone apps' tour and checklist): the one-time code and
+  // GitHub's device page, read from the sign-in's terminal (ghdevice.ts); only the person it runs for.
+  //   GET /api/github/login/<terminalId>   { code, url, done, ok }
+  router.add(async (ctx, req, res, url) => {
+    const { parts, method } = route(req, url);
+    if (parts[0] !== 'api' || parts[1] !== 'github' || parts[2] !== 'login' || parts.length !== 4 || method !== 'GET') return false;
+    if (ctx.actor.kind === 'agent' || ctx.via) return json(res, 403, { error: 'The GitHub sign-in is the person\'s own.' });
+    const out = canAttachTerminal(ctx, parts[3]) ? terminalOutput(parts[3]) : null;
+    if (!out) return json(res, 404, { error: 'No such sign-in.' });
+    res.setHeader('cache-control', 'no-store');
+    return json(res, 200, githubDeviceOf(out.output, out.exitCode));
   });
   // The GitHub sign-in in a terminal of the app (the setup checklist's GitHub item): as the person, a device code.
   router.add(async (ctx, req, res, url) => {

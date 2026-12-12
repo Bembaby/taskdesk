@@ -31,6 +31,9 @@ export type SetupItem = {
   manual: { open?: string; label: string; steps: string[]; terminal?: 'github' };
   /** For the setup agent: what it does, what the person still does, how it checks, and optional slow work that can run in the background while asking simpler questions (#1234). */
   agent: { how: string; you: string; check: string; background?: string };
+  /** Only a computer can do it (TAS-291): the phone apps show this reason with the desktop app's join code instead of
+   *  doing it there. Everything without it works from the phone as from the computer. */
+  phone?: string;
   /** Other words on a server (`itemsFor('server')`): the base item is for a local install (the desktop app's own service). */
   server?: Partial<Pick<SetupItem, 'title' | 'about' | 'recommended' | 'manual' | 'agent'>>;
 };
@@ -139,6 +142,7 @@ export const SETUP_ITEMS: SetupItem[] = [
   },
   {
     id: 'desktop',
+    phone: 'The desktop app runs on a computer: install it there and join with the code below.',
     title: 'Desktop app',
     optional: true,
     about: 'The Taskdesk desktop app for Mac, Windows and Linux: its own window and keys. Recommended over the browser tab.',
@@ -172,6 +176,7 @@ export const SETUP_ITEMS: SetupItem[] = [
   // import brings them along.
   {
     id: 'import',
+    phone: 'This brings over what is already on a computer: open the desktop app there.',
     title: 'Import from your computer',
     optional: true,
     recommended: true,
@@ -206,6 +211,7 @@ export const SETUP_ITEMS: SetupItem[] = [
   },
   {
     id: 'chrome',
+    phone: 'Agents use the Chrome on your computer: set it up there.',
     title: 'Chrome for agents',
     optional: true,
     about: 'Agents check their work in your real Chrome, with your tabs and sign-ins.',
@@ -262,6 +268,7 @@ export const SETUP_ITEMS: SetupItem[] = [
   },
   {
     id: 'cua',
+    phone: 'Agents use apps on your computer: the desktop app there installs it.',
     title: 'Computer use (Cua Driver)',
     optional: true,
     about: 'Only if you want it: agents use apps on this computer in the background, without taking your mouse. Off in Settings › Features › Computer use. After your yes, the desktop app installs it and keeps it up to date.',
@@ -307,6 +314,7 @@ export const SETUP_ITEMS: SetupItem[] = [
   },
   {
     id: 'mac',
+    phone: 'Your computer connects itself once its desktop app joins with the code below.',
     title: 'Connect your computer',
     optional: true,
     about: 'Agents on the server can run things on your computer (Mac, Windows or Linux). The desktop app connects it by itself once it joined this server.',
@@ -361,6 +369,7 @@ export const SETUP_ITEMS: SetupItem[] = [
   },
   {
     id: 'awake',
+    phone: 'This keeps your computer awake: turn it on there.',
     title: 'Keep awake',
     about: 'This computer does not sleep while a task works, also with the lid closed.',
     only: 'mac',

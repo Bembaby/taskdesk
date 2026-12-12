@@ -33,7 +33,12 @@ targets:
     type: application
     platform: iOS
     sources:
-      - Taskdesk
+      - path: Taskdesk
+        excludes: [phonesetup.bundle.js]
+      # Create my server on the phone (CreateServer.swift): the desktop app's flow as one script for the hidden web
+      # view, made by scripts/phonesetup-bundle.mjs. A resource, never compiled (Xcode would put a .js into Compile Sources).
+      - path: Taskdesk/phonesetup.bundle.js
+        buildPhase: resources
       # The official 1Password SDK + server/vaultops.cjs (OnePassword.swift), fetched by scripts/onepassword-sdk-ios.sh.
       - path: OnePasswordSDK
         type: folder

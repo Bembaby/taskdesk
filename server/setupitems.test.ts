@@ -287,3 +287,13 @@ test('itemsFor: keep awake only on macOS itself, not on the Linux desktop app\'s
   assert.ok(!itemsFor('mac', undefined, 'linux').some((i) => i.id === 'awake'));
   assert.ok(itemsFor('mac', undefined, 'linux').some((i) => i.id === 'chrome'));
 });
+
+test('phone: only what a computer must do is marked companion; the rest works from the phone (TAS-291)', () => {
+  const companion = SETUP_ITEMS.filter((i) => i.phone).map((i) => i.id).sort();
+  assert.deepEqual(companion, ['awake', 'chrome', 'cua', 'desktop', 'import', 'mac']);
+  for (const id of ['model', 'github', 'security', 'logins', 'iphone', 'folders', 'connectors', 'mail', 'whatsapp', 'notify'] as const) {
+    assert.equal(SETUP_ITEMS.find((i) => i.id === id)?.phone, undefined, id);
+  }
+  // The server's list keeps the reason (itemsFor only swaps in the `server` words).
+  assert.ok(itemsFor('server').find((i) => i.id === 'import')?.phone);
+});

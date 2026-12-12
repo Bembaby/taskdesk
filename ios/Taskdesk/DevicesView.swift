@@ -193,13 +193,7 @@ struct DevicesView: View {
         return tr("Offline")
     }
 
-    private func qr(_ text: String) -> UIImage? {
-        let f = CIFilter.qrCodeGenerator()
-        f.message = Data(text.utf8)
-        f.correctionLevel = "M"
-        guard let out = f.outputImage?.transformed(by: CGAffineTransform(scaleX: 8, y: 8)), let cg = CIContext().createCGImage(out, from: out.extent) else { return nil }
-        return UIImage(cgImage: cg)
-    }
+    private func qr(_ text: String) -> UIImage? { QRImage.make(text) }
 
     private func load() async {
         async let a: Void = loadMesh()
@@ -277,5 +271,17 @@ struct DevicesView: View {
             await loadMesh()
         } catch { self.error = error.localizedDescription }
         removing = nil
+    }
+}
+
+/// A QR code of a text (a join code), sharp at any size (draw it with `.interpolation(.none)`). Also the setup
+/// checklist's computer code (OnboardingChecklist.swift).
+enum QRImage {
+    static func make(_ text: String) -> UIImage? {
+        let f = CIFilter.qrCodeGenerator()
+        f.message = Data(text.utf8)
+        f.correctionLevel = "M"
+        guard let out = f.outputImage?.transformed(by: CGAffineTransform(scaleX: 8, y: 8)), let cg = CIContext().createCGImage(out, from: out.extent) else { return nil }
+        return UIImage(cgImage: cg)
     }
 }

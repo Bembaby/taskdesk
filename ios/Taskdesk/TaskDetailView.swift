@@ -118,6 +118,9 @@ struct TaskChat: View {
     @State private var showAccounts = false
     /// A Bot's page (BotSheet.swift): a tap on its stat tiles.
     @State private var showBot = false
+    /// The setup session's chat: the checklist's open items (nil for every other chat), and its sheet.
+    @State private var setupOpen: Int?
+    @State private var showSetup = false
     /// The bug report sheet (BugReport.swift): from the menu (…), or an offer card's "See it first".
     @State private var bugReport: BugReportRequest?
     // Held, not observed: their changes (mic level, finger, live text) must not redraw the chat. The composer row
@@ -495,6 +498,12 @@ struct TaskChat: View {
                     Button { if let browserBeside { browserBeside(nil) } else { showBrowser = true } } label: { Label(tr("Server browser"), systemImage: "globe") }
                 }
             }
+            // The setup session (docs/phone-setup.md): its checklist as a sheet.
+            if let n = setupOpen {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showSetup = true } label: { Text(n > 0 ? tr("Setup · {n} open", ["n": n]) : tr("Setup")) }
+                }
+            }
             // The ⋯ menu is the system's own overflow (secondaryAction), not a Menu of ours: where the bar has no room
             // (the closed Duo's side strip) the other buttons join that same menu, so each action stays one tap away
             // instead of sitting in a nested, folded "⋯" row.
@@ -502,6 +511,10 @@ struct TaskChat: View {
         }
         .sheet(isPresented: $showAccounts) { AccountSwitchView(login: task?.limitLogin == true) }
         .sheet(isPresented: $showBot) { BotSheet(taskId: taskId).environmentObject(store) }
+        .sheet(isPresented: $showSetup, onDismiss: { Task { setupOpen = await SetupChecklist.openCount(store.api, taskId: taskId) } }) {
+            if let api = store.api { SetupChecklistSheet(api: api) }
+        }
+        .task(id: taskId) { setupOpen = await SetupChecklist.openCount(store.api, taskId: taskId) }
         #if DEBUG
         // Simulator shots: `-demoBotSheet 1` opens the Bot's page.
         .task { if UserDefaults.standard.bool(forKey: "demoBotSheet") { try? await Task.sleep(for: .seconds(1)); showBot = true } }

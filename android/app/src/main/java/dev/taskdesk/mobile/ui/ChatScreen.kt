@@ -192,6 +192,8 @@ fun ChatScreen(
     loadError: String? = null,
     /** Tapped "Try again" after a failed first load (#1417). */
     onRetryLoad: () -> Unit = {},
+    /** The setup session's checklist (setup/SetupChecklist.kt): its top bar action, shown only in that task's chat. */
+    setupAction: (@Composable () -> Unit)? = null,
 ) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val p = LocalPalette.current
@@ -347,6 +349,7 @@ fun ChatScreen(
                     else IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, tr("Back")) }
                 },
                 actions = {
+                    setupAction?.invoke()
                     if (task != null && openPreview != null) PreviewsButton(task.previews.orEmpty(), unseen != null) { pv -> showPreview(pv) }
                     openBrowser?.let { IconButton(onClick = it) { Icon(Glyphs.Globe, tr("Server browser")) } }
                     if (task != null) {

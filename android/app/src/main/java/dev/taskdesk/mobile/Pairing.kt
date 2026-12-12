@@ -44,9 +44,12 @@ data class Pairing(val host: String, val port: Int, val token: String, val mesh:
         }
 
         /**
-         * taskdesk://join?control=https://…&target=<name>:5272&key=…&token=… (Settings › Taskdesk network › Add a
-         * phone, docs/mesh.md): the server's own network instead of Tailscale. The key joins this phone's node once;
-         * it is never stored. Only an https control URL and a plain host name as the target.
+         * taskdesk://join?control=https://…&target=<name>:<port>&key=…[&token=…] (docs/mesh.md, docs/phone-setup.md): the
+         * server's own network instead of Tailscale. With `token` (Settings › Taskdesk network › Add a phone) the target
+         * is the phone listener and the pairing is complete. Without it (a computer's join code: a new server's setup
+         * code, Add a computer) the target is the web UI (port 80): the phone joins there and asks for its own token
+         * (`POST /api/mobile/token`, `Join.needsToken`, Store.join). The key joins this phone's node once; it is never
+         * stored. Only an https control URL and a plain host name as the target.
          */
         fun parseJoin(link: String): Join? {
             val u = runCatching { URI(link.trim()) }.getOrNull() ?: return null
@@ -55,36 +58,43 @@ data class Pairing(val host: String, val port: Int, val token: String, val mesh:
             val control = q["control"] ?: return null
             val target = q["target"] ?: return null
             val key = q["key"]?.takeIf { it.isNotEmpty() && it.length <= 200 && it.all { c -> c.isLetterOrDigit() || c == '-' || c == '_' } } ?: return null
-            val token = q["token"]?.takeIf { it.length >= 32 } ?: return null
+            // No token (or an empty one): a computer's code. A token that is there must be a real one.
+            val token = q["token"].orEmpty()
+            if (token.isNotEmpty() && token.length < 32) return null
             val cu = runCatching { URI(control) }.getOrNull() ?: return null
             if (cu.scheme != "https" || cu.host.isNullOrEmpty() || !(cu.path.isNullOrEmpty() || cu.path == "/") || cu.rawQuery != null || cu.userInfo != null) return null
+            val (name, port) = splitTarget(target) ?: return null
+            return Join(Pairing(name, port, token, MeshLink(control.trimEnd('/'), target)), key)
+        }
+
+        /** "<name>:<port>" with a plain host name and a port, or null. */
+        fun splitTarget(target: String): Pair<String, Int>? {
             val i = target.lastIndexOf(':')
             if (i <= 0) return null
             val name = target.substring(0, i)
             val port = target.substring(i + 1).toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
             if (!Regex("^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$", RegexOption.IGNORE_CASE).matches(name)) return null
-            return Join(Pairing(name, port, token, MeshLink(control.trimEnd('/'), target)), key)
+            return name to port
         }
 
         /**
-         * A computer's join code (a new server's setup, `sudo taskdesk-join`, Add a computer): control, target and key
-         * but no token. The phone cannot join with it (it has no phone-listener token); the pairing screen says to make
-         * a phone code instead (issue #1075).
+         * The answer of `POST /api/mobile/token` (server/mobile.ts phoneTokenReply) for a join with a computer's code:
+         * the final pairing on the same network (`control`), the phone listener's `target` and the phone's own token.
+         * Throws with the server's words on a refusal.
          */
-        fun isComputerJoin(link: String): Boolean {
-            val u = runCatching { URI(link.trim()) }.getOrNull() ?: return false
-            if (u.scheme != "taskdesk" || u.host != "join") return false
-            val q = query(u.rawQuery ?: return false)
-            return listOf("control", "target", "key").all { !q[it].isNullOrEmpty() } && q["token"].isNullOrEmpty()
+        fun fromTokenReply(control: String, status: Int, body: String): Pairing {
+            val o = runCatching { kotlinx.serialization.json.Json.parseToJsonElement(body) as? kotlinx.serialization.json.JsonObject }.getOrNull()
+            fun field(k: String) = (o?.get(k) as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
+            if (status !in 200..299) throw java.io.IOException(field("error") ?: tr("Error {code}", "code" to status))
+            val token = field("token")?.takeIf { it.length >= 32 } ?: throw java.io.IOException(tr("The server sent no phone token."))
+            val target = field("target").orEmpty()
+            val (name, port) = splitTarget(target) ?: throw java.io.IOException(tr("The server sent no phone token."))
+            return Pairing(name, port, token, MeshLink(control, target))
         }
 
-        /** What the app says to a computer's join code (`isComputerJoin`) instead of "not a connection link". */
-        fun computerCodeHint(): String =
-            tr("This code is for a computer. On a computer that is in already, open Settings › Places › Taskdesk network › Add a phone and scan that code.")
-
         /** Full error text for a `taskdesk://join` link that could not be used (#1358). */
-        fun joinLinkError(link: String): String =
-            if (isComputerJoin(link)) computerCodeHint() else tr("Not a Taskdesk network join code.")
+        @Suppress("UNUSED_PARAMETER")
+        fun joinLinkError(link: String): String = tr("Not a Taskdesk network join code.")
 
         private fun query(raw: String): Map<String, String> = raw.split('&').mapNotNull {
             val i = it.indexOf('=')
@@ -128,6 +138,8 @@ data class MeshLink(val control: String, val target: String)
 
 /** A scanned join code: the pairing and the one-time key for this phone's first start. */
 data class Join(val pairing: Pairing, val key: String) {
+    /** A computer's code: the node joins the web UI (port 80) and asks the server for this phone's token first. */
+    val needsToken: Boolean get() = pairing.token.isEmpty()
     override fun toString() = "Join(${pairing.mesh})"
 }
 

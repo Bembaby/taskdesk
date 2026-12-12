@@ -192,20 +192,38 @@ export function tailscaleIp(): string | null {
   return null;
 }
 
+/** The person's own phone-listener token for a web UI request: their own (multiplayer) or the shared one (single-user).
+ *  Refused in multiplayer for anything that is not the person; a task's call (`via`) never. Never logged. */
+export function phoneToken(ctx: Ctx): { ok: true; token: string } | { ok: false; status: number; error: string } {
+  if (process.env.TASKDESK_MOBILE === '0') return { ok: false, status: 409, error: 'The phone listener is off on this server (TASKDESK_MOBILE=0).' };
+  if (isMultiplayer()) {
+    if (!ctx.person || ctx.actor.kind !== 'person' || ctx.actor.person !== ctx.person || !getPerson(ctx.person)) return { ok: false, status: 403, error: 'Forbidden' };
+    return { ok: true, token: mobileTokenFor(ctx.person) };
+  }
+  if (ctx.person !== null || ctx.via) return { ok: false, status: 403, error: 'Forbidden' };
+  return { ok: true, token: mobileToken() };
+}
+
+/** A phone that joined the Taskdesk network with a computer's join code (a new server's setup code, Add a computer)
+ *  reaches the web UI as the person (identity.ts, the network's login) but has no phone-listener token yet: it asks for
+ *  it here (POST /api/mobile/token, routes/mobile.ts) and then talks to `target`, the phone listener on the network
+ *  (issue TAS-291: the phone sets up a new server on its own). Pure but for the token; tests mobiletoken.test.ts. */
+export function phoneTokenReply(ctx: Ctx, mobileTarget: string | null): { status: number; body: Record<string, unknown> } {
+  if (ctx.actor.kind === 'agent' || ctx.via) return { status: 403, body: { error: 'Only the person\'s own phone asks for its token.' } };
+  const r = phoneToken(ctx);
+  if (!r.ok) return { status: r.status, body: { error: r.error } };
+  if (!mobileTarget) return { status: 409, body: { error: 'This server is not on the Taskdesk network: pair with the QR code of Settings › Phone app (⇧I) instead.' } };
+  return { status: 200, body: { token: r.token, target: mobileTarget } };
+}
+
 /** The pairing link for the person of a web UI request (GET /api/mobile/pair, routes/mobile.ts): their own token
  *  (multiplayer) or the shared one (single-user), with this machine's Tailscale address. Refused for a request that
  *  is not a person in multiplayer (an agent, nobody). Never logs the token. */
 export type PairResult = { ok: true; url: string; host: string; port: number } | { ok: false; status: number; error: string };
 export function pairLink(ctx: Ctx, host: string | null = tailscaleIp()): PairResult {
-  if (process.env.TASKDESK_MOBILE === '0') return { ok: false, status: 409, error: 'The phone listener is off on this server (TASKDESK_MOBILE=0).' };
-  let token: string;
-  if (isMultiplayer()) {
-    if (!ctx.person || ctx.actor.kind !== 'person' || ctx.actor.person !== ctx.person || !getPerson(ctx.person)) return { ok: false, status: 403, error: 'Forbidden' };
-    token = mobileTokenFor(ctx.person);
-  } else {
-    if (ctx.person !== null || ctx.via) return { ok: false, status: 403, error: 'Forbidden' };
-    token = mobileToken();
-  }
+  const own = phoneToken(ctx);
+  if (!own.ok) return own;
+  const token = own.token;
   if (!host || !TAILSCALE_V4.test(host)) return { ok: false, status: 503, error: 'Tailscale is not running on this machine, so the phone cannot reach it.' };
   return { ok: true, url: `taskdesk://pair?host=${host}&port=${MOBILE_PORT}&token=${token}`, host, port: MOBILE_PORT };
 }
@@ -335,6 +353,14 @@ export function allowed(method: string, parts: string[]): boolean {
   // only an admin change those two; routes/update.ts).
   if ((parts[1] === 'version' || parts[1] === 'track') && parts.length === 2) return method === 'GET';
   if (parts[1] === 'server-update' && parts.length === 2) return method === 'GET' || method === 'POST';
+  // The setup from the phone, equal to the computer (TAS-291): the welcome tour (its steps, register the phone's
+  // screens, finish), the setup checklist (read, an item's mark, start the setup session) and the GitHub sign-in by
+  // device code (start it, read its code; the route refuses agents). What only a computer can do stays there: the
+  // checklist marks those items `phone: companion` (setupitems.ts) and the phone offers the desktop app's join code.
+  if (parts[1] === 'onboarding' && parts.length === 2) return method === 'GET' || method === 'POST';
+  if (parts[1] === 'setup-items') return (parts.length === 2 && method === 'GET') || (parts.length === 3 && method === 'POST');
+  if (parts[1] === 'github' && parts[2] === 'login') return (parts.length === 3 && method === 'POST') || (parts.length === 4 && method === 'GET');
+  if (parts[1] === 'github' && parts[2] === 'app' && parts.length === 3) return method === 'GET';
   // The server browser: its status (is there one, which profiles) and a live view ticket. The route itself allows only
   // the person's own profile (ownedProfile), like on the web.
   if (parts[1] === 'browser') return (parts.length === 2 && method === 'GET') || (parts.length === 3 && parts[2] === 'ticket' && method === 'POST');

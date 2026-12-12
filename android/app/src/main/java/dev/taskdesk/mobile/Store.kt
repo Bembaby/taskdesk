@@ -30,6 +30,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 
 /**
  * The app's state, like ios/Taskdesk/Store.swift: the pairing, the task list and the open task's chat, read every 4 s
@@ -179,42 +181,68 @@ class Store(app: Application) : AndroidViewModel(app) {
     val joining = MutableStateFlow(false)
     val joinError = MutableStateFlow<String?>(null)
 
-    /** A pairing link or a Taskdesk network join code (the camera app, or pasted): true when it was one. */
-    fun pair(link: String): Boolean {
-        Pairing.parseJoin(link)?.let { join(it); return true }
+    /** A pairing link or a Taskdesk network join code (the camera app, or pasted): true when it was one. `done`: a
+     *  join code's result once it is known (true: paired), for the server setup's Connect (setup/). */
+    fun pair(link: String, done: ((Boolean) -> Unit)? = null): Boolean {
+        Pairing.parseJoin(link)?.let { join(it, done); return true }
         val p = Pairing.parse(link) ?: return false
         forgetMesh(pairing.value)
         paired(p)
+        done?.invoke(true)
         return true
     }
 
     /**
      * A join code: a fresh node joins the server's network with the one-time key (its old keys for that server go
-     * first), and only when it is up and the phone listener answers does the pairing count.
+     * first), and only when it is up and the phone listener answers does the pairing count. A computer's code
+     * (`Join.needsToken`, docs/phone-setup.md) joins the web UI (port 80) first, asks there for this phone's own token
+     * (`POST /api/mobile/token`) and then talks to the phone listener the answer names. The node keeps its keys for
+     * the new target: its state folder is per control host (MeshNode.stateDir), so the one-time key is not needed again.
      */
     private var failedKey: String? = null
 
-    private fun join(j: Join) {
+    private fun join(j: Join, done: ((Boolean) -> Unit)? = null) {
         // The camera keeps seeing the code: a code that failed is not tried again by itself.
-        if (joining.value || j.key == failedKey) return
+        if (joining.value || j.key == failedKey) { done?.invoke(false); return }
         joining.value = true; joinError.value = null
         val link = j.pairing.mesh!!
         viewModelScope.launch {
             try {
                 MeshNode.forget(link)
-                MeshNode.ensure(link, j.key)
-                Api(j.pairing).me()
-                if (pairing.value?.mesh != link) forgetMesh(pairing.value)
-                paired(j.pairing)
+                val node = MeshNode.ensure(link, j.key)
+                val final = if (j.needsToken) phoneToken(link, node) else j.pairing
+                val finalLink = final.mesh!!
+                Api(final).me()
+                if (pairing.value?.mesh?.control != finalLink.control) forgetMesh(pairing.value)
+                paired(final)
+                done?.invoke(true)
             } catch (e: Exception) {
                 failedKey = j.key
                 MeshNode.forget(link)
-                joinError.value = tr("{error} Join codes work once and for 30 minutes: make a new one in Settings › Places › Taskdesk network › Add a phone.",
-                    "error" to (e.message ?: tr("Could not join")).trimEnd().let { if (it.endsWith('.')) it else "$it." })
+                joinError.value = tr("Cannot join: {error}", "error" to (e.message ?: tr("Could not join")).trimEnd().let { if (it.endsWith('.')) it else "$it." }) +
+                    " " + tr("Join codes work once and for 30 minutes.")
+                done?.invoke(false)
             } finally {
                 joining.value = false
             }
         }
+    }
+
+    /**
+     * A computer's join code: the node runs for the web UI; the person's own phone token comes from
+     * `POST /api/mobile/token` through the node's proxy (its secret, and `x-taskdesk: 1` as the web UI asks of every
+     * write). Then the node starts again for the phone listener (`MeshNode.ensure` with the new link: same control, same
+     * keys, no join key).
+     */
+    private suspend fun phoneToken(link: MeshLink, node: MeshNode.Running): Pairing = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val req = okhttp3.Request.Builder().url("http://${node.listen}/api/mobile/token")
+            .header(MeshNode.HEADER, node.secret)
+            .header("x-taskdesk", "1")
+            .post("{}".toRequestBody("application/json".toMediaType()))
+            .build()
+        val final = Api.http.newCall(req).execute().use { r -> Pairing.fromTokenReply(link.control, r.code, r.body?.string().orEmpty()) }
+        MeshNode.ensure(final.mesh!!, null)
+        final
     }
 
     private fun forgetMesh(p: Pairing?) {

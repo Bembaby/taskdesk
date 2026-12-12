@@ -197,3 +197,55 @@ describe('pairing link', () => {
     }
   });
 });
+
+// TAS-291: a phone that joined the Taskdesk network with a computer's join code (a new server's setup code) asks for its
+// own phone-listener token on the web port, POST /api/mobile/token.
+describe('POST /api/mobile/token (a phone that joined with a computer code)', async () => {
+  const { phoneTokenReply } = await import('./mobile.ts');
+  test('single-user: the shared token and the phone listener on the network; an agent or a task call gets nothing', () => {
+    setPeople(false);
+    const r = phoneTokenReply(LOCAL_CTX, 'taskdesk:5272');
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.body, { token: mobileToken(), target: 'taskdesk:5272' });
+    assert.equal(phoneTokenReply({ person: null, actor: { kind: 'agent', taskId: 't1' } } as never, 'taskdesk:5272').status, 403);
+    assert.equal(phoneTokenReply({ ...LOCAL_CTX, via: 't1' }, 'taskdesk:5272').status, 403);
+  });
+  test('multiplayer: only the person, only their own token', () => {
+    setPeople(true);
+    try {
+      const r = phoneTokenReply(ctxOf('ann'), 'taskdesk:5272');
+      assert.equal(r.status, 200);
+      assert.equal(r.body.token, mobileTokenFor('ann'));
+      assert.notEqual(r.body.token, mobileTokenFor('bob'));
+      assert.equal(phoneTokenReply({ person: null, actor: { kind: 'system' } }, 'taskdesk:5272').status, 403);
+      assert.equal(phoneTokenReply({ person: 'ann', actor: { kind: 'agent', taskId: 't1' } } as never, 'taskdesk:5272').status, 403);
+    } finally {
+      setPeople(false);
+    }
+  });
+  test('no Taskdesk network here: refused with the QR code way', () => {
+    const r = phoneTokenReply(LOCAL_CTX, null);
+    assert.equal(r.status, 409);
+    assert.match(String(r.body.error), /⇧I/);
+  });
+  test('the route: POST only, no-store, never on the phone listener', async () => {
+    setPeople(false);
+    const r = await viaRoute(LOCAL_CTX, 'POST', '/api/mobile/token');
+    assert.equal(r.status, 409); // this test has no Taskdesk network
+    assert.equal(r.cache, 'no-store');
+    const { allowed } = await import('./mobile.ts');
+    assert.equal(allowed('POST', ['api', 'mobile', 'token']), false);
+  });
+});
+
+describe('the phone listener allows the setup (TAS-291)', async () => {
+  const { allowed } = await import('./mobile.ts');
+  test('tour, checklist and the GitHub device sign-in; not the terminal or the install', () => {
+    for (const [m, p] of [['GET', 'onboarding'], ['POST', 'onboarding'], ['GET', 'setup-items'], ['POST', 'setup-items/agent'], ['POST', 'setup-items/github'], ['POST', 'github/login'], ['GET', 'github/login/ab12cd34'], ['GET', 'github/app']] as const) {
+      assert.equal(allowed(m, ['api', ...p.split('/')]), true, `${m} ${p}`);
+    }
+    for (const [m, p] of [['POST', 'github/app'], ['POST', 'install'], ['GET', 'install'], ['POST', 'terminals'], ['DELETE', 'setup-items'], ['POST', 'setup/create-server']] as const) {
+      assert.equal(allowed(m, ['api', ...p.split('/')]), false, `${m} ${p}`);
+    }
+  });
+});

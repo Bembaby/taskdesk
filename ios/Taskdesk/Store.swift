@@ -226,14 +226,37 @@ final class Store: ObservableObject {
         Task { await loadMe(); await refresh(); if !p.isDemo { await Push.shared.send() } }
     }
 
+    /// Pairs with any Taskdesk code: a phone code at once (`pair`), a computer's join code (`needsToken`) after the
+    /// phone joined the network with it (target :80, the web UI, where the network names the person) and asked for its
+    /// own phone-listener token (`POST /api/mobile/token`, PhoneJoin). The node's state folder is per control host, so
+    /// the node keeps its keys when it starts again for the phone listener's `target`. Throws what went wrong.
+    func join(_ p: Pairing) async throws {
+        guard p.needsToken, let m = p.mesh, let key = p.joinKey else { return pair(p) }
+        // The same network as the pairing now: its node's folder is the one this join uses. Leave it first (without
+        // the push farewell, which waits on the old node), so a later clean-up of the old pairing never deletes the new
+        // node's keys.
+        if let old = pairing?.mesh, old.controlHost == m.controlHost { unpair(tellServer: false) }
+        MeshNet.saveKey(key)
+        let reply: PhoneJoin.Reply
+        do { reply = try await PhoneJoin.token(m) } catch {
+            // The key is used or bad: nothing of this join stays (another network's pairing keeps its own folder).
+            if pairing?.mesh?.controlHost != m.controlHost { MeshNet.forget(m) }
+            throw error
+        }
+        let server = MeshServer(control: m.control, target: reply.target)
+        // `save` ends the node of the join (or of the pairing before it); the first request starts it again for the
+        // phone listener, in the same folder, without the one-time key (used up).
+        pair(Pairing(host: server.targetHost, port: server.targetPort, token: reply.token, mesh: server))
+    }
+
     /// "Try the demo": sample tasks answered inside the app (Demo.swift), until the person leaves it in Settings.
     func startDemo() {
         Demo.reset()
         pair(Demo.pairing)
     }
 
-    func unpair() {
-        let told = pairing.flatMap { $0.isDemo ? nil : Push.shared.forget($0) }
+    func unpair(tellServer: Bool = true) {
+        let told = tellServer ? pairing.flatMap { $0.isDemo ? nil : Push.shared.forget($0) } : nil
         Pairing.clear(after: told)
         PwShared.clear()  // the vaults as last seen, waiting saves and the extension's server go with the pairing
         pairing = nil

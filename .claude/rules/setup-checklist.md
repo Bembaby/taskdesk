@@ -24,3 +24,5 @@ Setup checklist (docs/onboarding-research.md): `server/setupitems.ts` codes the 
 See also (notes that name the same files; read them before you change shared rules): `server-mode-install`, `computer-channel`, `first-start-tour`, `web-misc`.
 
 The passwords item's card (`logins`, `agent.how`) explains in whole sentences what a vault is, the two levels ("Fills at once" / "Asks you each time"), why the phone app comes up (the approval happens on the phone, so a vault that asks needs the phone app) and what using one's own password manager means; every option has a one-sentence description. "Set up the phone app first" runs the `iphone` item and then asks again.
+
+The phone apps: `phone-setup` (the same first question, Create my server in a web view, the tour and the checklist on the phone).
