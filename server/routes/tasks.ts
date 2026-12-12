@@ -1495,17 +1495,20 @@ export function register(router: Router) {
             if (gate.length > 2000 || /[\0\n]/.test(gate)) return json(res, 400, { error: 'The gate is one shell command line.' });
             patch.gate = gate || undefined;
           }
-          if (body.cron !== undefined) {
-            // A new time for the job: the same checks as the schedule tool (valid, recurring, a gate when more than hourly).
-            // A new time is read on the wall clock of the app that sets it (`tz`), else the job's own or the person's zone.
-            const tz = zoneOrNull(body.tz) ?? jobZone(task, job);
-            const c = checkCron(typeof body.cron === 'string' ? body.cron : '', patch.gate ?? job.gate, tz);
+          if (body.cron !== undefined || body.gate !== undefined) {
+            // Check the resulting schedule. Clearing a gate sets patch.gate to undefined, unlike omitting the field.
+            const cron = body.cron === undefined ? job.cron : body.cron;
+            const gate = body.gate === undefined ? job.gate : patch.gate;
+            const tz = (body.cron !== undefined ? zoneOrNull(body.tz) : null) ?? jobZone(task, job);
+            const c = checkCron(typeof cron === 'string' ? cron : '', gate, tz);
             if (!c.ok && c.why === 'often') return json(res, 400, { error: 'This cron runs more than once an hour: give the job a gate first.' });
             if (!c.ok) return json(res, 400, { error: c.why === 'one-date' ? 'This cron fires on one date only: a job repeats.' : 'Invalid cron. Use 5 fields: minute hour day-of-month month day-of-week.' });
-            if (jobs.some((j) => j.id !== job.id && j.cron === c.cron)) return json(res, 409, { error: `This task already has a job at ${c.cron}.` });
-            patch.cron = c.cron;
-            patch.nextRunAt = c.next;
-            if (tz) patch.tz = tz;
+            if (body.cron !== undefined) {
+              if (jobs.some((j) => j.id !== job.id && j.cron === c.cron)) return json(res, 409, { error: `This task already has a job at ${c.cron}.` });
+              patch.cron = c.cron;
+              patch.nextRunAt = c.next;
+              if (tz) patch.tz = tz;
+            }
           }
           updateTask(task.id, { workflow: { jobs: jobs.map((j) => (j.id === job.id ? { ...j, ...patch } : j)) } });
           if (patch.cron) activity(task.id, 'schedule', `New time for ${job.title ?? job.cron}: ${patch.cron}`, { by: byOf(ctx, task.id) });

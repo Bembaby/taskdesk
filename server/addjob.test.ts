@@ -6,11 +6,14 @@ import os from 'node:os';
 import path from 'node:path';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-addjob-'));
+process.env.HOME = dir;
 process.env.TASKDESK_DATA = path.join(dir, 'data');
 fs.mkdirSync(process.env.TASKDESK_DATA, { recursive: true });
 
 const { addJob, checkCron, isOneDateCron } = await import('./addjob.ts');
 const store = await import('./store.ts');
+const { callApi } = await import('./tools.ts');
+const { LOCAL_CTX } = await import('./ctx.ts');
 
 test('a cron is valid, recurring and at most once an hour without a gate', () => {
   const ok = checkCron(' 0  9 * * 1-5 ');
@@ -27,6 +30,39 @@ test('a cron is valid, recurring and at most once an hour without a gate', () =>
   if (!often.ok) assert.equal(often.why, 'often');
   assert.equal(checkCron('*/20 * * * *', 'test -f /tmp/x').ok, true, 'a gate allows more than once an hour');
   assert.equal(checkCron('15 * * * *').ok, true, 'once an hour is fine');
+});
+
+test('name-job checks the gate that will remain after the edit', async () => {
+  const t = store.createTask({ prompt: 'Check', cwd: dir, model: 'sonnet' });
+  const gate = 'echo TASKDESK_SKIP';
+  addJob(t.id, { cron: '*/5 * * * *', gate, title: 'Check', prompt: 'Check', tz: 'UTC' });
+  const job = () => store.getTask(t.id)!.workflow!.jobs[0];
+  const before = { ...job() };
+  const events = store.getEvents(t.id).length;
+  const edit = (patch: Record<string, unknown>) => callApi(LOCAL_CTX, 'POST', `/api/tasks/${t.id}/name-job`, { jobId: before.id, ...patch });
+
+  for (const patch of [{ gate: '' }, { gate: '  ' }, { gate: '', cron: '*/10 * * * *', title: 'Changed' }]) {
+    const result = await edit(patch);
+    assert.equal(result.status, 400, JSON.stringify(patch));
+    assert.match((result.body as { error: string }).error, /more than once an hour/);
+    assert.deepEqual(job(), before);
+    assert.equal(store.getEvents(t.id).length, events, 'no success activity');
+  }
+
+  assert.equal((await edit({ title: 'Daily check', about: 'Check for changes' })).status, 200);
+  assert.deepEqual(job(), { ...before, title: 'Daily check', about: 'Check for changes' });
+  assert.equal((await edit({ cron: ' */10   * * * * ' })).status, 200);
+  assert.equal(job().cron, '*/10 * * * *');
+  assert.equal(job().gate, gate);
+  assert.equal((await edit({ cron: '0 * * * *', gate: '' })).status, 200);
+  assert.equal(job().gate, undefined);
+  const hourly = { ...job() };
+  assert.equal((await edit({ gate, tz: 'Europe/Berlin' })).status, 200);
+  assert.deepEqual(job(), { ...hourly, gate });
+  assert.equal((await edit({ gate: '' })).status, 200);
+  assert.deepEqual(job(), hourly);
+  assert.equal((await edit({ gate, cron: '*/5 * * * *' })).status, 200);
+  assert.equal(job().gate, gate);
 });
 
 test('a person’s job: fresh runs with every connector; the same cron again replaces it and keeps its id', () => {
