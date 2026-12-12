@@ -6132,7 +6132,6 @@ export function App() {
       className={`${sideOff && !phone ? "side-off " : ""}${phone ? `phone ${phoneChat || creating || pageView ? "phone-chat" : `phone-list phone-${phoneTab}`} ` : ""}app ${browserDocked ? `with-preview with-browser${panelOn && task && !creating && !pageView && !taskThread ? " with-panel" : ""}` : showPreview || besideSettings || (showSidePane && !pageView) ? "with-preview" : panelOn && task && !creating && !pageView && !sideSplit && !taskThread ? "with-panel" : ""}${sideSplit ? " with-split" : ""}`}
       style={sideSplit ? ({ "--chat-col": `${1 - sideShare}fr`, "--side-col": `${sideShare}fr` } as CSSProperties) : undefined}
     >
-      <Dividers />
       <aside className="side">
         <div className="side-top">
           {!phone && (
@@ -6990,6 +6989,9 @@ export function App() {
           </IconButton>
         </div>
       )}
+      {/* Last in the window: the dividers' no-drag strips must come after the headers' window-drag areas, or the
+          desktop app (Windows above all) gives their top part to moving the window instead of the drag (#1822). */}
+      <Dividers />
     </div>
     </TaskActions.Provider>
   );

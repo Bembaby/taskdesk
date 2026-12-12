@@ -666,10 +666,15 @@ textarea.polishing, input.polishing { color: var(--ink-faint); transition: color
 @keyframes preview-note-out { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }
 .preview-view { flex: 1; min-height: 0; width: 100%; display: flex; background: #fff; }
 .preview-frame { border: 0; display: block; }
-/* The server browser docked right of the chat: its own width (drag the left edge), like a browser's side panel. */
-.app.with-preview.with-browser { grid-template-columns: min(var(--side-w, 304px), 40vw) minmax(360px, 1fr) minmax(0, var(--pane-w, 1.25fr)); }
+/* The server browser docked right of the chat: its own width (drag the left edge), like a browser's side panel.
+   It never gets narrower than 320px (#1822: squeezed below that, its bar lost Full screen and the drag had no room
+   either way). Its column starts at the dragged width (--pane-w) or 320px, capped by what the window has once every
+   other column is at its minimum; the sidebar (200px) and the details panel (220px) give way first, then the chat.
+   Without a dragged width it shares the room with the chat (fr) after the sidebar and panel have theirs, as before.
+   The minimums here match PANES and giveFor in Dividers.tsx. */
+.app.with-preview.with-browser { grid-template-columns: minmax(200px, min(var(--side-w, 304px), 40vw)) minmax(360px, 1fr) minmax(max(320px, min(var(--pane-w, 0px), 100vw - 560px)), var(--pane-w, 1.25fr)); }
 /* Details panel and docked browser together: chat · panel · browser (the panel is placed before the browser). */
-.app.with-preview.with-browser.with-panel { grid-template-columns: min(var(--side-w, 304px), 40vw) minmax(320px, 1fr) min(var(--panel-w, 260px), 30vw) minmax(0, var(--pane-w, 1.25fr)); }
+.app.with-preview.with-browser.with-panel { grid-template-columns: minmax(200px, min(var(--side-w, 304px), 40vw)) minmax(320px, 1fr) minmax(220px, min(var(--panel-w, 260px), 30vw)) minmax(max(320px, min(var(--pane-w, 0px), 100vw - 740px)), var(--pane-w, 1.25fr)); }
 .app.with-browser.with-panel > .panel { grid-column: 3; grid-row: 1; }
 .app.with-browser.with-panel > .browser-dock { grid-column: 4; grid-row: 1; }
 /* Connect a service (web/ConnectorCatalog.tsx): the common services, grouped, one Connect button each. */
@@ -713,26 +718,38 @@ textarea.polishing, input.polishing { color: var(--ink-faint); transition: color
    After the wide rules above: same selectors, so the later rule wins. */
 @media (max-width: 1180px) {
   .app.with-preview { grid-template-columns: 0 minmax(0, 1fr) minmax(0, var(--pane-w, 1.15fr)); }
-  .app.with-preview.with-browser { grid-template-columns: 0 minmax(320px, 1fr) minmax(0, var(--pane-w, 1.15fr)); }
-  .app.with-preview.with-browser.with-panel { grid-template-columns: 0 minmax(300px, 1fr) min(var(--panel-w, 240px), 30vw) minmax(0, var(--pane-w, 1.15fr)); }
+  .app.with-preview.with-browser { grid-template-columns: 0 minmax(320px, 1fr) minmax(max(320px, min(var(--pane-w, 0px), 100vw - 320px)), var(--pane-w, 1.15fr)); }
+  .app.with-preview.with-browser.with-panel { grid-template-columns: 0 minmax(300px, 1fr) minmax(220px, min(var(--panel-w, 240px), 30vw)) minmax(max(320px, min(var(--pane-w, 0px), 100vw - 520px)), var(--pane-w, 1.15fr)); }
   .app.with-preview > .side { visibility: hidden; overflow: hidden; }
   /* Room for the window buttons, which now sit over the chat header. */
   .app.with-preview .chat-head { padding-left: max(16px, var(--mac-buttons)); }
 }
 /* Narrower still: the details panel is hidden (see "Narrow windows"), so it takes no column next to the browser. */
 @media (max-width: 980px) {
-  .app.with-preview.with-browser.with-panel { grid-template-columns: 0 minmax(300px, 1fr) 0 minmax(0, var(--pane-w, 1.15fr)); }
+  .app.with-preview.with-browser.with-panel { grid-template-columns: 0 minmax(300px, 1fr) 0 minmax(max(320px, min(var(--pane-w, 0px), 100vw - 300px)), var(--pane-w, 1.15fr)); }
 }
-.browser-dock { position: relative; background: var(--bg); }
+.browser-dock { position: relative; background: var(--bg); container: dock / inline-size; }
 .browser-dock .bp-bar { height: var(--bar-h); flex: none; padding: 0 8px 0 10px; gap: 4px; -webkit-app-region: drag; }
 .browser-dock .bp-bar > * { -webkit-app-region: no-drag; }
+/* At any width Full screen (⇧V) and Close stay in the bar (#1822): the buttons keep their size, the address field
+   gives way first, then the tools (Files, Steps, Pick, Fit) are cut off at their end, and on a narrow dock the
+   less needed ones step aside (each has its key). */
+.browser-dock .bp-bar > * { flex: none; }
+.browser-dock .bp-bar > .bp-address { flex: 1 1 0; min-width: 40px; }
+.browser-dock .bp-bar > .bp-tools { flex: 0 1 auto; min-width: 0; gap: 4px; overflow: clip; overflow-clip-margin: 3px; }
+@container dock (max-width: 440px) { .browser-dock .bp-fwd { display: none; } }
+@container dock (max-width: 400px) { .browser-dock .bp-opt { display: none; } }
 .browser-dock .bp-address { font-size: var(--fs-sm); height: 28px; }
 .browser-dock .bp-bar .btn.sm { height: 28px; padding: 0 9px; }
 .browser-dock .bp-tabs { padding: 5px 10px; }
 .browser-dock .bp-stage img, .browser-dock .bp-stage .bp-video { margin: 0 auto auto; }
 .browser-dock .bp-status { padding: 3px 10px; }
 /* The column dividers (web/Dividers.tsx): an 8px grab strip over each edge, a 2px line on hover, focus or drag. */
-.col-divider { position: fixed; width: 8px; margin-left: -4px; cursor: col-resize; z-index: 20; touch-action: none; outline: none; }
+/* no-drag: in the desktop app a header's window-drag area under the strip would take its pointer (#1822). */
+.col-divider { position: fixed; width: 8px; margin-left: -4px; cursor: col-resize; z-index: 20; touch-action: none; outline: none; -webkit-app-region: no-drag; }
+/* The pane's edge (preview, docked browser) shows a small grip, so it can be found without hovering. */
+.col-divider[data-divider="pane"]::after { content: ""; position: absolute; left: 2px; top: 50%; width: 4px; height: 32px; margin-top: -16px; border-radius: 2px; background: var(--ink-faint); opacity: .45; transition: opacity .12s; }
+.col-divider[data-divider="pane"]:hover::after, .col-divider[data-divider="pane"].dragging::after { opacity: 0; }
 .col-divider::before { content: ""; position: absolute; left: 3px; top: 0; bottom: 0; width: 2px; background: var(--action); opacity: 0; transition: opacity .12s .08s; }
 .col-divider:hover::before, .col-divider:focus-visible::before, .col-divider.dragging::before { opacity: .55; }
 body.pane-dragging { cursor: col-resize; user-select: none; }
@@ -1029,6 +1046,8 @@ div.out-row { cursor: default; }
 .browser-pane[hidden] { display: none; }
 .bp-bar { display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--surface); }
 .bp-bar .icon-btn { min-width: 32px; height: var(--control-h-sm); font-size: var(--fs-base); }
+.bp-tools { display: flex; align-items: center; gap: 6px; }
+.bp-tools > * { flex: none; }
 .bp-address { flex: 1; min-width: 0; height: var(--control-h-sm); border: 0; border-radius: var(--radius-sm); box-shadow: 0 0 0 1px var(--line); background: var(--bg); color: var(--ink); padding: 0 10px; font: inherit; font-size: var(--fs-lg); outline: none; }
 .bp-address:focus { box-shadow: 0 0 0 1.5px var(--action); }
 .bp-tab.other { opacity: 0.55; }

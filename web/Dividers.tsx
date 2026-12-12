@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { PANES, OLD_DOCK_KEY, dragWidth, keyWidth, readWidth, type PaneId } from "./panes.ts";
+import { PANES, OLD_DOCK_KEY, dragWidth, giveOf, keyWidth, readWidth, type PaneId } from "./panes.ts";
 import { useT } from "./i18n.ts";
 
 // The draggable vertical dividers between the app's columns: sidebar | chat, chat | details panel, and the left
@@ -53,6 +53,18 @@ function edges(): Edge[] {
 
 function chatWidth(): number {
   return document.querySelector(".app > main")?.getBoundingClientRect().width ?? 0;
+}
+
+/** Room the other columns can give the pane: only the docked browser's layout lets the sidebar and the details panel
+ *  shrink to their minimums for it (styles.css, "docked right of the chat"); elsewhere only the chat gives room. */
+function giveFor(id: PaneId): number {
+  if (id !== "pane" || !document.querySelector(".app > .preview.browser-dock")) return 0;
+  const cols: { id: PaneId; width: number }[] = [];
+  for (const other of ["side", "panel"] as const) {
+    const r = shownRect(document.querySelector(SELECTORS[other]));
+    if (r) cols.push({ id: other, width: r.width });
+  }
+  return giveOf(cols);
 }
 
 function setWidth(id: PaneId, w: number | null) {
@@ -132,13 +144,14 @@ export function Dividers() {
     const start = edge.width;
     const x0 = e.clientX;
     const chat = chatWidth();
+    const give = giveFor(edge.id);
     setDrag(edge.id);
     document.body.classList.add("pane-dragging");
     let last = start;
     const move = (ev: PointerEvent) => {
       // The button was let go somewhere we did not see: end the drag, so the resize cursor never sticks.
       if (ev.buttons === 0) return up();
-      last = dragWidth(edge.id, start, x0, ev.clientX, chat);
+      last = dragWidth(edge.id, start, x0, ev.clientX, chat, give);
       root().style.setProperty(PANES[edge.id].cssVar, `${last}px`);
     };
     const up = () => {
@@ -162,7 +175,7 @@ export function Dividers() {
 
   const onKey = (e: React.KeyboardEvent<HTMLDivElement>, edge: Edge) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
-    const w = keyWidth(edge.id, edge.width, e.key, e.shiftKey, chatWidth());
+    const w = keyWidth(edge.id, edge.width, e.key, e.shiftKey, chatWidth(), giveFor(edge.id));
     if (w === null) return;
     e.preventDefault();
     e.stopPropagation();
