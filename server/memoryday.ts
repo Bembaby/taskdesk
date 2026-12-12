@@ -33,12 +33,13 @@ export function dayMessages(tasks: Task[], events: (id: string) => ChatEvent[], 
     total += msgs.length;
   }
   out.sort((a, b) => a.messages[a.messages.length - 1].at - b.messages[b.messages.length - 1].at);
-  // Over the limit: the newest messages stay.
-  while (total > max && out.length) {
-    const first = out[0];
-    first.messages.shift();
-    total--;
-    if (!first.messages.length) out.shift();
+  if (total > max) {
+    // A task with the latest reply can also have the oldest message. Rank messages across tasks,
+    // then keep their original grouping, order and preceding context. Later entries win ties.
+    const ranked = out.flatMap(t => t.messages).sort((a, b) => a.at - b.at);
+    const keep = new Set(ranked.slice(total - max));
+    for (const t of out) t.messages = t.messages.filter(m => keep.has(m));
+    return { tasks: out.filter(t => t.messages.length), messages: keep.size };
   }
   return { tasks: out, messages: total };
 }
