@@ -8,6 +8,8 @@
 //     (with --silent: wait until it is done, then go on below).
 //   - Taskdesk is installed (Update.exe and an app-<version>\Taskdesk.exe): no new install. The installed app starts
 //     (or comes to the front) with --update-now: it looks for a newer version and installs it (electron/main.cjs).
+//     The starter never ends without a word: it says Taskdesk is already installed and starts now, and when no
+//     Taskdesk.exe of the install runs after a few seconds (a broken install), it offers to install it anew.
 //     With --silent (winget, scripted installs): nothing to do when the installed version is this one or newer; an
 //     older one is updated by Squirrel's setup as before.
 //   - Else: Squirrel's setup installs Taskdesk, with the same arguments.
@@ -31,6 +33,9 @@ static class TaskdeskSetup
     static extern int MessageBoxW(IntPtr hWnd, string text, string caption, uint type);
     const uint MB_ICONINFORMATION = 0x40;
     const uint MB_SETFOREGROUND = 0x10000;
+    const uint MB_YESNO = 0x4;
+    const uint MB_ICONWARNING = 0x30;
+    const int IDYES = 6;
 
     static bool German()
     {
@@ -40,6 +45,39 @@ static class TaskdeskSetup
     static void Tell(string de, string en)
     {
         MessageBoxW(IntPtr.Zero, German() ? de : en, "Taskdesk", MB_ICONINFORMATION | MB_SETFOREGROUND);
+    }
+
+    static bool Ask(string de, string en)
+    {
+        return MessageBoxW(IntPtr.Zero, German() ? de : en, "Taskdesk", MB_YESNO | MB_ICONWARNING | MB_SETFOREGROUND) == IDYES;
+    }
+
+    /// <summary>A Taskdesk.exe out of this install folder runs (the app itself, or the one a second start went to).</summary>
+    static bool AppRuns(string root)
+    {
+        string prefix = Path.GetFullPath(root).TrimEnd('\\') + "\\";
+        foreach (Process p in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(Exe)))
+        {
+            try
+            {
+                string file = p.MainModule.FileName;
+                if (file.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            catch (Exception) { return true; } // path not readable: better "it runs" than a needless new install
+            finally { p.Dispose(); }
+        }
+        return false;
+    }
+
+    /// <summary>Waits up to `seconds` for a Taskdesk.exe of the install to run.</summary>
+    static bool WaitForApp(string root, int seconds)
+    {
+        for (int i = 0; i < seconds * 2; i++)
+        {
+            if (AppRuns(root)) return true;
+            Thread.Sleep(500);
+        }
+        return false;
     }
 
     [STAThread]
@@ -91,19 +129,26 @@ static class TaskdeskSetup
             }
             // The installed app (or the running one, which gets this start as its second instance) looks for a newer
             // version at once and shows it in its window.
+            // Never end without a word: say what happens, and offer a new install when the installed app does not come up.
+            bool started = false;
             try
             {
                 var psi = new ProcessStartInfo(update, "--processStart \"" + Exe + "\" --process-start-args \"--update-now\"");
                 psi.UseShellExecute = false;
                 Process.Start(psi);
-                return 0;
+                started = WaitForApp(root, 20);
             }
-            catch (Exception)
+            catch (Exception) { }
+            if (started)
             {
-                Tell("Taskdesk ist schon installiert. Starte es über das Startmenü, es aktualisiert sich selbst.",
-                     "Taskdesk is already installed. Start it from the Start menu: it updates itself.");
+                Tell("Taskdesk ist schon installiert (Version " + installed + ") und startet jetzt. Es sucht dabei selbst nach einer neueren Version.",
+                     "Taskdesk is already installed (version " + installed + ") and starts now. It looks for a newer version by itself.");
                 return 0;
             }
+            if (Ask("Taskdesk ist installiert (Version " + installed + "), startet aber nicht. Neu installieren? Deine Einstellungen bleiben.",
+                    "Taskdesk is installed (version " + installed + ") but does not start. Install it anew? Your settings stay."))
+                return RunSquirrel(args);
+            return 0;
         }
         return RunSquirrel(args);
     }

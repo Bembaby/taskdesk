@@ -40,3 +40,11 @@ test('the starter: one setup at a time, --update-now for an installed app, silen
   assert.match(cs, /--process-start-args \\"--update-now\\"/);
   assert.match(cs, /if \(installed >= ours\) return 0;/);
 });
+
+test('the starter never ends without a word over an installed app: it says so, or offers a new install', () => {
+  const cs = fs.readFileSync(SOURCE, 'utf8');
+  assert.match(cs, /started = WaitForApp\(root, 20\);/);
+  assert.match(cs, /Taskdesk ist schon installiert \(Version/);
+  assert.match(cs, /startet aber nicht\. Neu installieren\?/);
+  assert.match(cs, /return RunSquirrel\(args\);\s*return 0;/);
+});
