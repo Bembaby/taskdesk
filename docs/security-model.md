@@ -50,6 +50,8 @@ The full threat model is in [logins.md](logins.md).
 
 Every connector has a level, as passwords do: Fills at once, Asks you, Never for agents ([kit/docs/connectors.md](../kit/docs/connectors.md) "Levels"). "Never for agents" takes it from every session and the gateway refuses its calls; only the person sets a level, never an agent.
 
+Any connector can be set to "Asks you" on a shared server. It then reaches a task only through Taskdesk's approval endpoint: the tool list is free, every call needs that task's approval on your phone (read only, or with writing), and the approval ends with the task, on a restart or when the level changes. A key connector, a browser sign-in or GitHub keeps its credential where it is (the kit on the server): the approval mints nothing, it only lets that task's calls through the gateway. A Bot can ask for its manager's and team's connectors at "Asks you" (each approval goes to that person's phone); their connectors at "Fills at once" stay their own. Like "Never for agents" it keeps the connector out of a session, not out of a shell running as the same person. GitHub's level covers the GitHub connector only: `gh` and git on the server keep the GitHub App sign-in.
+
 A Google or Microsoft connector at "Asks you" keeps its sign-in only in your phone's keychain (iPhone Keychain, Android Keystore). Every task that wants to use it needs your Face ID or fingerprint approval (read only, or with writing). The approval mints a short-lived access token that stays in the service's memory and is gone at the end of the approval or on a restart. Every call is logged on the phone.
 
 ## Sensitive sites

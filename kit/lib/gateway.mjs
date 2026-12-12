@@ -19,7 +19,7 @@ import os from 'node:os'
 import path from 'node:path'
 import readline from 'node:readline'
 import { Readable } from 'node:stream'
-import { GATEWAY_TOKEN, offForAgents, secretsOf } from './connectors.mjs'
+import { GATEWAY_TOKEN, asksFirst, offForAgents, secretsOf } from './connectors.mjs'
 import { BIN, CONFIG_DIR, NODE, fill, readJson, writeJson } from './util.mjs'
 import { dropGrantFiles, grantDir, grantEnv, grantOf, readCache, readOnlyTool, writeCache } from './protected.mjs'
 import { signinState } from './signin.mjs'
@@ -586,6 +586,23 @@ async function protectedCall(store, name, c, req, res, body, { locals, runComman
   send(res, 200, Array.isArray(j) ? answers : answers[0])
 }
 
+/** For a connector at "Asks you" without an approval: the refusal of every message that is not initialize, ping,
+ *  tools/list or a notification, or null when all of them may pass. */
+export function asksRefusal(name, body) {
+  let j
+  const text = `${name} asks you first (level "Asks you"): it runs only after its owner approves it on their phone (Taskdesk asks when a task calls it).`
+  try {
+    j = JSON.parse(body.toString())
+  } catch {
+    // No JSON-RPC message (a GET for a stream, a DELETE, a broken body): nothing passes without an approval.
+    return rpcError(null, text)
+  }
+  const list = Array.isArray(j) ? j : [j]
+  if (list.every(m => m?.id === undefined || FREE.has(m?.method))) return null
+  const answers = list.filter(m => m?.id !== undefined).map(m => rpcError(m.id, text))
+  return Array.isArray(j) ? answers : answers[0]
+}
+
 // ---------- Server ----------
 
 /**
@@ -604,8 +621,9 @@ export function serve({ hosts, port = gatewayPort(), single, runCommand = () => 
     // One answer for a wrong key, an unknown person and a wrong path: nothing tells who is on this server.
     const want = store?.secret(TOKEN_NAME)
     if (!sameKey(req.headers.authorization, want)) return send(res, 403, { error: 'forbidden' })
-    // A connector at "Never for agents" (connectors.mjs offForAgents) is not listed and refuses every call.
-    if (m[2] === 'connectors') return send(res, 200, { connectors: Object.entries(store.connectors()).filter(([, c]) => !offForAgents(c)).map(([n]) => n).sort() })
+    // A connector at "Never for agents" (connectors.mjs offForAgents) is not listed and refuses every call; one at "Asks
+    // you" (asksFirst) is not listed either: Taskdesk hands it to a task through its approval endpoint.
+    if (m[2] === 'connectors') return send(res, 200, { connectors: Object.entries(store.connectors()).filter(([, c]) => !offForAgents(c) && !asksFirst(c)).map(([n]) => n).sort() })
     const name = m[3]
     const c = store.connectors()[name]
     if (!c) return send(res, 404, rpcError(null, `no connector ${name} on the server`))
@@ -614,6 +632,12 @@ export function serve({ hosts, port = gatewayPort(), single, runCommand = () => 
     for await (const ch of req) chunks.push(ch)
     const body = Buffer.concat(chunks)
     if (c.protected) return protectedCall(store, name, c, req, res, body, { locals, runCommand })
+    // "Asks you" (asksFirst): without an approval's headers only initialize, ping and tools/list (the tool names, no
+    // data); with them the call runs as usual, with the key or sign-in the kit keeps (nothing is minted).
+    if (asksFirst(c) && !grantOf(req)) {
+      const refused = asksRefusal(name, body)
+      if (refused) return send(res, 200, refused)
+    }
     if (c.type === 'stdio') {
       const id = `${store.name}/${name}`
       // A Google account past its maximum age (signin.mjs): its token file goes now, and the running server with

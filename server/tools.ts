@@ -44,7 +44,7 @@ import { actionLabel, actionNames, actionsHelp, checkAction } from './macactions
 import { remindAtOf } from '../web/when.ts';
 import { cardTodoFields, listTodos } from './todos.ts';
 import { issuesDone } from './issues.ts';
-import { type Grant, accountsOf, onGrantChange, waitFor } from './vault.ts';
+import { type Grant, accountLabel, allAccountsOf, onGrantChange, waitFor } from './vault.ts';
 import { askAhead, taskVaults } from './vaultmcp.ts';
 import { type MacGrant, macGrantWaited, onMacGrantChange } from './macguard.ts';
 import { notifyVault } from './push.ts';
@@ -1296,8 +1296,8 @@ const hhmm = (t?: number) => (t ? new Date(t).toLocaleTimeString('de-DE', { hour
 onGrantChange((g) => {
   if (toldState.get(g.id) === g.state) return;
   toldState.set(g.id, g.state);
-  const acc = accountsOf(g.person).find((a) => a.id === g.account);
-  const what = acc ? `${acc.connector ?? acc.email} (${acc.email})` : 'a connector that asks you';
+  const acc = allAccountsOf(g.person).find((a) => a.id === g.account);
+  const what = acc ? accountLabel(acc) : 'a connector that asks you';
   const task = getTask(g.taskId);
   if (!task) return;
   // The person whose account it is: their phone approves (the task's owner, or a teammate of a Bot).
@@ -1309,7 +1309,7 @@ onGrantChange((g) => {
     void notifyVault(isMultiplayer() ? g.person || (task.owner ?? null) : null, `${g.mode === 'write' ? 'Write access' : 'Access'} to ${acc?.connector ?? 'a connector that asks you'}?`, `${g.taskTitle}: ${g.reason} · ${how}, ${g.minutes} min`, g.id).then((n) => console.log(`[vault] ${g.id}: request pushed to ${n} phone(s)`));
     return;
   }
-  const line = g.endedBy === 'team' ? `Access to ${whose}${what} ended: ${name} is no longer on the team` : g.endedBy === 'off' ? `Access to ${whose}${what} ended: set to Never for agents` : g.state === 'active' ? `Access to ${whose}${what} until ${hhmm(g.until)}, ${how}, approved on the phone` : g.state === 'denied' ? `Access to ${whose}${what} denied on the phone` : g.state === 'expired' ? `Request for ${whose}${what} ${g.endedBy === 'replaced' ? 'closed: too many open requests of this task' : 'closed with the task'}` : g.endedBy === 'task' ? `Access to ${whose}${what} ended with the task` : g.endedBy === 'error' ? `Access to ${whose}${what} failed on the phone: ${g.error ?? 'unknown error'}` : `Access to ${whose}${what} ended${g.endedBy === 'phone' ? ' on the phone' : g.endedBy === 'restart' ? ' (Taskdesk restarted)' : ''}`;
+  const line = g.endedBy === 'team' ? `Access to ${whose}${what} ended: ${name} is no longer on the team` : g.endedBy === 'off' ? `Access to ${whose}${what} ended: set to Never for agents` : g.endedBy === 'level' ? `Access to ${whose}${what} ended: its level changed` : g.state === 'active' ? `Access to ${whose}${what} until ${hhmm(g.until)}, ${how}, approved on the phone` : g.state === 'denied' ? `Access to ${whose}${what} denied on the phone` : g.state === 'expired' ? `Request for ${whose}${what} ${g.endedBy === 'replaced' ? 'closed: too many open requests of this task' : 'closed with the task'}` : g.endedBy === 'task' ? `Access to ${whose}${what} ended with the task` : g.endedBy === 'error' ? `Access to ${whose}${what} failed on the phone: ${g.error ?? 'unknown error'}` : `Access to ${whose}${what} ended${g.endedBy === 'phone' ? ' on the phone' : g.endedBy === 'restart' ? ' (Taskdesk restarted)' : ''}`;
   activity(g.taskId, 'access', line);
   // A failed approval on the phone: not a denial.
   if (!waitingTools.has(g.id) && g.state === 'ended' && g.endedBy === 'error') {
@@ -1318,7 +1318,7 @@ onGrantChange((g) => {
   }
   // Nobody waits on this decision any more (the agent ended its turn): tell the agent.
   if (!waitingTools.has(g.id) && (g.state === 'active' || g.state === 'denied')) {
-    const msg = g.state === 'active' ? `[Taskdesk: ${name} approved ${how} access to ${acc?.connector ?? 'the connector'} until ${hhmm(g.until)}. Call its tools again now.]` : `[Taskdesk: ${name} denied the access to ${acc?.connector ?? 'the connector'}. Do not try another way to reach ${acc?.email ?? 'it'}.]`;
+    const msg = g.state === 'active' ? `[Taskdesk: ${name} approved ${how} access to ${acc?.connector ?? 'the connector'} until ${hhmm(g.until)}. Call its tools again now.]` : `[Taskdesk: ${name} denied the access to ${acc?.connector ?? 'the connector'}. Do not try another way to reach ${acc?.email || 'it'}.]`;
     void send(g.taskId, msg, 'continue', 'system');
   }
 });
@@ -1332,14 +1332,19 @@ function vaultTools(taskId: string, n: string): ToolDef[] {
   if (!list.length) return [];
   const nameOf = (p: string) => (isMultiplayer() && p ? (getPerson(p)?.name ?? p) : n);
   const others = isMultiplayer() && list.some((c) => c.person !== task?.owner);
-  const names = list.map((c) => `${c.name} (${c.account.email}${others ? `, ${nameOf(c.person)}'s` : ''}${c.account.write ? '' : ', read only'})`).join(', ');
+  const names = list
+    .map((c) => {
+      const notes = [...(c.account.email ? [c.account.email] : []), ...(others ? [`${nameOf(c.person)}'s`] : []), ...(c.account.write ? [] : ['read only'])];
+      return notes.length ? `${c.name} (${notes.join(', ')})` : c.name;
+    })
+    .join(', ');
   const who = others ? 'the person whose account it is' : n;
   return [
     def(
       'protected_access',
-      `${others ? 'These connectors' : `${n}'s connectors`} at the level "Asks you" (${names}) work like any other connector, but each task needs ${others ? "that person's" : `${n}'s`} approval on the phone (fingerprint or face) first: their sign-in lives only on that phone.${others ? ` Each request goes to the phone of the person whose account it is, not to ${n}'s.` : ''} Calling one of their tools asks by itself (the phone shows the call). Use this tool to ask ahead with a clear reason, e.g. before a series of calls: one purpose, the least time, and "write" only if the task must change something. The call waits up to 90 s. Approved: use the connector's tools until the end. Still open: end your turn with one short line that you wait for the approval on the phone; Taskdesk sends you a message when ${who} decides. Denied: accept it. Never reach these accounts another way (the server browser, a password, IMAP, another connector). Keep what you read in this task: no memory notes, no files, no copies to other services.`,
+      `${others ? 'These connectors' : `${n}'s connectors`} at the level "Asks you" (${names}) work like any other connector, but each task needs ${others ? "that person's" : `${n}'s`} approval on the phone (fingerprint or face) first: a Google or Microsoft account's sign-in lives only on that phone, the others wait for that approval.${others ? ` Each request goes to the phone of the person whose account it is, not to ${n}'s.` : ''} Calling one of their tools asks by itself (the phone shows the call). Use this tool to ask ahead with a clear reason, e.g. before a series of calls: one purpose, the least time, and "write" only if the task must change something. The call waits up to 90 s. Approved: use the connector's tools until the end. Still open: end your turn with one short line that you wait for the approval on the phone; Taskdesk sends you a message when ${who} decides. Denied: accept it. Never reach these accounts or services another way (the server browser, a password, IMAP, an API key, another connector). Keep what you read in this task: no memory notes, no files, no copies to other services.`,
       {
-        connector: z.string().describe('The connector that asks you (its name or email address)'),
+        connector: z.string().describe('The connector that asks you (its name, or the email address of a Google or Microsoft account)'),
         reason: z.string().describe(`What you will do and why, one or two short sentences for ${others ? "the person's" : `${n}'s`} lock screen`),
         write: z.boolean().optional().describe('true only when the task must change data (send, create, edit, delete)'),
         minutes: z.number().optional().describe('How long, 5-60 (default 30). No more than the task needs.'),
@@ -1358,7 +1363,7 @@ function vaultTools(taskId: string, n: string): ToolDef[] {
         try {
           const after = await waitFor(r.grant.id, 90_000);
           if (after?.state === 'active') return text(`Approved: ${c}, ${after.mode === 'write' ? 'read and write' : 'read only'}, until ${hhmm(after.until)}. Use its tools now.`);
-          if (after?.state === 'denied') return text(`${who} denied this request on the phone. Accept it; do not try another way to reach ${r.account.email}.`);
+          if (after?.state === 'denied') return text(`${who} denied this request on the phone. Accept it; do not try another way to reach ${r.account.email || c}.`);
           if (after?.state === 'ended' && after.endedBy === 'error') return text(`${who} approved, but the phone could not make the access: ${after.error ?? 'unknown error'} This is not a denial: you may ask again.`, true);
           return text(`Waiting for ${who}'s approval on ${who}'s phone. End your turn now with one short line saying so; Taskdesk sends you a message when ${who} decides.`);
         } finally {

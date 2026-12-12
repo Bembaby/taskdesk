@@ -16,7 +16,7 @@ import path from 'node:path';
 import { DATA_DIR, broadcast } from './store.ts';
 import { isMultiplayer, listPeople } from './people.ts';
 import { publicHosts } from './mode.ts';
-import { accountsOf, type Account } from './vault.ts';
+import { accountsOf, syncKitAsks, type Account } from './vault.ts';
 
 export type ConnectorRow = {
   name: string;
@@ -52,15 +52,21 @@ export type ConnectorGroup = 'login' | 'key' | 'account' | 'protected' | 'server
 export type ConnectorLevel = 'free' | 'approval' | 'never';
 
 /**
- * A connector's level and the levels it can have today (docs/connectors.md "Levels"). "Asks you" is enforced where the
- * sign-in lives on the person's phone (the code name `protected`: each task asks there, vaultmcp.ts); such a connector
- * cannot fill at once, since nothing on the server can sign it in. Every other connector fills at once or is off for
- * agents ("Never for agents", the kit's `level: never`); "Asks you" for them needs an approval step of their own (later).
+ * A connector's level and the levels it can have (docs/connectors.md "Levels"). Every connector fills at once by
+ * default and can be set to any of the three: "Asks you" (the kit's `level: approval`) hands it to a task only after
+ * the person approves on the phone (vaultmcp.ts, the same way as a protected one), with the key or sign-in the kit
+ * keeps; "Never for agents" (`level: never`) turns it off for agents. A protected connector (its sign-in on the phone)
+ * cannot fill at once, since nothing on the server can sign it in: "Asks you" or "Never for agents". The approval path
+ * runs on a shared server only (runner.ts vaultServers): elsewhere "Asks you" is offered only to keep a connector
+ * already set to it changeable.
  */
-export function levelOf(c: { protected?: string; level?: string }): { level: ConnectorLevel; levels: ConnectorLevel[] } {
+export function levelOf(c: { name?: string; protected?: string; level?: string }, shared = isMultiplayer()): { level: ConnectorLevel; levels: ConnectorLevel[] } {
   const off = c.level === 'never';
   if (c.protected) return { level: off ? 'never' : 'approval', levels: ['approval', 'never'] };
-  return { level: off ? 'never' : 'free', levels: ['free', 'never'] };
+  const level: ConnectorLevel = off ? 'never' : c.level === 'approval' ? 'approval' : 'free';
+  // The approval path names a connector as vault.ts does (lowercase, digits, dashes, 2 to 40): another name cannot ask.
+  const asks = shared && (c.name === undefined || /^[a-z0-9][a-z0-9-]{1,39}$/.test(c.name));
+  return { level, levels: asks || level === 'approval' ? ['free', 'approval', 'never'] : ['free', 'never'] };
 }
 export type SecretRow = SecretItem;
 export type Broken = { kind: 'connector' | 'secret'; id: string; name: string; reason: string };
@@ -173,6 +179,9 @@ export const lastLogins = (person: string) => last.get(person);
 type Reader = (p: KitPerson) => Promise<Logins>;
 const readKit: Reader = async (p) => {
   const [status, secrets] = await Promise.all([gatewayStatus(p), secretItems(p).catch(() => [] as SecretItem[])]);
+  // The connectors at "Asks you" whose key or sign-in the kit keeps: Taskdesk hands them to tasks (vault.ts kitAsks),
+  // also when the level was set in a terminal (`taskdesk level <name> approval`).
+  syncKitAsks(p.id, status.connectors.filter((c) => !c.protected && c.level === 'approval').map((c) => c.name));
   return summarize(withVaultLevels(status, accountsOf(p.id)), secrets);
 };
 

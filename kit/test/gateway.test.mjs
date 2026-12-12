@@ -660,10 +660,44 @@ test('a connector at "Never for agents": not listed, every call refused; setLeve
   assert.equal(setLevel('slack', 'free', io), 'free')
   assert.equal(all.slack.level, undefined)
   assert.deepEqual(calls, ['unreg slack', 'reg slack'])
-  // "Asks you" is not a kit level; a protected connector's level is Taskdesk's (server/vault.ts).
-  assert.throws(() => setLevel('slack', 'approval', io), /Asks you/)
+  // "Asks you": out of Claude Code too (Taskdesk hands it to a task after an approval); back to free registers it.
+  assert.equal(setLevel('slack', 'approval', io), 'approval')
+  assert.equal(all.slack.level, 'approval')
+  setLevel('slack', 'free', io)
+  assert.deepEqual(calls, ['unreg slack', 'reg slack', 'unreg slack', 'reg slack'])
+  assert.throws(() => setLevel('slack', 'sometimes', io), /level: free, approval, never/)
+  // A protected connector's level is Taskdesk's (server/vault.ts).
   assert.throws(() => setLevel('google-private', 'never', io), /phone/)
   assert.throws(() => setLevel('nope', 'never', io), /No connector/)
+})
+
+test('a connector at "Asks you": not listed; without an approval only its tool list, with one every call', async () => {
+  const { g, u: base } = await start({ asks: { type: 'stdio', command: process.execPath, args: [fakeServer], level: 'approval' }, on: { type: 'stdio', command: process.execPath, args: [fakeServer] } })
+  try {
+    const list = await (await fetch(`${base}/connectors`, { headers: { authorization: `Bearer ${TOKEN}` } })).json()
+    assert.deepEqual(list.connectors, ['on'], 'Taskdesk hands it to a task, never the session list')
+    const init = await (await post(`${base}/mcp/asks`, { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {} } })).json()
+    assert.ok(init.result, 'initialize answers without an approval')
+    const tools = await (await post(`${base}/mcp/asks`, { jsonrpc: '2.0', id: 2, method: 'tools/list' })).json()
+    assert.ok(Array.isArray(tools.result?.tools), 'the tool list answers without an approval')
+    const call = { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'echo', arguments: { text: 'hi' } } }
+    const refused = await (await post(`${base}/mcp/asks`, call)).json()
+    assert.match(refused.error.message, /asks you first/)
+    // A batch with one call in it: every answer is the refusal.
+    const batch = await (await post(`${base}/mcp/asks`, [{ jsonrpc: '2.0', id: 4, method: 'tools/list' }, call])).json()
+    assert.equal(batch.length, 2)
+    assert.ok(batch.every(a => /asks you first/.test(a.error?.message)))
+    // No JSON-RPC message at all (a broken body): refused too, nothing passes without an approval.
+    const raw = await (await fetch(`${base}/mcp/asks`, { method: 'POST', headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' }, body: 'not json' })).json()
+    assert.match(raw.error.message, /asks you first/)
+    assert.deepEqual(gw.asksRefusal('x', Buffer.from('{"jsonrpc":"2.0","method":"notifications/initialized"}')), null)
+    // With an approval's headers (Taskdesk sends them after the person approved): the call runs with the kit's own key.
+    const ok = await (await post(`${base}/mcp/asks`, call, TOKEN, { 'x-taskdesk-grant': 'grant_0123456789ab', 'x-taskdesk-grant-token': 'k'.repeat(40), 'x-taskdesk-grant-mode': 'write' })).json()
+    assert.equal(ok.error, undefined)
+    assert.ok(ok.result)
+  } finally {
+    await g.close()
+  }
 })
 
 test('ensureToken: a server set up without a Mac makes its own gateway key, once; never without a gateway of its own', () => {

@@ -137,8 +137,9 @@ class VaultModel(private val app: Application, private val scope: CoroutineScope
             // Only the paired phone can sign a grant the computer takes: others would only see it fail.
             p.mac?.takeIf(::pairedHere)?.grants.orEmpty().filter { it.state == "pending" }.forEach { add(Pending.Mac(it)) }
             p.logins?.let { l -> l.grants.filter { it.state == "pending" }.forEach { add(Pending.Login(it, l)) } }
-            // A connector's sign-in lives on the phone that added it: another phone of the person could only fail.
-            p.grants.filter { g -> g.state == "pending" && p.accounts.any { it.id == g.account && hasSignIn(it) } }
+            // A connector's sign-in lives on the phone that added it: another phone of the person could only fail. One
+            // whose key or sign-in is on the server (level "Asks you") any of the person's phones approves.
+            p.grants.filter { g -> g.state == "pending" && p.accounts.any { it.id == g.account && (it.isServerConnector || hasSignIn(it)) } }
                 .forEach { add(Pending.Connector(it, p)) }
             p.sms.filter { it.state == "pending" }.forEach { add(Pending.Sms(it)) }
         }

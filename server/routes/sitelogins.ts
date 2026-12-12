@@ -29,7 +29,7 @@ import { slugOf } from '../sitelogins.ts';
 import { askOnMac, dismissAllOnMac, macTrusted } from '../loginsonmac.ts';
 import { setUpComputer, shareToPhone } from '../computerkey.ts';
 import { askItemsOnMac, forgetOnMac, macCanAnswer, macNoteOf, onMacNote, syncItemVaultsNow } from '../itemsonmac.ts';
-import { accountsOf, deny as denyVault, getGrant as getVaultGrant, grantsOf as vaultGrantsOf, onGrantChange as onVaultGrantChange } from '../vault.ts';
+import { accountLabel, allAccountsOf, deny as denyVault, getGrant as getVaultGrant, grantsOf as vaultGrantsOf, onGrantChange as onVaultGrantChange } from '../vault.ts';
 import { denySms, getSms, onSmsChange, smsView } from '../smscode.ts';
 import { notifyVault } from '../push.ts';
 import { broadcast } from '../store.ts';
@@ -45,7 +45,12 @@ const openRequests = (p: string) =>
 const phoneOnly = (p: string) => [
   ...vaultGrantsOf(p)
     .filter((g) => g.state === 'pending')
-    .map((g) => ({ id: g.id, kind: 'protected' as const, taskId: g.taskId, taskTitle: g.taskTitle, reason: g.reason, what: `${accountsOf(p).find((a) => a.id === g.account)?.email ?? 'Protected account'} (${g.mode === 'write' ? 'read and write' : 'read only'})`, createdAt: g.createdAt })),
+    .map((g) => {
+      const a = allAccountsOf(p).find((x) => x.id === g.account);
+      // kind connector: a kit connector at "Asks you" (its key or sign-in on the server; the phone only approves).
+      const kind = a?.kind === 'connector' ? ('connector' as const) : ('protected' as const);
+      return { id: g.id, kind, taskId: g.taskId, taskTitle: g.taskTitle, reason: g.reason, what: `${a ? accountLabel(a) : 'A connector that asks you'} (${g.mode === 'write' ? 'read and write' : 'read only'})`, createdAt: g.createdAt };
+    }),
   ...smsView(p)
     .filter((r) => r.state === 'pending')
     .map((r) => ({ id: r.id, kind: 'sms' as const, taskId: r.taskId, taskTitle: r.taskTitle, reason: r.reason, what: `SMS code for ${r.site}`, createdAt: r.createdAt })),
@@ -176,7 +181,7 @@ export function register(router: Router) {
         const r = g || v ? undefined : getSms(id);
         const it = g ?? v ?? r;
         if (!it || it.person !== p || it.state !== 'pending') return json(res, 404, { error: 'No such open request.' });
-        const title = g ? (g.kind === 'change' ? 'Change in 1Password?' : g.kind === 'card' ? `Pay on ${g.sites.join(', ')}?` : `Login for ${g.sites.join(', ')}?`) : v ? 'Protected account access?' : 'SMS code?';
+        const title = g ? (g.kind === 'change' ? 'Change in 1Password?' : g.kind === 'card' ? `Pay on ${g.sites.join(', ')}?` : `Login for ${g.sites.join(', ')}?`) : v ? 'Connector access?' : 'SMS code?';
         const sent = await notifyVault(isMultiplayer() ? p : null, title, `${it.taskTitle}: ${it.reason}`.slice(0, 220), it.id);
         return json(res, 200, { ok: sent > 0, sent });
       }

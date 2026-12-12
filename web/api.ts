@@ -181,7 +181,7 @@ export type GitInfo = { branch: string | null; changed: number; ahead: number };
 export type Link = { label: string; url: string };
 export type SiteLoginRequest = { id: string; taskId: string; taskTitle: string; reason: string; sites: string[]; items: string[]; createdAt: number; kind?: 'card' | 'change' | 'secret'; amount?: string; onMac?: boolean; /** Why the computer could not show its Touch ID dialog (a 1Password rate limit, most often). */ macError?: string };
 /** An open approval only the iPhone can give (a protected account, an SMS code). */
-export type PhoneOnlyRequest = { id: string; kind: 'protected' | 'sms'; taskId: string; taskTitle: string; reason: string; what: string; createdAt: number };
+export type PhoneOnlyRequest = { id: string; kind: 'protected' | 'connector' | 'sms'; taskId: string; taskTitle: string; reason: string; what: string; createdAt: number };
 export type SiteLoginsPage =
   | { available: false }
   | { available: true; minutes: number; key: { code: string } | null; mac: { code: string; host: string; at: number | null } | null; macToAdd: { host: string } | null; vaults: { slug: string; name: string; tier: 'free' | 'request'; items: number | null; sealedMac: boolean; manager?: 'onepassword' | 'bitwarden' | 'keepassxc' | 'taskdesk' }[]; requests: SiteLoginRequest[]; phoneOnly?: PhoneOnlyRequest[] };
@@ -1104,6 +1104,8 @@ export type KitConnector = {
   protected?: boolean;
   /** Level "Never for agents" (server/kit.ts). */
   off?: boolean;
+  /** Level "Asks you": tasks get it only after the person approves on the phone (server/kit.ts). */
+  asks?: boolean;
   signedIn?: boolean;
   expiresAt?: string;
   renews?: boolean;

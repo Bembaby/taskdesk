@@ -39,7 +39,9 @@ data class VaultProvider(
 )
 
 @Serializable
-data class VaultAccount(val id: String, val provider: String, val email: String, val connector: String? = null, val write: Boolean? = null, val off: Boolean? = null) {
+data class VaultAccount(val id: String, val provider: String, val email: String, val connector: String? = null, val write: Boolean? = null, val off: Boolean? = null, val kind: String? = null) {
+    /** A connector at "Asks you" whose key or sign-in stays on the server: approving needs no sign-in on this phone. */
+    val isServerConnector: Boolean get() = kind == "connector"
     /** Where its refresh token is kept on this phone (the same key as the iPhone's Keychain item). */
     val secretName: String get() = "$provider:$email"
 }

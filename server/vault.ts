@@ -14,6 +14,12 @@
 // Approve, deny and end exist only on the phone listener (mobile.ts, `vaultRoute`), not in the app's API router, so
 // neither the web app nor an agent's `api` tool can reach them. Without the phone's refresh token an approval is
 // worth nothing anyway.
+//
+// Kit connectors at "Asks you" (the kit's `level: approval`: a key, a browser sign-in, GitHub) go the same way as
+// synthetic accounts (`kind: 'connector'`, id `kit_<name>`, `Saved.asks`): their credential stays in the kit, so the
+// phone's approve carries no token and the server makes the grant's own random one, only the key of that task's calls
+// to the gateway. Here the approval itself is what counts, so it rests on the phone listener's own sign-in (the
+// paired phone's key), as every approval does.
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -200,10 +206,14 @@ export function providers(env: NodeJS.ProcessEnv = process.env, platform: 'ios' 
   return list;
 }
 
-/** A protected account = one protected connector of the person (its name in their kit). */
+/** A protected account = one protected connector of the person (its name in their kit). A connector at "Asks you"
+ *  whose key or sign-in the kit keeps is one too, made on the fly (`kind: 'connector'`, kitAccountsOf): the same
+ *  requests, approvals and grants, but an approval mints nothing. */
 export type Account = {
   id: string;
-  provider: ProviderId;
+  provider: ProviderId | 'connector';
+  /** connector: a kit connector at "Asks you" (its credential stays in the kit; nothing on the phone). */
+  kind?: 'connector';
   email: string;
   addedAt: number;
   /** The kit connector (e.g. google-private); missing for accounts added before connectors. */
@@ -230,7 +240,7 @@ export type Grant = {
   /** End of the access (the shorter of the requested minutes and the token's lifetime). */
   until?: number;
   /** task: the task was archived, deleted or handed to another person; replaced: too many open requests of the task. */
-  endedBy?: 'phone' | 'time' | 'restart' | 'error' | 'team' | 'task' | 'replaced' | 'off';
+  endedBy?: 'phone' | 'time' | 'restart' | 'error' | 'team' | 'task' | 'replaced' | 'off' | 'level';
   /** The phone could not make the access after Face ID (the provider refused the sign-in, no network): ended, not
    *  denied; the agent may ask again. */
   error?: string;
@@ -240,7 +250,8 @@ export type Grant = {
 };
 
 const FILE = path.join(DATA_DIR, 'vault.json');
-type Saved = { accounts: Record<string, Account[]>; grants: Grant[]; clients?: Partial<Record<ProviderId, string>> };
+/** asks: per person, their kit connectors at "Asks you" (names only; logins.ts keeps it in step with the kit). */
+type Saved = { accounts: Record<string, Account[]>; grants: Grant[]; clients?: Partial<Record<ProviderId, string>>; asks?: Record<string, string[]> };
 let saved: Saved | null = null;
 /** The access of active grants: memory only. */
 const tokens = new Map<string, { token: string; scope?: string }>();
@@ -260,7 +271,8 @@ function load(): Saved {
   try {
     const v = JSON.parse(fs.readFileSync(FILE, 'utf8')) as Saved;
     const clients = v.clients && typeof v.clients === 'object' ? v.clients : undefined;
-    saved = { accounts: v.accounts ?? {}, grants: Array.isArray(v.grants) ? v.grants : [], ...(clients ? { clients } : {}) };
+    const asks = v.asks && typeof v.asks === 'object' ? v.asks : undefined;
+    saved = { accounts: v.accounts ?? {}, grants: Array.isArray(v.grants) ? v.grants : [], ...(clients ? { clients } : {}), ...(asks ? { asks } : {}) };
   } catch {
     saved = { accounts: {}, grants: [] };
   }
@@ -296,8 +308,49 @@ const id = (p: string) => `${p}_${randomBytes(6).toString('hex')}`;
 const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,190}$/;
 const CONNECTOR = /^[a-z0-9][a-z0-9-]{1,39}$/;
 
+/** The person's protected accounts (their sign-in on the phone). */
 export function accountsOf(person: string): Account[] {
   return load().accounts[person] ?? [];
+}
+
+/** The id of a kit connector's account: stable, so its grants survive a restart and a level change back. */
+export const kitAccountId = (connector: string) => `kit_${connector}`;
+const kitAccount = (connector: string): Account => ({ id: kitAccountId(connector), provider: 'connector', kind: 'connector', email: '', addedAt: 0, connector, write: true });
+
+/** The person's kit connectors at "Asks you", as accounts (`kind: 'connector'`). */
+export function kitAccountsOf(person: string): Account[] {
+  return (load().asks?.[person] ?? []).filter((n) => CONNECTOR.test(n)).map(kitAccount);
+}
+
+/** Every connector of the person that asks first: the protected accounts, then the kit connectors at "Asks you". */
+export function allAccountsOf(person: string): Account[] {
+  const own = accountsOf(person);
+  return [...own, ...kitAccountsOf(person).filter((k) => !own.some((a) => a.connector === k.connector))];
+}
+
+/** A connector as the person reads it: its name, and the address for a protected account. */
+export const accountLabel = (a: Pick<Account, 'connector' | 'email' | 'kind'>) => (a.kind === 'connector' ? (a.connector ?? '') : a.connector ? `${a.connector} (${a.email})` : a.email);
+
+/** A kit connector goes to "Asks you" (on) or leaves it (off: its open requests and accesses end now, `level`). */
+export function setKitAsk(person: string, connector: string, on: boolean) {
+  const have = load().asks?.[person] ?? [];
+  syncKitAsks(person, on ? [...new Set([...have, connector])] : have.filter((n) => n !== connector));
+}
+
+/** The kit connectors at "Asks you" are exactly these now (the kit's own list, logins.ts). */
+export function syncKitAsks(person: string, names: string[]) {
+  const s = load();
+  const want = [...new Set(names.filter((n) => CONNECTOR.test(n)))].sort();
+  const have = s.asks?.[person] ?? [];
+  if (want.join() === [...have].sort().join()) return;
+  for (const gone of have.filter((n) => !want.includes(n))) {
+    const id = kitAccountId(gone);
+    for (const g of s.grants) if (g.person === person && g.account === id && (g.state === 'active' || g.state === 'pending')) finish(g, g.state === 'active' ? 'ended' : 'expired', 'level');
+  }
+  s.asks ??= {};
+  if (want.length) s.asks[person] = want;
+  else delete s.asks[person];
+  save();
 }
 
 /** The connector name for a new protected account: provider + a short word from the address (google-private …). */
@@ -379,11 +432,11 @@ export function getGrant(grantId: string): Grant | undefined {
 /** Resolves an account by id, connector name or email for a person. */
 export function findAccount(person: string, ref: string): Account | undefined {
   const r = ref.trim().toLowerCase();
-  return accountsOf(person).find((a) => a.id === ref || a.email === r || a.connector === r);
+  return allAccountsOf(person).find((a) => a.id === ref || (a.email && a.email === r) || a.connector === r);
 }
 
 export function accountOfConnector(person: string, connector: string): Account | undefined {
-  return CONNECTOR.test(connector) ? accountsOf(person).find((a) => a.connector === connector) : undefined;
+  return CONNECTOR.test(connector) ? allAccountsOf(person).find((a) => a.connector === connector) : undefined;
 }
 
 /** The task's active grant for this account that covers the mode (write covers read). */
@@ -402,7 +455,7 @@ export function request(input: { person: string; taskId: string; taskTitle: stri
   const reason = input.reason.trim().slice(0, 300);
   if (reason.length < 3) throw new Error('Say what you need the access for (reason).');
   const mode: Mode = input.mode === 'write' ? 'write' : 'read';
-  if (mode === 'write' && !input.account.write) throw new Error(`${input.account.email} may only be read: writing was not allowed when it was added on the phone. The person can add it again on the phone with writing on.`);
+  if (mode === 'write' && !input.account.write) throw new Error(`${accountLabel(input.account)} may only be read: writing was not allowed when it was added on the phone. The person can add it again on the phone with writing on.`);
   const minutes = Math.max(5, Math.min(60, Math.round(input.minutes ?? 30)));
   // Open requests never run out: at most MAX_OPEN_PER_TASK per task, a new one closes the oldest.
   const open = load().grants.filter((x) => x.taskId === input.taskId && x.state === 'pending');
@@ -455,11 +508,19 @@ export function sweep(now = Date.now()) {
   if (changed) save();
 }
 
-/** The phone approved (after Face ID) and sends the access token it minted. */
+/** The phone approved (after Face ID) and sends the access token it minted. A kit connector's approval (`kind:
+ *  'connector'`) carries none: its key or sign-in stays in the kit, and the approval's own random token is only the
+ *  key of this grant's calls to the gateway. */
 export function approve(person: string, grantId: string, accessToken: unknown, expiresIn: unknown, scope?: unknown): Grant {
   const g = getGrant(grantId);
   if (!g || g.person !== person) throw new Error('No such request.');
   if (g.state !== 'pending') throw new Error(`This request is ${g.state} already.`);
+  if (g.account.startsWith('kit_')) {
+    if (!kitAccountsOf(person).some((a) => a.id === g.account)) throw new Error('This connector no longer asks you: its level changed.');
+    accessToken = randomBytes(24).toString('hex');
+    expiresIn = 24 * 3600;
+    scope = undefined;
+  }
   if (typeof accessToken !== 'string' || accessToken.length < 20 || accessToken.length > 16_000) throw new Error('No access token.');
   const life = Math.max(60, Math.min(Number(expiresIn) || 3600, 24 * 3600)) * 1000;
   const now = Date.now();
@@ -529,7 +590,7 @@ export function retry(person: string, grantId: string, now = Date.now()): Grant 
   if (g.state !== 'ended' || g.endedBy !== 'error' || now - (g.decidedAt ?? g.createdAt) > RETRY_MS) throw new Error('This request cannot be tried again: the agent asks again if it still needs it.');
   const open = load().grants.find((x) => x.retryOf === g.id && x.state === 'pending');
   if (open) return open;
-  const account = accountsOf(person).find((a) => a.id === g.account);
+  const account = allAccountsOf(person).find((a) => a.id === g.account);
   if (!account) throw new Error('This account is no longer set up.');
   const copy = request({ person, taskId: g.taskId, taskTitle: g.taskTitle, account, mode: g.mode, reason: g.reason, minutes: g.minutes });
   copy.retryOf = g.id;

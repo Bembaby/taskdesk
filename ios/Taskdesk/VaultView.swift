@@ -58,13 +58,14 @@ struct VaultView: View {
                     if page.accounts.isEmpty { Text(tr("None yet")).foregroundStyle(.secondary) }
                     ForEach(page.accounts) { a in
                         HStack {
-                            Image(systemName: VaultKeychain.has(a) && a.connector != nil ? "lock.fill" : "lock.slash").foregroundStyle(VaultKeychain.has(a) && a.connector != nil ? Color.green : Color.red)
+                            let ok = a.isServerConnector || (VaultKeychain.has(a) && a.connector != nil)
+                            Image(systemName: ok ? "lock.fill" : "lock.slash").foregroundStyle(ok ? Color.green : Color.red)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(a.connector ?? a.email).font(.subheadline.weight(.medium))
                                 Text(accountLine(a)).font(.caption).foregroundStyle(.secondary)
                             }
                         }
-                        .swipeActions { Button(tr("Remove"), role: .destructive) { confirmRemove = a } }
+                        .swipeActions { if !a.isServerConnector { Button(tr("Remove"), role: .destructive) { confirmRemove = a } } }
                     }
                     ForEach(page.providers) { p in
                         Button {
@@ -135,6 +136,8 @@ struct VaultView: View {
     }
 
     private func accountLine(_ a: VaultAccount) -> String {
+        // A connector whose key or sign-in stays on the server: only the approval happens here.
+        if a.isServerConnector { return tr("Key or sign-in on the server · asks you here") }
         if a.connector == nil { return "\(a.email) · " + tr("from before connectors: add it again") }
         if !VaultKeychain.has(a) { return "\(a.email) · " + tr("sign-in not on this phone: add it again") }
         if a.off == true { return "\(a.email) · " + tr("Never for agents") }
@@ -332,6 +335,9 @@ struct VaultAccount: Codable, Identifiable {
     var write: Bool?
     /// Level "Never for agents" (set in Taskdesk › Connectors): no task gets it.
     var off: Bool?
+    /// "connector": a connector at "Asks you" whose key or sign-in stays on the server; approving needs no sign-in here.
+    var kind: String?
+    var isServerConnector: Bool { kind == "connector" }
 }
 
 struct VaultCall: Codable {

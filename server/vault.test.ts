@@ -318,3 +318,70 @@ test('level: "Never for agents" ends open requests and accesses and takes the co
   assert.equal(v.accountOfConnector('alice', 'microsoft-someone')?.off, undefined);
   assert.deepEqual(protectedConnectors('alice').map((c) => c.name), ['microsoft-someone']);
 });
+
+test('"Asks you" for a kit connector: an account of its own, an approval without a token, gone with its level', async () => {
+  v._reset();
+  assert.deepEqual(v.allAccountsOf('alice'), []);
+  v.setKitAsk('alice', 'linear', true);
+  v.setKitAsk('alice', 'Bad Name', true);
+  const [acc] = v.allAccountsOf('alice');
+  assert.equal(v.allAccountsOf('alice').length, 1);
+  assert.deepEqual({ id: acc.id, kind: acc.kind, connector: acc.connector, write: acc.write }, { id: 'kit_linear', kind: 'connector', connector: 'linear', write: true });
+  assert.equal(v.accountLabel(acc), 'linear');
+  assert.equal(v.accountOfConnector('alice', 'linear')?.id, 'kit_linear');
+  assert.equal(v.accountOfConnector('bob', 'linear'), undefined);
+  // The phone only says yes: the server makes the grant's own token (no provider token, nothing minted).
+  const read = v.request({ person: 'alice', taskId: 't1', taskTitle: 'Issues', account: acc, reason: 'List my issues', minutes: 15 });
+  assert.equal(read.mode, 'read');
+  v.approve('alice', read.id, undefined, undefined);
+  assert.equal(v.getGrant(read.id)?.state, 'active');
+  const access = v.accessOf(read.id);
+  assert.match(access!.token, /^[0-9a-f]{48}$/);
+  assert.equal(access!.scope, undefined);
+  assert.ok(!fs.readFileSync(v._file, 'utf8').includes(access!.token));
+  // Read covers read only, for this task only.
+  assert.equal(v.activeGrant('t1', acc.id, 'read')?.id, read.id);
+  assert.equal(v.activeGrant('t1', acc.id, 'write'), undefined);
+  assert.equal(v.activeGrant('t2', acc.id, 'read'), undefined);
+  const write = v.request({ person: 'alice', taskId: 't1', taskTitle: 'Issues', account: acc, mode: 'write', reason: 'Close one issue', minutes: 15 });
+  v.approve('alice', write.id, undefined, undefined);
+  assert.equal(v.activeGrant('t1', acc.id, 'write')?.id, write.id);
+  // The task's end ends its grants.
+  assert.equal(v.endTaskGrants('t1'), 2);
+  assert.equal(v.accessOf(read.id), null);
+  // Another level ends open requests and accesses ("level"), and a late approval is refused.
+  const open = v.request({ person: 'alice', taskId: 't3', taskTitle: 'x', account: acc, reason: 'Read' });
+  const on = v.request({ person: 'alice', taskId: 't4', taskTitle: 'y', account: acc, reason: 'Read' });
+  v.approve('alice', on.id, undefined, undefined);
+  v.setKitAsk('alice', 'linear', false);
+  assert.equal(v.getGrant(open.id)?.state, 'expired');
+  assert.equal(v.getGrant(open.id)?.endedBy, 'level');
+  assert.equal(v.getGrant(on.id)?.state, 'ended');
+  assert.equal(v.getGrant(on.id)?.endedBy, 'level');
+  assert.equal(v.accessOf(on.id), null);
+  assert.deepEqual(v.allAccountsOf('alice'), []);
+  v.setKitAsk('alice', 'linear', true);
+  const late = v.request({ person: 'alice', taskId: 't5', taskTitle: 'z', account: acc, reason: 'Read' });
+  v.syncKitAsks('alice', []);
+  assert.throws(() => v.approve('alice', late.id, undefined, undefined), /expired already/);
+  // A protected account with the same connector name wins (no second row).
+  v.setKitAsk('alice', 'microsoft-someone', true);
+  v.addAccount('alice', 'microsoft', 'someone@live.de'); // private-scan: allow sample consumer-mail address
+  assert.deepEqual(v.allAccountsOf('alice').map((a) => a.kind ?? a.provider), ['microsoft']);
+});
+
+test('"Asks you" for a kit connector: a restart ends its accesses, open requests stay; the kit list syncs it', async () => {
+  v._reset();
+  v.syncKitAsks('alice', ['notion', 'linear']);
+  assert.deepEqual(v.kitAccountsOf('alice').map((a) => a.connector), ['linear', 'notion']);
+  const acc = v.accountOfConnector('alice', 'notion')!;
+  const g = v.request({ person: 'alice', taskId: 't1', taskTitle: 'x', account: acc, reason: 'read a page' });
+  v.approve('alice', g.id, undefined, undefined);
+  const open = v.request({ person: 'alice', taskId: 't2', taskTitle: 'y', account: acc, reason: 'read another page' });
+  const again = await import(`./vault.ts?kitagain=${Date.now()}`);
+  assert.equal(again.getGrant(g.id)?.endedBy, 'restart');
+  assert.equal(again.getGrant(open.id)?.state, 'pending');
+  assert.deepEqual(again.kitAccountsOf('alice').map((a: { connector: string }) => a.connector), ['linear', 'notion']);
+  again.approve('alice', open.id, undefined, undefined);
+  assert.equal(again.getGrant(open.id)?.state, 'active');
+});

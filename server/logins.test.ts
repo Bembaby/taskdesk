@@ -131,8 +131,15 @@ test('summarize: groups by how a connector signs in, its keys as secret ids, a m
 });
 
 test('levels: a phone sign-in asks you (or is off), every other connector fills at once (or is off); off needs nobody', () => {
-  assert.deepEqual(L.levelOf({}), { level: 'free', levels: ['free', 'never'] });
-  assert.deepEqual(L.levelOf({ level: 'never' }), { level: 'never', levels: ['free', 'never'] });
+  // Every connector fills at once by default and can be set to any level on a shared server.
+  assert.deepEqual(L.levelOf({}, true), { level: 'free', levels: ['free', 'approval', 'never'] });
+  assert.deepEqual(L.levelOf({ level: 'never' }, true), { level: 'never', levels: ['free', 'approval', 'never'] });
+  assert.deepEqual(L.levelOf({ level: 'approval' }, true), { level: 'approval', levels: ['free', 'approval', 'never'] });
+  // Without a shared server there is no approval path: "Asks you" only to change a connector already at it.
+  assert.deepEqual(L.levelOf({}, false), { level: 'free', levels: ['free', 'never'] });
+  assert.deepEqual(L.levelOf({ level: 'approval' }, false), { level: 'approval', levels: ['free', 'approval', 'never'] });
+  assert.deepEqual(L.levelOf({ name: 'My.Server_1' }, true), { level: 'free', levels: ['free', 'never'] });
+  assert.deepEqual(L.levelOf({ name: 'linear' }, true), { level: 'free', levels: ['free', 'approval', 'never'] });
   assert.deepEqual(L.levelOf({ protected: 'google' }), { level: 'approval', levels: ['approval', 'never'] });
   assert.deepEqual(L.levelOf({ protected: 'google', level: 'never' }), { level: 'never', levels: ['approval', 'never'] });
   const st = L.withVaultLevels(

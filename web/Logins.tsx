@@ -45,7 +45,7 @@ const LEVELS: { value: ConnectorLevel; label: string; tip: string }[] = [
 ];
 /** Why a level is not open to a connector today (one line in its level form). */
 const levelOff = (c: LoginConnector, l: ConnectorLevel): string =>
-  l === 'free' ? 'Its sign-in stays on your phone, so a task always asks you there first.' : l === 'approval' ? 'For now only a connector whose sign-in is on your phone can ask you. Its key has a level of its own, on Settings › Secrets.' : '';
+  l === 'free' ? 'Its sign-in stays on your phone, so a task always asks you there first.' : l === 'approval' ? '“Asks you” needs Taskdesk on a shared server: the approval goes to your phone.' : '';
 const levelsOf = (c: LoginConnector): ConnectorLevel[] => c.levels ?? ['free', 'never'];
 const levelNow = (c: LoginConnector): ConnectorLevel => c.level ?? (groupOf(c) === 'protected' ? 'approval' : 'free');
 const groupOf = (c: LoginConnector): LoginGroup => c.group ?? (c.kind === 'login' ? 'login' : c.kind === 'key' ? 'key' : 'server');

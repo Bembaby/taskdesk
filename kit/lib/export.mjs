@@ -116,7 +116,10 @@ export function importBundle(b, { claude = 'claude', plugins = true } = {}) {
   const stored = setSecrets(b.secrets ?? {})
   lines.push(`  ✓ ${stored.length} key(s) in the file store${stored.length ? `: ${stored.sort().join(', ')}` : ''}`)
 
-  const connectors = { ...loadConnectors(), ...(b.connectors ?? {}) }
+  // A connector's level (Asks you, Never for agents) is set on the server, in Taskdesk › Connectors: an import keeps it.
+  const here = loadConnectors()
+  const connectors = { ...here, ...(b.connectors ?? {}) }
+  for (const [n, c] of Object.entries(b.connectors ?? {})) if (here[n]?.level && c && typeof c === 'object' && !c.level) connectors[n] = { ...c, level: here[n].level }
   saveConnectors(connectors)
   ok('connectors.json:', `${Object.keys(b.connectors ?? {}).length} connector(s)`)
 

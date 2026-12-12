@@ -195,18 +195,19 @@ fun ProtectedScreen(vm: VaultModel, onBack: () -> Unit) {
         if (pg.accounts.isEmpty()) item { Text(tr("None yet"), color = p.inkFaint, modifier = Modifier.padding(horizontal = 16.dp)) }
         pg.accounts.forEach { a ->
             item(key = "acc-" + a.id) {
-                val has = vm.hasSignIn(a) && a.connector != null
+                val has = a.isServerConnector || (vm.hasSignIn(a) && a.connector != null)
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(a.connector ?: a.email, color = if (has) p.ink else p.danger)
                         Text(when {
+                            a.isServerConnector -> tr("Key or sign-in on the server · asks you here")
                             a.connector == null -> tr("{email} · from before connectors: add it again", "email" to a.email)
                             !vm.hasSignIn(a) -> tr("{email} · sign-in not on this phone: add it again", "email" to a.email)
                             a.off == true -> "${a.email} · ${tr("Never for agents")}"
                             else -> "${a.email} · ${if (a.write == true) tr("read and write") else tr("read only")}"
                         }, style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
                     }
-                    TextButton(onClick = { removing = a }) { Text(tr("Remove"), color = p.danger) }
+                    if (!a.isServerConnector) TextButton(onClick = { removing = a }) { Text(tr("Remove"), color = p.danger) }
                 }
             }
         }

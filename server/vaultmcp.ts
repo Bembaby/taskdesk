@@ -5,11 +5,13 @@
 // call needs an approval of this task for this connector: read-only tools a read approval, the others one with
 // writing. Without one, Taskdesk asks the person (vault.ts request: a push, the sheet when the app opens) and waits
 // up to 45 s; then the call goes to the gateway with the approval's access token, and is logged for the phone.
+// A kit connector at "Asks you" (vault.ts `kitAccountsOf`) is served the same way; its approval's token is Taskdesk's
+// own, and the gateway runs the call with the key or sign-in the kit keeps.
 import { getPerson, isMultiplayer } from './people.ts';
 import { getTask } from './store.ts';
 import type { Task } from './store.ts';
 import { kitText } from './kit.ts';
-import { type Account, type Grant, type Mode, accessOf, accountOfConnector, accountsOf, activeGrant, endForTask, logCall, pendingGrant, request, revokeGrant, waitFor } from './vault.ts';
+import { type Account, type Grant, type Mode, accessOf, accountLabel, accountOfConnector, allAccountsOf, activeGrant, endForTask, logCall, pendingGrant, request, revokeGrant, waitFor } from './vault.ts';
 
 type Msg = { jsonrpc?: string; id?: string | number | null; method?: string; params?: Record<string, unknown> };
 type Tool = { name: string; annotations?: { readOnlyHint?: boolean } };
@@ -18,16 +20,18 @@ type Tool = { name: string; annotations?: { readOnlyHint?: boolean } };
 const WAIT_MS = 45_000;
 /** The person's gateway key, from their kit (run as them), kept for 10 minutes. */
 const keys = new Map<string, { key: string; at: number }>();
+/** Tests: a person's gateway key without the kit (it runs as that person). */
+export const _gatewayKey = (personId: string, key: string) => keys.set(personId, { key, at: Date.now() });
 /** The tool lists the gateway gave, per person and connector: which tools only read. */
 const toolLists = new Map<string, Tool[]>();
 
 /** The person a task's protected connectors belong to ('' single-user). */
 export const vaultPersonOf = (taskId: string) => (isMultiplayer() ? (getTask(taskId)?.owner ?? '') : '');
 
-/** The protected connectors a task's session gets (the person's accounts that have one and are not at "Never for
- *  agents"). */
+/** The connectors that ask first a task's session gets: the person's protected accounts that have one and are not at
+ *  "Never for agents", and their kit connectors at "Asks you" (vault.ts kitAccountsOf). */
 export function protectedConnectors(person: string): { name: string; account: Account }[] {
-  return accountsOf(person)
+  return allAccountsOf(person)
     .filter((a) => a.connector && !a.off)
     .map((a) => ({ name: a.connector!, account: a }));
 }
@@ -77,7 +81,7 @@ export function dropStaleGrants(task: Pick<Task, 'id' | 'owner' | 'bot'>): numbe
 export function findTaskVault(task: Pick<Task, 'owner' | 'bot'> | undefined, ref: string): TaskVault | undefined {
   const r = ref.trim().toLowerCase();
   const all = taskVaults(task);
-  return all.find((v) => v.name === r) ?? all.find((v) => v.connector === r) ?? all.find((v) => v.account.email === r);
+  return all.find((v) => v.name === r) ?? all.find((v) => v.connector === r) ?? all.find((v) => !!v.account.email && v.account.email === r);
 }
 
 async function gatewayKey(personId: string, connector: string): Promise<string> {
@@ -107,10 +111,30 @@ async function toGateway(personId: string, connector: string, msg: Msg, grant?: 
   if (r.status === 403) keys.delete(personId);
   const text = await r.text();
   try {
-    return JSON.parse(text) as Msg;
+    return parseAnswer(text, msg.id) as Msg;
   } catch {
     return { jsonrpc: '2.0', id: msg.id ?? null, error: { code: -32000, message: `gateway ${r.status}` } } as Msg;
   }
+}
+
+/** The gateway's answer: JSON, or (a remote connector) an event stream whose data line answers this id. */
+export function parseAnswer(text: string, id: Msg['id']): unknown {
+  const t = text.trim();
+  if (t.startsWith('{') || t.startsWith('[')) return JSON.parse(t);
+  const datas = t
+    .split(/\r?\n/)
+    .filter((l) => l.startsWith('data:'))
+    .map((l) => {
+      try {
+        return JSON.parse(l.slice(5).trim()) as Msg;
+      } catch {
+        return null;
+      }
+    })
+    .filter((m): m is Msg => !!m);
+  const hit = datas.find((m) => m.id === id && !m.method) ?? datas.find((m) => !m.method);
+  if (!hit) throw new Error('no answer');
+  return hit;
 }
 
 const toolError = (id: Msg['id'], text: string) => ({ jsonrpc: '2.0', id: id ?? null, result: { content: [{ type: 'text', text }], isError: true } });
@@ -161,14 +185,14 @@ export async function handleVaultMcp(taskId: string, connector: string, msg: Msg
     }
     const mode = toolMode(account, tool, list.find((t) => t.name === tool)?.annotations?.readOnlyHint === true);
     if (mode === 'write' && !account.write) {
-      return toolError(msg.id, `${tool} changes data in ${account.email}, which may only be read (writing was not allowed when it was added on the phone). Use read-only tools, or ask the person to add the account again on the phone with writing on.`);
+      return toolError(msg.id, `${tool} changes data in ${accountLabel(account)}, which may only be read (writing was not allowed when it was added on the phone). Use read-only tools, or ask the person to add the account again on the phone with writing on.`);
     }
     let g: Grant | undefined = activeGrant(taskId, account.id, mode);
     if (!g) {
       // Ask (unless this task asked already), then wait for the phone.
       const open = pendingGrant(taskId, account.id, mode) ?? request({ person: personId, taskId, taskTitle: requestTitle(task, personId), account, mode, reason: callSummary(tool, msg.params?.arguments), minutes: 30 });
       const after = await waitFor(open.id, WAIT_MS);
-      if (after?.state === 'denied') return toolError(msg.id, `The person denied access to ${connector} on the phone. Accept it; do not try another way to reach ${account.email}.`);
+      if (after?.state === 'denied') return toolError(msg.id, `The person denied access to ${connector} on the phone. Accept it; do not try another way to reach ${account.kind === 'connector' ? 'it' : account.email}.`);
       if (after?.state === 'ended' && after.endedBy === 'error') return toolError(msg.id, `The person approved, but the phone could not make the access to ${connector}: ${after.error ?? 'unknown error'} This is not a denial: call the tool again to ask again.`);
       if (after?.state !== 'active') return toolError(msg.id, `${connector} asks the person first: waiting for their approval on the phone (${mode === 'write' ? 'read and write' : 'read only'}). End your turn now with one short line saying so; Taskdesk sends you a message when they decide, then call the tool again.`);
       g = after;
@@ -181,7 +205,8 @@ export async function handleVaultMcp(taskId: string, connector: string, msg: Msg
     const text = err?.message ?? (result?.isError ? (result.content?.[0]?.text ?? '') : '');
     logCall(g.id, { tool: callSummary(tool, msg.params?.arguments), status: err || result?.isError ? 'error' : 'ok', ...(text ? { detail: text } : {}) });
     // The provider refused the access (revoked, ran out): this approval is over.
-    if (/\b401\b|invalid_grant|unauthenticated|invalid credentials|token (has )?expired/i.test(text)) revokeGrant(g.id);
+    // A kit connector's 401 is about the kit's own key or sign-in, not the approval: that stays.
+    if (account.kind !== 'connector' && /\b401\b|invalid_grant|unauthenticated|invalid credentials|token (has )?expired/i.test(text)) revokeGrant(g.id);
     return r;
   } catch (e) {
     return { jsonrpc: '2.0', id: msg.id, error: { code: -32000, message: (e as Error).message } };
@@ -193,7 +218,7 @@ export function askAhead(taskId: string, connectorOrEmail: string, reason: strin
   const task = getTask(taskId);
   if (!task) throw new Error('No such task.');
   const v = findTaskVault(task, connectorOrEmail);
-  if (!v) throw new Error(`"${connectorOrEmail}" is not a connector of this task that asks you. Those that ask you: ${taskVaults(task).map((c) => `${c.name} (${c.account.email})`).join(', ') || 'none'}.`);
+  if (!v) throw new Error(`"${connectorOrEmail}" is not a connector of this task that asks you. Those that ask you: ${taskVaults(task).map((c) => (c.account.kind === 'connector' ? c.name : `${c.name} (${c.account.email})`)).join(', ') || 'none'}.`);
   const { account, person: personId } = v;
   const mode: Mode = opts.write ? 'write' : 'read';
   const have = activeGrant(taskId, account.id, mode);

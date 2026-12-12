@@ -66,8 +66,10 @@ Connectors
   remove <name>              disconnect it
   rename <old> <new>         rename it (e.g. notion → notion-work), keeping its login
   list [--json]              your connectors and whether their keys are set
-  level <name> [free|never]  its level: free (Fills at once, the default) or never (Never for agents: off for
-                             agents, the gateway refuses it); without a level: prints it
+  level <name> [free|approval|never]
+                             its level: free (Fills at once, the default), approval (Asks you: a task gets it
+                             only after you approve on your phone, through Taskdesk) or never (Never for agents:
+                             the gateway refuses it); without a level: prints it
   login <name> [--fresh]     log a connector in now and check it works (e.g. a Google account); --fresh:
                              through the browser again although the sign-in still works
   max-age <name> <days|off> [--signed-in-at <time>]
@@ -294,13 +296,14 @@ async function main() {
       throw new Error('taskdesk protect add <google|microsoft> --name <name> --email <address> | protect list')
     }
     case 'level': {
-      // A connector's level (lib/connectors.mjs setLevel): free (Fills at once) or never (Never for agents).
+      // A connector's level (lib/connectors.mjs setLevel): free (Fills at once), approval (Asks you) or never (Never
+      // for agents).
       const [name, level] = positional()
       const { setLevel } = await import('../lib/connectors.mjs')
-      if (!name) throw new Error('taskdesk level <name> [free|never]')
-      if (!level) return console.log(loadConnectors()[name]?.level === 'never' ? 'never' : 'free')
+      if (!name) throw new Error('taskdesk level <name> [free|approval|never]')
+      if (!level) return console.log(loadConnectors()[name]?.level ?? 'free')
       setLevel(name, level)
-      return console.log(`${name}: ${level === 'never' ? 'Never for agents' : 'Fills at once'}`)
+      return console.log(`${name}: ${level === 'never' ? 'Never for agents' : level === 'approval' ? 'Asks you' : 'Fills at once'}`)
     }
     case 'remove':
     case 'rm': {
@@ -316,7 +319,7 @@ async function main() {
         // For tools (Taskdesk): offline, names and states only, never a key.
         const list = Object.entries(loadConnectors()).sort(([a], [b]) => a.localeCompare(b)).map(([name, c]) => {
           const missing = blockers(c)
-          return { name, type: c.type, kind: c.type === 'stdio' ? 'local' : secretsOf(c).length ? 'key' : 'login', state: c.level === 'never' ? 'off' : missing.length ? 'waiting' : registered[name] ? 'registered' : 'not registered', waitsFor: missing, describe: describe(c), ...(c.email ? { email: c.email } : {}), ...(c.protected ? { protected: c.protected } : {}), ...(c.level === 'never' ? { level: 'never' } : {}) }
+          return { name, type: c.type, kind: c.type === 'stdio' ? 'local' : secretsOf(c).length ? 'key' : 'login', state: c.level === 'never' ? 'off' : missing.length ? 'waiting' : c.level === 'approval' && !c.protected ? 'asks' : registered[name] ? 'registered' : 'not registered', waitsFor: missing, describe: describe(c), ...(c.email ? { email: c.email } : {}), ...(c.protected ? { protected: c.protected } : {}), ...(c.level === 'never' || (c.level === 'approval' && !c.protected) ? { level: c.level } : {}) }
         })
         return console.log(JSON.stringify({ connectors: list }, null, 2))
       }
@@ -324,7 +327,7 @@ async function main() {
       if (!all.length) return console.log('No connectors yet. Try: taskdesk search slack')
       for (const [name, c] of all.sort()) {
         const missing = blockers(c)
-        const state = c.level === 'never' ? 'off for agents' : missing.length ? `waits for: ${missing.join(', ')}` : registered[name] ? 'registered' : 'not registered'
+        const state = c.level === 'never' ? 'off for agents' : missing.length ? `waits for: ${missing.join(', ')}` : c.level === 'approval' && !c.protected ? 'asks you (through Taskdesk)' : registered[name] ? 'registered' : 'not registered'
         console.log(`${name.padEnd(20)} ${state.padEnd(15)} ${describe(c)}${c.email ? ` (${c.email})` : ''}`)
       }
       return
@@ -393,14 +396,14 @@ async function main() {
           if (c.source === 'github-app') {
             const t = loadToken()
             const ok = !!appTokenAt()
-            return { name: n, kind: 'login', ...(c.level === 'never' ? { level: 'never' } : {}), signedIn: ok, state: ok ? 'ok' : 'needs-login', ...(t?.expires_at ? { expiresAt: new Date(t.expires_at).toISOString() } : {}), renews: !!t?.refresh_token, ...(ok ? {} : { error: 'not signed in to GitHub: taskdesk github login', errorAt: new Date().toISOString() }) }
+            return { name: n, kind: 'login', ...(c.level === 'never' || c.level === 'approval' ? { level: c.level } : {}), signedIn: ok, state: ok ? 'ok' : 'needs-login', ...(t?.expires_at ? { expiresAt: new Date(t.expires_at).toISOString() } : {}), renews: !!t?.refresh_token, ...(ok ? {} : { error: 'not signed in to GitHub: taskdesk github login', errorAt: new Date().toISOString() }) }
           }
           // open: a server that answers without a sign-in (and none was made, and it has not asked for one since).
           const kind = c.type === 'stdio' ? 'local' : secretsOf(c).length ? 'key' : isOpen(c, l) ? 'open' : 'login'
           // keys: the names of the stored keys it uses (Logins offers "Replace" right on the connector); email: the
           // account a Google/Microsoft connector signs in to; protected: its sign-in lives on the person's iPhone.
           const keys = secretsOf(c).filter(k => ownSecret(k) || builtinSecret(k, () => null) == null)
-          const extra = { ...(keys.length ? { keys } : {}), ...(c.email ? { email: c.email } : {}), ...(c.protected ? { protected: c.protected.provider ?? true } : {}), ...(c.level === 'never' ? { level: 'never' } : {}) }
+          const extra = { ...(keys.length ? { keys } : {}), ...(c.email ? { email: c.email } : {}), ...(c.protected ? { protected: c.protected.provider ?? true } : {}), ...(c.level === 'never' || (c.level === 'approval' && !c.protected) ? { level: c.level } : {}) }
           // A Google account (lib/signin.mjs): signed in while its token file is there; past its maximum age the
           // file goes here. loginable: Taskdesk can sign it in again (taskdesk login in the server browser).
           const g = signinState(n, c)

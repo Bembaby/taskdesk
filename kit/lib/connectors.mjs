@@ -76,8 +76,9 @@ const same = (a, b) => JSON.stringify(a, Object.keys(a ?? {}).sort()) === JSON.s
 export function register(name, c, { keepLogins = false } = {}) {
   const have = readJson(path.join(HOME, '.claude.json'), {}).mcpServers?.[name]
   // A protected connector (lib/protected.mjs) is never in ~/.claude.json: Taskdesk hands it to a task's session
-  // itself, and only through an approval on the person's iPhone. One at "Never for agents" is not there either.
-  if (c.protected || offForAgents(c)) {
+  // itself, and only through an approval on the person's iPhone. One at "Never for agents" is not there either, nor
+  // one at "Asks you": Taskdesk hands that to a task's session through its approval endpoint (server/vaultmcp.ts).
+  if (c.protected || offForAgents(c) || asksFirst(c)) {
     if (have) tryRun('claude', ['mcp', 'remove', name, '-s', 'user'])
     return false
   }
@@ -288,8 +289,9 @@ export function renameConnector(from, to) {
  */
 export function adoptGithubConnector({ load = loadConnectors, store = save, reg = c => register(CONNECTOR_NAME, c), unreg = unregister, delKey = deleteSecret } = {}) {
   const all = load()
-  const want = appConnector()
   const had = all[CONNECTOR_NAME]
+  // Its level (Asks you, Never for agents) is the person's: a refresh keeps it.
+  const want = { ...appConnector(), ...(had?.level ? { level: had.level } : {}) }
   const updated = !!had && JSON.stringify(had) !== JSON.stringify(want)
   const removed = Object.keys(all).filter(n => n !== CONNECTOR_NAME && isGithubMcp(all[n]))
   if (had && !updated && !removed.length) return { added: false, updated: false, removed: [], keys: [] }
@@ -305,25 +307,28 @@ export function adoptGithubConnector({ load = loadConnectors, store = save, reg 
 }
 
 /**
- * A connector's level, as for passwords and secrets (docs/connectors.md "Levels"): "Fills at once" (free, the default)
- * or "Never for agents" (`level: 'never'`: turned off for agents; not in ~/.claude.json, the gateway refuses its calls
- * and leaves it out of its list). "Asks you" is the level of a connector whose sign-in lives on the phone (protected:
- * Taskdesk keeps that one, server/vault.ts); the kit has no approval step of its own for the others yet.
+ * A connector's level, as for passwords and secrets (docs/connectors.md "Levels"): "Fills at once" (free, the default),
+ * "Asks you" (`level: 'approval'`: not in ~/.claude.json and not in the gateway's list; a task gets it only through
+ * Taskdesk's approval endpoint, and the gateway runs a call only with approval headers (set by Taskdesk; it checks they are there); its key or sign-in stays
+ * where it is) or "Never for agents" (`level: 'never'`: turned off for agents; the gateway refuses every call).
+ * A protected connector (its sign-in on the phone) keeps its level in Taskdesk (server/vault.ts).
  */
-export const LEVELS = ['free', 'never']
+export const LEVELS = ['free', 'approval', 'never']
 export const offForAgents = c => c?.level === 'never'
+/** "Asks you" for a connector whose key or sign-in the kit keeps (a protected one asks by its nature). */
+export const asksFirst = c => c?.level === 'approval' && !c.protected
 
 /** Sets a connector's level and registers it again (or takes it out of Claude Code). Returns the new level. */
 export function setLevel(name, level, { load = loadConnectors, store = save, reg = register, unreg = unregister } = {}) {
-  if (!LEVELS.includes(level)) throw new Error(`level: ${LEVELS.join(' or ')} (Asks you: only connectors whose sign-in is on your phone)`)
+  if (!LEVELS.includes(level)) throw new Error(`level: ${LEVELS.join(', ')}`)
   const all = load()
   const c = all[name]
   if (!c) throw new Error(`No connector ${name}`)
   if (c.protected) throw new Error(`${name} keeps its sign-in on your phone: its level is set in Taskdesk › Connectors`)
-  if (level === 'never') c.level = 'never'
-  else delete c.level
+  if (level === 'free') delete c.level
+  else c.level = level
   store(all)
-  if (level === 'never') unreg(name)
+  if (level !== 'free') unreg(name)
   else if (!blockers(c).length) reg(name, c)
   return level
 }
