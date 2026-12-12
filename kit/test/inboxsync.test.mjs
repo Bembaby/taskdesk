@@ -728,6 +728,154 @@ test('searchMail: Gmail threads.list with the query as typed plus a metadata rea
   assert.equal(s.gmailThread({ id: 'a1', messages: [msg('x', 'Jane <jane@example.com>', 'x', [])] }, 'me@example.com'), null, 'the sync still reads only the inbox')
 })
 
+// One changed conversation. Only conversations.replies has more than one page.
+function replyPages(page, { dm = false, user = 'U1', token = 'test' } = {}) {
+  const channel = dm ? { id: 'D1', is_im: true } : { id: 'C1', name: 'work' }
+  const root = { ts: '1796680000.1', user: 'U1', text: 'Question', reply_count: 1 }
+  const reply = { ts: '1796690000.1', user, text: 'Reply <@ME>', thread_ts: root.ts }
+  const ext = dm ? 'D1' : 'C1:' + root.ts
+  const src = { id: 's', connector: 'work', channel: 'slack', cursor: '1796689900.1', known: [ext] }
+  const config = fs.mkdtempSync(path.join(dir, 'pages-'))
+  fs.writeFileSync(path.join(config, 'connectors.json'), JSON.stringify({ connectors: { work: { recipe: 'slack', env: { SLACK_USER_TOKEN: token } } } }))
+  const reads = []
+  const fetcher = async url => {
+    const u = new URL(url)
+    const ok = j => Response.json({ ok: true, ...j })
+    switch (u.pathname) {
+      case '/api/auth.test': return ok({ user_id: 'ME' })
+      case '/api/search.messages': return ok({ messages: { matches: [{ ...reply, channel, permalink: 'https://example.com/?thread_ts=' + root.ts }] } })
+      case '/api/conversations.info': return ok({ channel })
+      case '/api/conversations.history': return ok({ messages: [root] })
+      case '/api/conversations.replies': {
+        const { cursor, ts, oldest } = Object.fromEntries(u.searchParams)
+        assert.equal(ts, root.ts)
+        reads.push(cursor)
+        const r = page(cursor, root, reply, oldest)
+        return r instanceof Response ? r : ok(r)
+      }
+      case '/api/users.info': return ok({ user: { name: u.searchParams.get('user') } })
+      default: throw new Error(u.pathname)
+    }
+  }
+  const run = input => s.runSync(input, { fetcher, dir: config })
+  return { reads, root, reply, sync: async () => (await run({ sources: [src] })).results[0], open: () => run({ fetch: { ...src, ext } }) }
+}
+
+test('Slack sync reads the reply after 50 messages and merges overlapping pages by timestamp', async () => {
+  const api = replyPages((cursor, root, reply) => cursor
+    ? { messages: [root, reply], response_metadata: { next_cursor: '' } }
+    : { messages: [root, ...Array.from({ length: 49 }, (_, i) => ({ ...reply, ts: String(1796680001 + i) + '.1' }))], response_metadata: { next_cursor: 'next=' } })
+  const r = await api.sync()
+  assert.equal(r.ok, true, r.error)
+  assert.deepEqual(api.reads, [undefined, 'next='])
+  const msgs = r.threads[0].messages
+  assert.equal(msgs.length, 51)
+  assert.deepEqual([msgs.at(-1).id, msgs.at(-1).reply, msgs.at(-1).fromMe, r.cursor], [api.reply.ts, api.root.ts, false, api.reply.ts])
+})
+
+test('Slack follows even a short page for an own reply, including imports and DM sub-threads', async () => {
+  for (const dm of [false, true]) {
+    const api = replyPages((cursor, root, reply) => cursor ? { messages: [reply, reply] } : { messages: [root], response_metadata: { next_cursor: 'more' } }, { dm, user: 'ME' })
+    const thread = (await api.open()).thread
+    assert.deepEqual(thread.messages.map(m => [m.id, m.reply, m.fromMe]), [[api.root.ts, undefined, false], [api.reply.ts, api.root.ts, true]])
+    if (!dm) assert.deepEqual((await api.sync()).threads[0].messages, thread.messages)
+  }
+})
+
+test('Slack never publishes a partial thread or moves past a failed continuation', async () => {
+  for (const bad of [{ messages: [], response_metadata: { next_cursor: 'loop' } }, { messages: [], has_more: true }, new Response('down', { status: 503 })]) {
+    const api = replyPages((cursor, root) => cursor ? bad : { messages: [root], response_metadata: { next_cursor: 'loop' } })
+    const r = await api.sync()
+    assert.deepEqual([r.ok, r.cursor, r.threads], [false, undefined, undefined])
+    assert.deepEqual(api.reads, [undefined, 'loop'])
+  }
+})
+
+test('Slack retries a rate-limited page with the same sign-in and keeps the root', async () => {
+  const first = replyPages((cursor, root) => cursor ? new Response('', { status: 429 }) : { messages: [root], response_metadata: { next_cursor: 'resume' } }, { token: 'one' })
+  const failed = await first.sync()
+  assert.deepEqual([failed.ok, failed.cursor, failed.threads], [false, undefined, undefined])
+  const other = replyPages((_, root) => ({ messages: [root] }), { token: 'two' })
+  await other.sync()
+  assert.deepEqual(other.reads, [undefined])
+  const retry = replyPages((_, root, reply) => ({ messages: [reply] }), { token: 'one' })
+  const r = await retry.sync()
+  assert.deepEqual(retry.reads, ['resume'])
+  assert.deepEqual(r.threads[0].messages.map(m => m.id), [first.root.ts, first.reply.ts])
+})
+
+test('Slack bounds long imports, resumes and clears the private checkpoint', async () => {
+  const api = replyPages((cursor, root, reply) => {
+    if (cursor === '10') return { messages: [reply] }
+    const n = Number(cursor ?? 0)
+    const messages = n ? [{ ...reply, ts: String(1796680000 + n) + '.1' }] : [{ ...root, files: [{ url_private: 'unused' }] }]
+    return { messages, response_metadata: { next_cursor: String(n + 1) } }
+  }, { token: 'synthetic-token' })
+  assert.equal((await api.open()).ok, false)
+  assert.equal(api.reads.length, 10)
+  const cache = path.join(root, '.cache/taskdesk/inbox-sync/slack-replies.json')
+  assert.doesNotMatch(fs.readFileSync(cache, 'utf8'), /synthetic-token|unused/)
+  if (process.platform !== 'win32') assert.equal(fs.statSync(cache).mode & 0o777, 0o600)
+  const r = await api.open()
+  assert.deepEqual([api.reads.at(-1), r.thread.messages.length, r.thread.messages.at(-1).id], ['10', 11, api.reply.ts])
+  assert.doesNotMatch(fs.readFileSync(cache, 'utf8'), /Question/)
+})
+
+test('Slack forgets expired reply cursors so the next sync can start fresh', async () => {
+  const api = replyPages((cursor, root) => cursor ? new Response('', { status: 429 }) : { messages: [root], response_metadata: { next_cursor: 'old' } })
+  assert.equal((await api.sync()).ok, false)
+  const retry = replyPages((cursor, root, reply, oldest) => {
+    if (cursor) return { ok: false, error: 'invalid_cursor' }
+    assert.equal(oldest, root.ts)
+    return { messages: [reply] }
+  })
+  assert.equal((await retry.sync()).ok, false)
+  assert.deepEqual((await retry.sync()).threads[0].messages.map(m => m.id), [api.root.ts, api.reply.ts])
+  assert.deepEqual(retry.reads, ['old', undefined])
+})
+
+test('Slack DM import with one reply read per run can finish the second root', async () => {
+  const config = fs.mkdtempSync(path.join(dir, 'dm-'))
+  fs.writeFileSync(path.join(config, 'connectors.json'), JSON.stringify({ connectors: { work: { recipe: 'slack', env: { SLACK_USER_TOKEN: 'dm' } } } }))
+  const roots = ['1796680010.1', '1796680000.1'].map(ts => ({ ts, user: 'U1', text: 'Root', reply_count: 1, latest_reply: ts + '1' }))
+  const reads = []
+  let allowed = true
+  const fetcher = async url => {
+    const u = new URL(url)
+    const ok = j => Response.json({ ok: true, ...j })
+    switch (u.pathname) {
+      case '/api/auth.test': return ok({ user_id: 'ME' })
+      case '/api/conversations.info': return ok({ channel: { id: 'D1', is_im: true } })
+      case '/api/conversations.history': return ok({ messages: roots })
+      case '/api/conversations.replies': {
+        const root = roots.find(r => r.ts === u.searchParams.get('ts'))
+        reads.push(root.ts)
+        if (!allowed) return new Response('', { status: 429 })
+        allowed = false
+        return ok({ messages: [root, { ts: root.latest_reply, text: 'Reply', user: 'ME', thread_ts: root.ts }] })
+      }
+      case '/api/users.info': return ok({ user: { name: u.searchParams.get('user') } })
+    }
+  }
+  const open = () => s.fetchThread({ channel: 'slack', connector: 'work', ext: 'D1' }, { fetcher, dir: config })
+  assert.equal((await open()).ok, false)
+  allowed = true
+  const r = await open()
+  assert.deepEqual(reads, [roots[0].ts, roots[1].ts, roots[1].ts])
+  assert.deepEqual(r.thread.messages.filter(m => m.reply).map(m => m.reply), roots.map(m => m.ts))
+})
+
+test('Slack discards an abandoned reply checkpoint on the next read after 30 minutes', async t => {
+  const api = replyPages((cursor, root) => cursor ? new Response('', { status: 429 }) : { messages: [root], response_metadata: { next_cursor: 'old' } })
+  assert.equal((await api.sync()).ok, false)
+  const later = Date.now() + 31 * 60_000
+  t.mock.method(Date, 'now', () => later)
+  const retry = replyPages((_, root) => ({ messages: [root] }))
+  assert.equal((await retry.sync()).ok, true)
+  assert.deepEqual(retry.reads, [undefined])
+  assert.doesNotMatch(fs.readFileSync(path.join(root, '.cache/taskdesk/inbox-sync/slack-replies.json'), 'utf8'), /Question/)
+})
+
 test('fetchThread opens a Slack search hit as a conversation: a channel thread by channel:ts, a DM by its channel', async () => {
   fs.writeFileSync(path.join(dir, 'connectors.json'), JSON.stringify({ connectors: { 'slack-acme': { recipe: 'slack', type: 'stdio', env: { SLACK_MCP_XOXP_TOKEN: 'xoxp-test' } } } }))
   assert.deepEqual(s.slackExt('C1:1796690000.000100'), { channel: 'C1', ts: '1796690000.000100' })

@@ -10,6 +10,7 @@
 //     then the DM's recent history or the thread's replies.
 // Tokens stay in this process (a cached Google access token in ~/.cache/taskdesk/inbox-sync, mode 600); nothing logs them.
 import fs from 'node:fs'
+import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { getSecret } from './secrets.mjs'
 import { emailOf, googleAccount, tokenFile } from './signin.mjs'
@@ -589,19 +590,96 @@ export async function syncSlack(src, c, { fetcher = fetch, now = Date.now() } = 
   return { cursor, threads: await slackThreads(fetcher, token, auth, raw), ...(catchup ? { catchup: true } : {}) }
 }
 
+const slackMessage = m => m?.ts && (m.text || m.files || m.attachments?.length)
+
+// A rate-limited app may get just one page per minute. Keep interrupted reads private to this sign-in, never
+// publish half a thread, and drop old checkpoints on the next read. Retain the root for the subject and the
+// newest 300 messages (the Inbox's MAX_MESSAGES), without Slack file URLs or other provider metadata.
+const replyCache = path.join(CACHE, 'slack-replies.json')
+function replyCheckpoints(key, save) {
+  const cached = readJson(replyCache, [])
+  const entries = Array.isArray(cached) ? cached : []
+  const keep = entries.filter(x => Date.now() - x.at < 30 * 60_000 && (save === undefined || x.key !== key))
+  if (save) keep.push({ key, at: Date.now(), ...save })
+  if (save || keep.length !== entries.length) {
+    fs.mkdirSync(CACHE, { recursive: true, mode: 0o700 })
+    // Other kit processes may import a search result at the same time. A lost checkpoint only restarts that
+    // read, but never let two writers mix their temporary files.
+    const tmp = replyCache + '.' + process.pid
+    fs.writeFileSync(tmp, JSON.stringify(keep.slice(-8)), { mode: 0o600 })
+    fs.renameSync(tmp, replyCache)
+  }
+  return keep.find(x => x.key === key)
+}
+
+function savedReply({ ts, user, username, bot_id, subtype, text, attachments, files, bot_profile }) {
+  const fallback = (attachments ?? []).map(a => [a.pretext, a.title, a.text || a.fallback].filter(Boolean).join('\n')).join('\n\n')
+  return { ts, user, username: username || bot_profile?.name, bot_id, subtype, text: clip(text || fallback) || (files?.length ? `[${files.length} file${files.length > 1 ? 's' : ''}]` : '') }
+}
+
+const replyKey = (token, channel, ts, revision) => createHash('sha256').update(JSON.stringify([token, channel, ts, revision])).digest('hex')
+const savedReplies = (rows, ts) => rows.filter((m, i) => m.ts === ts || i >= rows.length - 300).map(savedReply)
+
+async function slackReplies(fetcher, token, channel, ts) {
+  const key = replyKey(token, channel, ts)
+  const saved = replyCheckpoints(key)
+  const messages = new Map((saved?.messages ?? []).map(m => [m.ts, m]))
+  let cursor = saved?.cursor
+  const seen = new Set()
+  const pause = () => replyCheckpoints(key, { cursor, oldest: saved?.oldest, messages: savedReplies([...messages.values()], ts) })
+  while (seen.size < 10) {
+    seen.add(cursor)
+    let r
+    try {
+      r = await slackCall(fetcher, token, 'conversations.replies', { channel, ts, limit: 50, cursor, oldest: saved?.oldest })
+    } catch (err) {
+      if (cursor && seen.size > 1 && (err.status === 429 || err.message.endsWith(': ratelimited'))) pause()
+      // A cursor can expire between syncs. Slack returns replies oldest first, so the last ts is also a cut.
+      if (saved && err.message.endsWith(': invalid_cursor')) {
+        const oldest = saved.messages.at(-1)?.ts
+        replyCheckpoints(key, oldest ? { oldest, messages: saved.messages } : null)
+      }
+      throw err
+    }
+    if (!Array.isArray(r.messages)) throw new Error('Slack returned no reply list')
+    for (const m of r.messages) if (slackMessage(m)) messages.set(m.ts, m)
+    cursor = r.response_metadata?.next_cursor
+    if (cursor && seen.has(cursor)) {
+      if (saved) replyCheckpoints(key, null)
+      throw new Error('Slack repeated a reply cursor')
+    }
+    if (!cursor) {
+      if (r.has_more) throw new Error('Slack returned more replies without a cursor')
+      if (saved) replyCheckpoints(key, null)
+      return [...messages.values()]
+    }
+  }
+  pause()
+  throw new Error('More Slack replies to read. Try again to continue.')
+}
+
 /** One conversation's messages as the sync reads them: a thread's replies, or a DM's newest messages with the
  *  sub-thread replies of its newest messages (Slack's history leaves them out), so an answer given in a thread shows
  *  under its message and the DM counts as answered. */
 async function slackMessages(fetcher, token, cv) {
-  const r = cv.thread
-    ? await slackCall(fetcher, token, 'conversations.replies', { channel: cv.channel.id, ts: cv.thread, limit: 50 })
-    : await slackCall(fetcher, token, 'conversations.history', { channel: cv.channel.id, limit: 20 })
-  const msgs = (r.messages ?? []).filter(m => m.ts && (m.text || m.files || m.attachments?.length))
-  if (!cv.thread)
+  if (cv.thread) return slackReplies(fetcher, token, cv.channel.id, cv.thread)
+  const r = await slackCall(fetcher, token, 'conversations.history', { channel: cv.channel.id, limit: 20 })
+  const msgs = (r.messages ?? []).filter(slackMessage)
+  // A throttled second root must get a turn on retry. Only reuse earlier reads if history still shows
+  // the same root with the same reply count and latest reply.
+  const done = new Map()
+  try {
     for (const root of msgs.filter(m => Number(m.reply_count) > 0).sort((a, b) => Number(b.ts) - Number(a.ts)).slice(0, DM_THREADS)) {
-      const rr = await slackCall(fetcher, token, 'conversations.replies', { channel: cv.channel.id, ts: root.ts, limit: 50 })
-      for (const m of rr.messages ?? []) if (m.ts && m.ts !== root.ts && (m.text || m.files || m.attachments?.length) && !msgs.some(x => x.ts === m.ts)) msgs.push(m)
+      const key = replyKey(token, cv.channel.id, root.ts, [root.reply_count, root.latest_reply])
+      const replies = replyCheckpoints(key)?.messages ?? await slackReplies(fetcher, token, cv.channel.id, root.ts)
+      done.set(key, savedReplies(replies, root.ts))
+      for (const m of replies) if (!msgs.some(x => x.ts === m.ts)) msgs.push({ ...m, thread_ts: root.ts })
     }
+  } catch (err) {
+    for (const [key, messages] of done) replyCheckpoints(key, { messages })
+    throw err
+  }
+  for (const key of done.keys()) replyCheckpoints(key, null)
   return msgs
 }
 
