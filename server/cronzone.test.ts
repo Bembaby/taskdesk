@@ -66,6 +66,29 @@ test('across daylight saving time it stays 9:00 in Los Angeles', () => {
   assert.equal(iso(nextCron('0 9 * * *', at('2027-03-27T08:00:00Z'), 'Europe/Berlin')), '2027-03-28T07:00:00.000Z');
 });
 
+test('Resume keeps a future run across a clock change when the zone stays the same', async (t) => {
+  let now = 0;
+  t.mock.method(Date, 'now', () => now);
+  for (const [cron, pause, resume, expected] of [
+    // 02:30 was skipped, so the next run is 03:30 today, even after the clock jumps to 03:00.
+    ['30 2 * * *', '2027-03-14T09:50Z', '2027-03-14T10:10Z', '2027-03-14T10:30Z'],
+    // The first 01:30 already passed. The second one must not replace tomorrow's run.
+    ['30 1 * * *', '2027-11-07T08:34Z', '2027-11-07T09:10Z', '2027-11-08T09:30Z'],
+  ]) {
+    now = at(pause);
+    saveSettings({ timeZone: null });
+    const { id } = store.createTask({ prompt: 'Daily', cwd: dir, model: 'opus' });
+    addJob(id, { cron, prompt: 'Daily', title: 'Daily' });
+    const job = () => store.getTask(id)!.workflow!.jobs[0];
+    assert.equal((await callApi(LOCAL_CTX, 'POST', '/api/settings', { timeZone: LA })).status, 200);
+    assert.equal(job().nextRunAt, at(expected));
+    assert.equal((await callApi(LOCAL_CTX, 'POST', `/api/tasks/${id}/pause-job`, { jobId: job().id })).status, 200);
+    now = at(resume);
+    assert.equal((await callApi(LOCAL_CTX, 'POST', `/api/tasks/${id}/resume-job`, { jobId: job().id })).status, 200);
+    assert.equal(job().nextRunAt, at(expected));
+  }
+});
+
 test('the gap check of a cron is the same in any zone', () => {
   assert.equal(checkCron('0 9 * * *', undefined, LA).ok, true);
   assert.equal(checkCron('*/20 * * * *', undefined, LA).ok, false);
