@@ -27,6 +27,7 @@ import { collect, defOf, exportCred, materialize } from './credseal.mjs'
 import { LINK_NAME, parseLink } from './vaultlink.mjs'
 import { getSecret } from './secrets.mjs'
 import { APP_TOKEN_KEY, appTokenAt } from './github.mjs'
+import { pidAlive } from './meshlive.mjs'
 
 export const DEFAULT_PORT = 7391
 export const TOKEN_NAME = GATEWAY_TOKEN
@@ -250,6 +251,50 @@ export const LOCAL_REDIRECT = 'http://localhost:53682/callback'
 export const PENDING = path.join(CONFIG_DIR, 'gateway-pending.json')
 const PENDING_MS = 15 * 60_000
 
+// A nonempty directory cannot be replaced by another rename. After a crash remove only the dead owner's
+// marker, so two waiters cannot take the lock from one another.
+function takePendingLock(mine, lock) {
+  try {
+    fs.renameSync(mine, lock)
+    return true
+  } catch (err) {
+    if (!['EEXIST', 'ENOTEMPTY'].includes(err.code)) throw err
+  }
+  try {
+    const [held] = fs.readdirSync(lock)
+    if (held && !pidAlive(Number(held.split('-')[0]))) fs.rmdirSync(path.join(lock, held))
+  } catch (err) {
+    if (err.code !== 'ENOENT') throw err // released while we checked
+  }
+  return false
+}
+
+// --start and --finish run in separate processes. Only lock the read, synchronous edit and atomic write,
+// never the provider requests.
+async function updatePending(edit) {
+  const lock = `${PENDING}.lock`
+  const owner = `${process.pid}-${crypto.randomUUID()}`
+  const mine = `${lock}-${owner}`
+  fs.mkdirSync(path.join(mine, owner), { recursive: true, mode: 0o700 })
+  const deadline = Date.now() + 5000
+  try {
+    while (!takePendingLock(mine, lock)) {
+      if (Date.now() >= deadline) throw new Error('Another sign-in is updating the pending logins. Try again.')
+      await new Promise(resolve => setTimeout(resolve, 25))
+    }
+    try {
+      const all = readJson(PENDING, {})
+      edit(all)
+      writeJson(PENDING, all)
+    } finally {
+      fs.renameSync(lock, mine)
+    }
+  } finally {
+    fs.rmdirSync(path.join(mine, owner))
+    fs.rmdirSync(mine)
+  }
+}
+
 /** A bot check in front of the service (Vercel's firewall, Cloudflare) refused the request: a browser challenge,
  * not an answer of the service itself. Datacenter addresses get these; a retry does not help. */
 export function botCheck(r) {
@@ -312,10 +357,16 @@ export async function startLogin(name, { redirect = LOCAL_REDIRECT, f = fetch, n
   const state = crypto.randomBytes(16).toString('base64url')
   const u = new URL(m.authorization_endpoint)
   u.search = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: redirect, code_challenge: crypto.createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', state, resource: m.resource, ...(m.scopes?.length ? { scope: m.scopes.join(' ') } : {}) }).toString()
-  const pending = Object.fromEntries(Object.entries(readJson(PENDING, {})).filter(([, p]) => p.expiresAt > now && p.connector !== name))
-  pending[state] = { connector: name, serverUrl: c.url, redirectUri: redirect, verifier, clientId, ...(clientSecret ? { clientSecret } : {}), tokenEndpoint: m.token_endpoint, resource: m.resource, expiresAt: now + PENDING_MS }
-  writeJson(PENDING, pending)
-  return { connector: name, url: u.toString(), redirectUri: redirect, state, expiresAt: new Date(now + PENDING_MS).toISOString() }
+  const expiresAt = now + PENDING_MS
+  await updatePending(pending => {
+    for (const [key, p] of Object.entries(pending)) {
+      // Expiry is measured from the start, so a slow registration cannot replace a later attempt.
+      if (p.connector === name && p.expiresAt > expiresAt) throw new Error(`${name}: a newer sign-in has already started.`)
+      if (!(p.expiresAt > now) || p.connector === name) delete pending[key]
+    }
+    pending[state] = { connector: name, serverUrl: c.url, redirectUri: redirect, verifier, clientId, ...(clientSecret ? { clientSecret } : {}), tokenEndpoint: m.token_endpoint, resource: m.resource, expiresAt }
+  })
+  return { connector: name, url: u.toString(), redirectUri: redirect, state, expiresAt: new Date(expiresAt).toISOString() }
 }
 
 /** Finishes a login from the address the browser ended on (code and state in its query). Saves it for the gateway. */
@@ -326,24 +377,27 @@ export async function finishLogin(callbackUrl, { name, f = fetch, now = Date.now
   } catch {
     throw new Error('Not an address.')
   }
+  const state = q.get('state') ?? ''
+  const missing = 'No login waits for this address (unknown or expired state): start it again.'
   const all = readJson(PENDING, {})
-  const p = all[q.get('state') ?? '']
-  if (!p || p.expiresAt <= now) throw new Error('No login waits for this address (unknown or expired state): start it again.')
+  const p = Object.hasOwn(all, state) && all[state]
+  if (!p || p.expiresAt <= now) throw new Error(missing)
   if (name && p.connector !== name) throw new Error(`That address belongs to the login of ${p.connector}, not ${name}.`)
-  const done = () => {
-    delete all[q.get('state')]
-    writeJson(PENDING, all)
-  }
+  const done = entry => updatePending(current => {
+    // Another callback or a new attempt for this connector may have removed our state during the exchange.
+    if (!Object.hasOwn(current, state)) throw new Error(missing)
+    if (entry) saveLogin(p.connector, entry)
+    delete current[state]
+  })
   if (q.get('error')) {
-    done()
+    await done()
     throw new Error(`${p.connector}: the service said ${q.get('error')}${q.get('error_description') ? ` (${q.get('error_description')})` : ''}`)
   }
   if (!q.get('code')) throw new Error('No code in the address.')
   // The code goes to the token endpoint of the server the sign-in started with (older waiting logins: look it up).
   const m = p.tokenEndpoint ? { token_endpoint: p.tokenEndpoint, resource: p.resource } : await authServer(p.serverUrl, f)
   const t = await tokenRequest(m.token_endpoint, { grant_type: 'authorization_code', code: q.get('code'), redirect_uri: p.redirectUri, code_verifier: p.verifier, resource: m.resource }, p, f)
-  saveLogin(p.connector, { serverUrl: p.serverUrl, clientId: p.clientId, ...(p.clientSecret ? { clientSecret: p.clientSecret } : {}), redirectUri: p.redirectUri, accessToken: t.access_token, refreshToken: t.refresh_token, expiresAt: t.expires_in ? Date.now() + t.expires_in * 1000 : undefined, at: Date.now() })
-  done()
+  await done({ serverUrl: p.serverUrl, clientId: p.clientId, ...(p.clientSecret ? { clientSecret: p.clientSecret } : {}), redirectUri: p.redirectUri, accessToken: t.access_token, refreshToken: t.refresh_token, expiresAt: t.expires_in ? Date.now() + t.expires_in * 1000 : undefined, at: Date.now() })
   return { connector: p.connector, ok: true }
 }
 

@@ -9,6 +9,7 @@ import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
+import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 
 const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'taskdesk')
@@ -639,6 +640,73 @@ test('gateway login --finish: the token endpoint the sign-in started with, also 
   }
 })
 
+test('gateway login: finishing one sign-in preserves other starts and finishes across processes', async t => {
+  const s = await loginService()
+  t.after(s.close)
+  const dir = process.env.TASKDESK_KIT_HOME
+  fs.mkdirSync(dir, { recursive: true })
+  const c = { type: 'http', url: s.url }
+  fs.writeFileSync(path.join(dir, 'connectors.json'), JSON.stringify({ connectors: { alpha: c, beta: c } }))
+  const cli = async (...args) => JSON.parse((await promisify(execFile)(process.execPath, [BIN, 'gateway', 'login', ...args])).stdout)
+  const states = () => Object.keys(JSON.parse(fs.readFileSync(gw.PENDING, 'utf8'))).sort()
+  // Run the other command while the provider's successful token response is still in flight.
+  const finish = (login, during) => gw.finishLogin(s.approve(login.url), {
+    f: async (url, opts) => {
+      const response = await fetch(url, opts)
+      if (new URL(url).pathname === '/token') await during()
+      return response
+    },
+  })
+
+  const alpha = await gw.startLogin('alpha')
+  let beta
+  await finish(alpha, async () => {
+    beta = await cli('beta', '--start')
+    assert.deepEqual(states(), [alpha.state, beta.state].sort())
+  })
+  assert.deepEqual(states(), [beta.state])
+  assert.equal(fs.statSync(gw.PENDING).mode & 0o777, 0o600)
+  assert.ok((await cli('beta', '--finish', s.approve(beta.url))).ok)
+
+  const [a, b] = await Promise.all(['alpha', 'beta'].map(name => cli(name, '--start')))
+  await finish(a, async () => {
+    assert.ok((await cli('beta', '--finish', s.approve(b.url))).ok)
+    assert.deepEqual(states(), [a.state])
+  })
+  assert.deepEqual(states(), [], 'a consumed state never comes back')
+
+  const old = await gw.startLogin('alpha')
+  const saved = gw.loadLogins().alpha
+  let newer
+  await assert.rejects(finish(old, async () => {
+    newer = await cli('alpha', '--start')
+  }), /unknown or expired/)
+  assert.deepEqual(gw.loadLogins().alpha, saved, 'a superseded callback cannot replace the login')
+  assert.deepEqual(states(), [newer.state])
+
+  const other = await gw.startLogin('beta')
+  const back = s.approve(newer.url)
+  await assert.rejects(gw.finishLogin(back, { name: 'beta' }), /belongs to the login of alpha/)
+  await assert.rejects(gw.finishLogin(back, { now: Date.parse(newer.expiresAt) }), /unknown or expired/)
+  await assert.rejects(gw.finishLogin(back, { f: async () => Response.json({}, { status: 503 }) }), /token endpoint 503/)
+  assert.deepEqual(states(), [newer.state, other.state].sort())
+  await assert.rejects(gw.finishLogin(`${other.redirectUri}?state=${other.state}&error=access_denied`), /access_denied/)
+  assert.deepEqual(states(), [newer.state])
+  assert.ok((await gw.finishLogin(back)).ok, 'the failed exchange can be retried')
+
+  // Earlier registration returns last, after another start already gave the browser its address.
+  let latest
+  await assert.rejects(gw.startLogin('alpha', {
+    now: Date.now() - 1000, redirect: 'https://example.com/other',
+    f: async (url, opts) => {
+      const response = await fetch(url, opts)
+      if (new URL(url).pathname === '/register') latest = await cli('alpha', '--start')
+      return response
+    },
+  }), /newer sign-in/)
+  assert.ok((await gw.finishLogin(s.approve(latest.url))).ok)
+})
+
 test('gateway login, interactive: the pasted address still works (default localhost redirect)', async () => {
   const s = await loginService()
   fs.mkdirSync(process.env.TASKDESK_KIT_HOME, { recursive: true })
@@ -718,7 +786,7 @@ test('gateway login: a service that takes a client metadata document (CIMD) name
   assert.ok(!calls.includes('/register'), 'no client registration')
 })
 
-import { spawn as require_spawn } from 'node:child_process'
+import { execFile, spawn as require_spawn } from 'node:child_process'
 
 // Protected connectors (lib/protected.mjs): only initialize and tools/list without an approval; with one, a server
 // of that approval with its access token; a read approval lets only read-only tools through.
