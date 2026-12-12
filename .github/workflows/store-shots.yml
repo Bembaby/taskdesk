@@ -69,7 +69,10 @@ jobs:
           DEV="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(x["udid"] for v in json.load(sys.stdin)["devices"].values() for x in v if x["name"]=="iPhone Duo"))')"
           xcrun simctl boot "$DEV" || true
           xcrun simctl bootstatus "$DEV" -b
-          open -g -a "$(xcode-select -p)/../Applications/DeviceHub.app"; sleep 15
+          open -a "$(xcode-select -p)/../Applications/DeviceHub.app"; sleep 30
+          osascript -e 'tell application "Device Hub" to activate' -e 'delay 5' \
+            -e 'tell application "System Events" to tell process "Device Hub" to return (count windows) & (name of every window)' || true
+          mkdir -p ios-shots; screencapture -x ios-shots/duo-desktop.png || true
           ./scripts/duo-pose.sh Open
       - name: Screenshots
         env:
