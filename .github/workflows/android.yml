@@ -31,6 +31,8 @@ on:
       - 'web/sharetargets.cases.json'
       - 'web/takeover.cases.json'
       - 'web/netlinks.cases.json'
+      - 'web/servers.cases.json'
+      - 'server/pushsid.cases.json'
       - 'server/vaultops.cjs'
       - 'server/pwstore.cases.json'
       - '.github/workflows/android.yml'
