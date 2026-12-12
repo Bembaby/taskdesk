@@ -41,10 +41,12 @@ test('the starter: one setup at a time, --update-now for an installed app, silen
   assert.match(cs, /if \(installed >= ours\) return 0;/);
 });
 
-test('the starter never ends without a word over an installed app: it says so, or offers a new install', () => {
+test('the starter over an installed app: asks to install anew, else starts it; leftovers of an uninstall are no install', () => {
   const cs = fs.readFileSync(SOURCE, 'utf8');
-  assert.match(cs, /started = WaitForApp\(root, 20\);/);
   assert.match(cs, /Taskdesk ist schon installiert \(Version/);
-  assert.match(cs, /startet aber nicht\. Neu installieren\?/);
-  assert.match(cs, /return RunSquirrel\(args\);\s*return 0;/);
+  assert.match(cs, /Neu installieren\? Das repariert die Installation/);
+  assert.match(cs, /started = WaitForApp\(root, 20\);/);
+  assert.match(cs, /Taskdesk startet nicht\. Jetzt neu installieren\?/);
+  assert.match(cs, /File\.Exists\(Path\.Combine\(root, "\.dead"\)\) \|\| !Registered\(\)/);
+  assert.match(cs, /CurrentVersion\\Uninstall\\" \+ AppFolder/);
 });

@@ -6,10 +6,13 @@
 //
 //   - Another Taskdesk setup runs (a named mutex of this Windows sign-in): "Taskdesk is already being installed"
 //     (with --silent: wait until it is done, then go on below).
-//   - Taskdesk is installed (Update.exe and an app-<version>\Taskdesk.exe): no new install. The installed app starts
-//     (or comes to the front) with --update-now: it looks for a newer version and installs it (electron/main.cjs).
-//     The starter never ends without a word: it says Taskdesk is already installed and starts now, and when no
-//     Taskdesk.exe of the install runs after a few seconds (a broken install), it offers to install it anew.
+//   - Taskdesk is installed (Squirrel's uninstall entry in HKCU, Update.exe and an app-<version>\Taskdesk.exe, no
+//     .dead mark): it asks "already installed: install anew?". Yes: Squirrel's setup installs it anew (a repair; the
+//     settings in %APPDATA%\Taskdesk stay). No: the installed app starts (or comes to the front) with --update-now:
+//     it looks for a newer version and installs it (electron/main.cjs); when it does not come up within 20 s, the
+//     starter offers the new install once more. It never ends without a word.
+//     What an uninstall through Windows leaves behind (Update.exe, maybe an app folder, the .dead mark, no uninstall
+//     entry) is not an install: Squirrel's setup installs as on a new computer and clears it away.
 //     With --silent (winget, scripted installs): nothing to do when the installed version is this one or newer; an
 //     older one is updated by Squirrel's setup as before.
 //   - Else: Squirrel's setup installs Taskdesk, with the same arguments.
@@ -23,6 +26,7 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
+using Microsoft.Win32;
 
 static class TaskdeskSetup
 {
@@ -127,9 +131,16 @@ static class TaskdeskSetup
                 if (installed >= ours) return 0;
                 return RunSquirrel(args);
             }
+            // Never end without a word: ask first, as an installer would ("already installed: install anew?").
+            if (Ask("Taskdesk ist schon installiert (Version " + installed + ").\n\n" +
+                    "Neu installieren? Das repariert die Installation, deine Einstellungen bleiben.\n\n" +
+                    "Nein startet einfach Taskdesk.",
+                    "Taskdesk is already installed (version " + installed + ").\n\n" +
+                    "Install it anew? That repairs the install, your settings stay.\n\n" +
+                    "No just starts Taskdesk."))
+                return RunSquirrel(args);
             // The installed app (or the running one, which gets this start as its second instance) looks for a newer
             // version at once and shows it in its window.
-            // Never end without a word: say what happens, and offer a new install when the installed app does not come up.
             bool started = false;
             try
             {
@@ -139,14 +150,9 @@ static class TaskdeskSetup
                 started = WaitForApp(root, 20);
             }
             catch (Exception) { }
-            if (started)
-            {
-                Tell("Taskdesk ist schon installiert (Version " + installed + ") und startet jetzt. Es sucht dabei selbst nach einer neueren Version.",
-                     "Taskdesk is already installed (version " + installed + ") and starts now. It looks for a newer version by itself.");
-                return 0;
-            }
-            if (Ask("Taskdesk ist installiert (Version " + installed + "), startet aber nicht. Neu installieren? Deine Einstellungen bleiben.",
-                    "Taskdesk is installed (version " + installed + ") but does not start. Install it anew? Your settings stay."))
+            if (started) return 0;
+            if (Ask("Taskdesk startet nicht. Jetzt neu installieren? Deine Einstellungen bleiben.",
+                    "Taskdesk does not start. Install it anew now? Your settings stay."))
                 return RunSquirrel(args);
             return 0;
         }
@@ -157,6 +163,9 @@ static class TaskdeskSetup
     static Version InstalledVersion(string root)
     {
         if (!Directory.Exists(root)) return null;
+        // Uninstalled through Windows: Squirrel removed its uninstall entry and left a .dead mark for what it could not
+        // delete. That is no install, whatever files are still there.
+        if (File.Exists(Path.Combine(root, ".dead")) || !Registered()) return null;
         Version best = null;
         foreach (string dir in Directory.GetDirectories(root, "app-*"))
         {
@@ -169,6 +178,19 @@ static class TaskdeskSetup
             if (best == null || v > best) best = v;
         }
         return best;
+    }
+
+    /// <summary>Squirrel's uninstall entry of this Windows sign-in (Settings › Apps lists Taskdesk).</summary>
+    static bool Registered()
+    {
+        try
+        {
+            using (RegistryKey k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\" + AppFolder))
+            {
+                return k != null;
+            }
+        }
+        catch (Exception) { return true; } // not readable: trust the files as before
     }
 
     /// <summary>Squirrel's Setup.exe out of this file into a folder of its own, run with our arguments.</summary>
