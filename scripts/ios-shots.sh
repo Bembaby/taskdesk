@@ -286,7 +286,7 @@ shot() { # name, wait seconds, launch args…
   local name="$1" wait="$2"; shift 2
   xcrun simctl terminate "$DEV" dev.taskdesk.mobile 2>/dev/null || true
   xcrun simctl launch "$DEV" dev.taskdesk.mobile ${LANG_ARGS[@]+"${LANG_ARGS[@]}"} -demoPair "$PAIR" "$@"
-  [ -z "${BAR:-}" ] || xcrun simctl status_bar "$DEV" override --time "9:41" --dataNetwork wifi --wifiMode active --wifiBars 3 --cellularMode notSupported --batteryState charged --batteryLevel 100 || true
+  [ -z "${BAR:-}" ] || xcrun simctl status_bar "$DEV" override --time "9:41" --dataNetwork wifi --wifiMode active --wifiBars 3 --cellularMode notSupported --batteryState discharging --batteryLevel 100 || true
   sleep "$wait"
   xcrun simctl io "$DEV" screenshot ${SHOTS_DISPLAY:+--display="$SHOTS_DISPLAY" --mask=black} "$OUT/$name.png"
 }
