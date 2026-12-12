@@ -16,7 +16,7 @@ import path from 'node:path';
 import { DATA_DIR, broadcast } from './store.ts';
 import { isMultiplayer, listPeople } from './people.ts';
 import { publicHosts } from './mode.ts';
-import { PHONE_ACCOUNTS_UNTIL, accountsOf, syncKitAsks, type Account } from './vault.ts';
+import { PHONE_ACCOUNTS_UNTIL, accountsOf, settleMoved, syncKitAsks, type Account } from './vault.ts';
 
 export type ConnectorRow = {
   name: string;
@@ -188,6 +188,7 @@ const readKit: Reader = async (p) => {
   const [status, secrets] = await Promise.all([gatewayStatus(p), secretItems(p).catch(() => [] as SecretItem[])]);
   // The connectors at "Asks you" whose key or sign-in the kit keeps: Taskdesk hands them to tasks (vault.ts kitAsks),
   // also when the level was set in a terminal (`taskdesk level <name> approval`).
+  settleMoved(p.id, status.connectors);
   syncKitAsks(p.id, status.connectors.filter((c) => !c.protected && c.level === 'approval').map((c) => c.name));
   return summarize(withVaultLevels(status, accountsOf(p.id)), secrets);
 };

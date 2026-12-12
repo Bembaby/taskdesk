@@ -99,3 +99,18 @@ test('the row of a phone-held account says to sign in again on the server; Googl
   assert.equal(google.provider, 'google');
   assert.equal(ms.provider, 'microsoft');
 });
+
+test('a move the kit made but Taskdesk did not note is settled from the kit\'s list; "Never for agents" stays off', () => {
+  v._reset();
+  const acc = v._addAccount('alice', 'google', 'me@acme.example');
+  const off = v._addAccount('alice', 'microsoft', 'me@home.example');
+  v.setAccountLevel('alice', off.connector!, 'never');
+  // The kit still knows the Microsoft one as phone-held: it stays.
+  assert.equal(v.settleMoved('alice', [{ name: acc.connector! }, { name: off.connector!, protected: 'microsoft' }]), 1);
+  assert.deepEqual(v.accountsOf('alice').map((a) => a.id), [off.id]);
+  assert.deepEqual(v.kitAccountsOf('alice').map((a) => a.connector), [acc.connector]);
+  // Moved at "Never for agents": no task gets it, so it does not ask either.
+  v.movedToServer('alice', off.connector!);
+  assert.deepEqual(v.kitAccountsOf('alice').map((a) => a.connector), [acc.connector]);
+  assert.equal(v.settleMoved('alice', []), 0);
+});

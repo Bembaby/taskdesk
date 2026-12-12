@@ -17,6 +17,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { loadConnectors, saveConnectors } from './connectors.mjs'
 import { readJson, writeJson } from './util.mjs'
+import { GOOGLE_KEYS } from './googleclient.mjs'
 
 /** The day the phone-held kind goes (server/vault.ts PHONE_ACCOUNTS_UNTIL): until then old ones still run here. */
 export const PHONE_ACCOUNTS_UNTIL = '2027-06-30'
@@ -31,14 +32,23 @@ const RECIPE = { google: 'google', microsoft: 'ms365' }
  * sessions, also not while it waits for its sign-in). The sign-in itself follows on the server (Taskdesk ›
  * Connectors). Returns { name, provider, email }.
  */
-export async function moveToServer(name, { load = loadConnectors, add } = {}) {
+export async function moveToServer(name, { load = loadConnectors, add, level = 'approval', hasKey } = {}) {
   const c = load()[name]
+  // Moved already (a second click, a retry after a break halfway): nothing to do.
+  if (c && !c.protected && (c.recipe === 'google' || c.recipe === 'ms365')) return { name, provider: c.recipe === 'google' ? 'google' : 'microsoft', email: c.email ?? null, moved: true }
   if (!c?.protected) throw new Error(`${name} is not an account whose sign-in is on the phone`)
   const provider = c.protected.provider
   const email = String(c.protected.email ?? c.email ?? '').trim().toLowerCase()
   if (!RECIPE[provider] || !email) throw new Error(`${name}: no provider or address to sign in again`)
+  if (level !== 'approval' && level !== 'never') throw new Error('level: approval or never')
+  // Google signs in on the server with a Desktop client (the person's own keys, or Taskdesk Cloud's): without one the
+  // moved connector could never sign in, so the phone's sign-in stays until there is one.
+  if (provider === 'google') {
+    const has = hasKey ?? (await import('./secrets.mjs')).hasSecret
+    if (!GOOGLE_KEYS.every((k) => has(k))) throw new Error(`This server has no Google sign-in set up yet (${GOOGLE_KEYS.join(', ')}, kit/docs/connectors.md "Google"): ${name} keeps its sign-in on your phone until then.`)
+  }
   const addConnector = add ?? (await import('./connectors.mjs')).addConnector
-  await addConnector(RECIPE[provider], { name, email, level: 'approval', noPrompt: true, quiet: true })
+  await addConnector(RECIPE[provider], { name, email, level, noPrompt: true, quiet: true })
   return { name, provider, email }
 }
 

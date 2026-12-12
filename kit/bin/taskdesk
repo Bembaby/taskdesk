@@ -289,7 +289,8 @@ async function main() {
       const [sub, name] = positional()
       if (sub === 'move') {
         const { moveToServer } = await import('../lib/protected.mjs')
-        return console.log(JSON.stringify(await moveToServer(name)))
+        // --never: the account was at "Never for agents" and stays there.
+        return console.log(JSON.stringify(await moveToServer(name, { level: flag('never') ? 'never' : 'approval' })))
       }
       if (sub === 'list') return console.log(JSON.stringify({ connectors: Object.entries(loadConnectors()).filter(([, c]) => c.protected).map(([name, c]) => ({ name, ...c.protected })) }))
       throw new Error('taskdesk protect move <name> | protect list')

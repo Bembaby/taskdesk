@@ -31,7 +31,7 @@ import { forgetPersonServers } from '../mcp.ts';
 import { noSigninHost, noteWebReturn, openAddress, publicHost, signinRedirect } from './connectors.ts';
 import { signinReturnOrigin, signinReturnStatus, startLink } from '../signinreturn.ts';
 import { googleTicket } from '../googlesignin.ts';
-import { movedToServer, setAccountLevel, setKitAsk } from '../vault.ts';
+import { accountsOf, movedToServer, setAccountLevel, setKitAsk } from '../vault.ts';
 import { openTerminal } from '../terminal.ts';
 
 function me(ctx: Ctx): Person | null {
@@ -51,10 +51,21 @@ const page = async (p: Person, ctx: Ctx) => ({
  * (`taskdesk protect move`), the phone account goes and its grants end (vault.ts `movedToServer`), sessions read the
  * connectors again. Returns its row now (an account connector waiting for its sign-in).
  */
+const moving = new Map<string, Promise<unknown>>();
 async function moveToServer(p: Person, name: string) {
-  await kitText(p, ['protect', 'move', name]);
-  movedToServer(p.id, name);
-  forgetPersonServers(p.id);
+  const key = `${p.id}\n${name}`;
+  // Two clicks at once: the second waits for the first move (the kit's move is a no-op once done).
+  const run =
+    moving.get(key) ??
+    (async () => {
+      // "Never for agents" stays "Never for agents"; every other one goes to "Asks you".
+      const off = accountsOf(p.id).find((a) => a.connector === name)?.off === true;
+      await kitText(p, ['protect', 'move', name, ...(off ? ['--never'] : [])]);
+      movedToServer(p.id, name);
+      forgetPersonServers(p.id);
+    })().finally(() => moving.delete(key));
+  moving.set(key, run);
+  await run;
   return (await refreshLogins(p, { notify: false })).connectors.find((c) => c.name === name);
 }
 
@@ -88,6 +99,8 @@ export function register(router: Router) {
         if (row?.group === 'protected') {
           if (ctx.actor.kind === 'agent' || ctx.via) return json(res, 403, { error: 'Only the person signs an account in again on the server, in Taskdesk › Connectors.' });
           if (row.provider === 'microsoft') return json(res, 409, { error: 'A Microsoft account signs in on the server with a code: open Taskdesk › Connectors on your computer and click “Sign in again on the server”.' });
+          // Nothing changes before the server can sign it in: its own address or a public name (below).
+          if (!signinReturnOrigin() && !publicHost(req)) return json(res, 400, { error: noSigninHost() });
           row = await moveToServer(p, name);
         }
         // A Google account the kit keeps (googlesignin.ts): the server signs in itself in the person's browser; the
@@ -170,7 +183,11 @@ export function register(router: Router) {
         const body = await readBody(req);
         const name = String(body.name ?? '');
         let row = (await refreshLogins(p, { notify: false })).connectors.find((c) => c.name === name);
-        if (row?.group === 'protected') row = await moveToServer(p, name);
+        if (row?.group === 'protected') {
+          // Google signs in again through the server browser (POST /api/logins/login), not with a code.
+          if (row.provider !== 'microsoft') return json(res, 400, { error: 'A Google account signs in again with “Sign in again on the server” in its row.' });
+          row = await moveToServer(p, name);
+        }
         if (!row || row.group !== 'account' || !/^[a-z0-9][a-z0-9._-]{0,79}$/i.test(name)) return json(res, 404, { error: 'No such account connector.' });
         const id = openTerminal({ cwd: personHome(p), command: `taskdesk login ${name}`, onExit: () => void refreshLogins(p, { notify: false }).catch(() => {}) });
         trackTerminal(id, ctx.person);

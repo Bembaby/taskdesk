@@ -201,6 +201,8 @@ fun ProtectedScreen(vm: VaultModel, onBack: () -> Unit) {
                         Text(when {
                             a.isServerConnector -> tr("Key or sign-in on the server · asks you here")
                             // Its sign-in on this phone works until 2027-06-30 (server/vault.ts PHONE_ACCOUNTS_UNTIL).
+                            // One without a connector (from before connector names) has no row in Connectors to move it from.
+                            a.connector == null -> a.email
                             else -> tr("{email} · sign in again on the server: Taskdesk › Connectors", "email" to a.email)
                         }, style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
                     }

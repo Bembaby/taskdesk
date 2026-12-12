@@ -361,8 +361,9 @@ export function removeAccount(person: string, accountId: unknown): Account | und
 
 /**
  * "Sign in again on the server": the phone-held account `connector` is now the kit's own account connector under the
- * same name, at "Asks you" (kit `protect move`). Its phone account goes (open requests and accesses end, `moved`), and
- * the connector asks through the kit's way from now on (`setKitAsk`), so the person keeps the protection they had.
+ * same name, at "Asks you" (kit `protect move`; one at "Never for agents" stays there, `--never`). Its phone account
+ * goes (open requests and accesses end, `moved`), and the connector asks through the kit's way from now on
+ * (`setKitAsk`), so the person keeps the protection they had.
  */
 export function movedToServer(person: string, connector: string): Account | undefined {
   const s = load();
@@ -373,8 +374,20 @@ export function movedToServer(person: string, connector: string): Account | unde
     for (const g of s.grants) if (g.person === person && g.account === a.id && (g.state === 'active' || g.state === 'pending')) finish(g, g.state === 'active' ? 'ended' : 'expired', 'moved');
     save();
   }
-  setKitAsk(person, connector, true);
+  setKitAsk(person, connector, a?.off !== true);
   return a;
+}
+
+/** The kit's connectors now (`gateway status`): a phone-held account whose kit connector is no longer phone-held (the
+ *  move went through in the kit, but Taskdesk stopped before it noted it) is moved here too, so it never shadows the
+ *  server's own connector. */
+export function settleMoved(person: string, kit: { name: string; protected?: unknown }[]): number {
+  let n = 0;
+  for (const a of accountsOf(person)) {
+    const k = a.connector ? kit.find((c) => c.name === a.connector) : undefined;
+    if (k && !k.protected && movedToServer(person, a.connector!)) n++;
+  }
+  return n;
 }
 
 /**

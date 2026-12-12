@@ -97,7 +97,8 @@ struct VaultView: View {
         // A connector whose key or sign-in stays on the server: only the approval happens here.
         if a.isServerConnector { return tr("Key or sign-in on the server · asks you here") }
         // Its sign-in on this phone works until 2027-06-30 (server/vault.ts PHONE_ACCOUNTS_UNTIL); then only the server's.
-        return "\(a.email) · " + tr("sign in again on the server: Taskdesk › Connectors")
+        // One without a connector (from before connector names) has no row in Connectors to move it from.
+        return a.connector == nil ? a.email : "\(a.email) · " + tr("sign in again on the server: Taskdesk › Connectors")
     }
 
     // MARK: - Rows

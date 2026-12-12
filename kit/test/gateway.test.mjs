@@ -638,11 +638,21 @@ test('a phone-held account: the access of its approval as environment; protect m
   // The move: the same name and address, the server's recipe, "Asks you" from the start.
   const added = []
   const add = async (input, o) => added.push([input, o])
-  assert.deepEqual(await moveToServer('google-private', { load: () => ({ 'google-private': entry }), add }), { name: 'google-private', provider: 'google', email: 'me@example.com' })
+  const hasKey = () => true
+  // Google without a client on the server: nothing changes, the phone's sign-in stays.
+  await assert.rejects(moveToServer('google-private', { load: () => ({ 'google-private': entry }), add, hasKey: () => false }), /no Google sign-in set up yet/)
+  assert.equal(added.length, 0)
+  assert.deepEqual(await moveToServer('google-private', { load: () => ({ 'google-private': entry }), add, hasKey }), { name: 'google-private', provider: 'google', email: 'me@example.com' })
   assert.deepEqual(added[0], ['google', { name: 'google-private', email: 'me@example.com', level: 'approval', noPrompt: true, quiet: true }])
   await moveToServer('microsoft-home', { load: () => ({ 'microsoft-home': { protected: { provider: 'microsoft', email: 'Me@Example.org' } } }), add })
   assert.equal(added[1][0], 'ms365')
   assert.equal(added[1][1].email, 'me@example.org')
+  // One at "Never for agents" stays there.
+  await moveToServer('microsoft-off', { load: () => ({ 'microsoft-off': { protected: { provider: 'microsoft', email: 'x@example.org' } } }), add, level: 'never' })
+  assert.equal(added[2][1].level, 'never')
+  // Moved already (a second click): done, nothing added again.
+  assert.equal((await moveToServer('google-private', { load: () => ({ 'google-private': { recipe: 'google', type: 'stdio', email: 'me@example.com', level: 'approval' } }), add, hasKey })).moved, true)
+  assert.equal(added.length, 3)
   await assert.rejects(moveToServer('slack', { load: () => ({ slack: { type: 'http' } }), add }), /not an account whose sign-in is on the phone/)
   // Old phone-held accounts work until this day; then this kind goes (server/vault.ts, the phones' approval code).
   assert.equal(PHONE_ACCOUNTS_UNTIL, '2027-06-30')
