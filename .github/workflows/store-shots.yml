@@ -17,7 +17,8 @@ permissions:
 jobs:
   shots:
     name: Store screenshots (${{ matrix.device }})
-    runs-on: ${{ vars.RUNNERS != 'github' && 'depot-macos-26' || 'macos-26' }}
+    # The iPhone Duo needs Xcode 27 with the iOS 27.1 simulator: the Xcode 27 image (as testflight.yml).
+    runs-on: ${{ matrix.device == 'iPhone Duo' && 'xcode-27' || (vars.RUNNERS != 'github' && 'depot-macos-26' || 'macos-26') }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -33,6 +34,12 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Newest Xcode
+        if: matrix.device == 'iPhone Duo'
+        run: |
+          XCODE="$(ls -d /Applications/Xcode_*.app | grep -iv beta | sort -V | tail -1)"
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
       - run: brew install xcodegen
       - name: Build for the simulator
         working-directory: ios
