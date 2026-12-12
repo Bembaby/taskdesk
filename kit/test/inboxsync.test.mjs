@@ -185,6 +185,78 @@ test('runSync: Gmail and Slack end to end, cursors, an old cursor, an unsupporte
   assert.match(r4.error, /sign in/)
 })
 
+test('Slack resumes a truncated search without skipping older hits when new messages arrive', async () => {
+  const hit = i => ({ ts: (1796680000 + i * 60) + '.1', user: 'U1', text: 'Hi', channel: { id: 'D' + i, is_im: true } })
+  const hits = Array.from({ length: 8 }, (_, i) => hit(i + 1))
+  let searches = 0
+  const fetcher = async url => {
+    const u = new URL(url)
+    const ok = j => Response.json({ ok: true, ...j })
+    switch (u.pathname) {
+      case '/api/auth.test': return ok({ user_id: 'ME', team_id: 'T1' })
+      case '/api/search.messages': {
+        searches++
+        const page = Number(u.searchParams.get('page'))
+        const ordered = u.searchParams.get('sort_dir') === 'asc' ? hits : [...hits].reverse()
+        return ok({ messages: { matches: [ordered[page - 1]], paging: { pages: ordered.length } } })
+      }
+      case '/api/conversations.history': return ok({ messages: [hits.find(h => h.channel.id === u.searchParams.get('channel'))] })
+      case '/api/users.info': return ok({ user: { name: u.searchParams.get('user') } })
+    }
+  }
+  const connector = { recipe: 'slack', env: { SLACK_USER_TOKEN: 'test' } }
+  let src = { cursor: hit(0).ts, known: hits.map(h => h.channel.id) }
+  const seen = new Set()
+  for (let run = 0; run < 6; run++) {
+    searches = 0
+    const r = await s.syncSlack(src, connector, { fetcher })
+    assert.ok(searches <= 3)
+    for (const t of r.threads) seen.add(t.ext)
+    if (r.cursor !== hit(0).ts) break
+    hits.push(hit(hits.length + 1))
+    src = JSON.parse(JSON.stringify({ ...src, cursor: r.cursor, slack: r.slack }))
+  }
+  for (let i = 1; i <= 8; i++) assert.ok(seen.has('D' + i), 'missed D' + i)
+})
+
+test('Slack refuses a truncated search with no usable page count', async () => {
+  const connector = { recipe: 'slack', env: { SLACK_USER_TOKEN: 'test' } }
+  const fetcher = async url => new URL(url).pathname.endsWith('/auth.test')
+    ? Response.json({ ok: true, user_id: 'ME' })
+    : Response.json({ ok: true, messages: { matches: [{ ts: '1796690000.1', user: 'U1', channel: { id: 'D1', is_im: true } }], total: 2 } })
+  await assert.rejects(s.syncSlack({ cursor: '1796689000.1' }, connector, { fetcher }), /incomplete search paging/)
+  const cursor = '1796689000.1'
+  const slack = { user: 'ME', from: '1796688700.1', high: '1796690000.1', page: 4, last: 7, queue: [] }
+  const retry = await s.syncSlack({ cursor, slack }, connector, { fetcher })
+  assert.deepEqual([retry.ok, retry.slack.page, retry.slack.high], [false, 1, cursor], 'restart a vanished page from the old cut')
+})
+
+test('Slack reads other conversations after losing channel access and retries discovery at the old cut', async () => {
+  const connector = { recipe: 'slack', env: { SLACK_USER_TOKEN: 'test' } }
+  const hits = ['D1', 'D2'].map((id, i) => ({ ts: String(1796690000 - 600 * i) + '.1', user: 'U1', channel: { id, is_im: true }, text: 'Hi' }))
+  let denied = true
+  const fetcher = async url => {
+    const u = new URL(url)
+    const ok = j => Response.json({ ok: true, ...j })
+    switch (u.pathname) {
+      case '/api/auth.test': return ok({ user_id: 'ME' })
+      case '/api/search.messages': return ok({ messages: { matches: hits } })
+      case '/api/conversations.history': {
+        const id = u.searchParams.get('channel')
+        if (id === 'D1' && denied) return ok({ ok: false, error: 'channel_not_found' })
+        return ok({ messages: hits.filter(h => h.channel.id === id) })
+      }
+      case '/api/users.info': return ok({ user: { name: u.searchParams.get('user') } })
+    }
+  }
+  const cursor = '1796689000.1'
+  const first = await s.syncSlack({ cursor }, connector, { fetcher })
+  assert.deepEqual([first.ok, first.cursor, first.threads.map(t => t.ext)], [false, cursor, ['D2']])
+  denied = false
+  const retry = await s.syncSlack({ cursor, slack: first.slack }, connector, { fetcher })
+  assert.deepEqual([retry.cursor, retry.slack, retry.threads.map(t => t.ext)], [hits[0].ts, undefined, ['D1', 'D2']])
+})
+
 test('readable: Google accounts and Slack workspaces to add with one click', async () => {
   fs.writeFileSync(path.join(dir, 'connectors.json'), JSON.stringify({ connectors: {
     'google-work': { recipe: 'google', type: 'stdio', email: 'me@example.com', env: { USER_GOOGLE_EMAIL: 'me@example.com', WORKSPACE_MCP_CREDENTIALS_DIR: '${TASKDESK_KIT_HOME}/google' } },

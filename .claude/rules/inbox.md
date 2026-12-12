@@ -20,4 +20,6 @@ New mail uses the same recipient separators for address parsing, contact suggest
 
 See also (notes that name the same files; read them before you change shared rules): `cards-web`.
 
+Slack overflow: keep the unfinished search and unread conversation keys in `source.sync.slack` for this sign-in. Drain that batch before starting another. A failed thread write keeps the previous batch and cursor. Tests in `kit/test/inboxsync.test.mjs` and `server/inbox.test.ts`.
+
 Instant actions: Send (reply, forward, new mail, send later), Archive, Later, Trash, Star and Read/Unread act on the first frame and do the work in the background. Send clears the compose, hides the thread and opens the next one; the toast (`SendingToast`, `web/SendTiming.tsx`) shows the undo window at once, and Undo (Z) brings back the thread with its draft and cancels the held send (also while the first `POST /api/inbox/outbox` is still in flight). A reply with an undo window moves the thread to `done` locally at once and mirrors the archive to the mailbox only when the send goes out (`server/inboxsend.ts`), so Undo never touches the mailbox. With undo off, `POST /api/inbox/outbox` starts the send in the background and returns `sending`. Tests `server/inboxsend.test.ts`, `web/sendlater.test.ts`.

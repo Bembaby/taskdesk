@@ -94,6 +94,7 @@ export type InboxSource = {
 
 export type SourceSync = {
   cursor?: string;
+  slack?: import("../kit/lib/inboxsync.mjs").SlackBacklog;
   at?: number;
   ok?: boolean;
   error?: string;

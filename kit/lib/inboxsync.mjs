@@ -552,41 +552,98 @@ export const slackToken = c => {
   return t
 }
 
-export async function syncSlack(src, c, { fetcher = fetch, now = Date.now() } = {}) {
-  const token = slackToken(c)
-  const auth = await slackCall(fetcher, token, 'auth.test')
-  const me = auth.user_id
-  const since = src.cursor ?? String((now - FIRST_DAYS * DAY) / 1000)
-  // Slack's search index lags a little: every run looks 5 minutes back too (messages merge by id, nothing doubles).
-  const from = String(Number(since) - (src.cursor ? OVERLAP_S : 0))
+async function slackBatch(fetcher, token, me, known, scan) {
+  const { from } = scan
   // search's after: is by day and exclusive; a day earlier, then the exact cut by ts.
   const day = new Date(Number(from) * 1000 - DAY).toISOString().slice(0, 10)
-  const matches = []
-  let complete = false
-  for (let page = 1; page <= 3; page++) {
-    const r = await slackCall(fetcher, token, 'search.messages', { query: `after:${day}`, sort: 'timestamp', sort_dir: 'desc', count: 100, page })
-    const got = r.messages?.matches ?? []
-    matches.push(...got)
-    // Newest first: done once a page reaches back past the cut, or there is no next page.
-    if (page >= (r.messages?.paging?.pages ?? 1) || got.some(m => Number(m.ts) <= Number(from))) {
-      complete = true
-      break
+  const hits = []
+  // Normally the newest page already reaches the cut. For a longer search, walk numbered pages oldest
+  // first so arrivals append behind the unread pages. Freeze the page count so this scan can finish.
+  for (let i = 0; i < 3 && scan.page; i++) {
+    const r = await slackCall(fetcher, token, 'search.messages', { query: `after:${day}`, sort: 'timestamp', sort_dir: scan.last ? 'asc' : 'desc', count: 100, page: scan.page })
+    const got = r.messages?.matches
+    if (!Array.isArray(got)) throw new Error('Slack returned no search results list')
+    const { paging, pagination, total } = r.messages
+    const pages = paging?.pages ?? pagination?.page_count
+    const count = total ?? paging?.total ?? pagination?.total_count
+    // Slack can collapse nearby matches. Prefer an explicit page count over counting hits.
+    if ((pages != null && (!Number.isSafeInteger(pages) || pages < 0)) || (scan.page > 1 && (pages ?? 1) < scan.page) ||
+      (paging?.page ?? pagination?.page ?? scan.page) !== scan.page ||
+      (pages == null && (count > got.length || r.response_metadata?.next_cursor)) || (pages > 1 && !got.length)) {
+      return false
     }
+    if (!scan.last && pages > 1 && !got.some(m => Number(m.ts) <= Number(from))) {
+      scan.last = pages
+      continue
+    }
+    hits.push(...slackHits(got, me, from, known))
+    scan.page = scan.page < Math.min(scan.last, pages) ? scan.page + 1 : 0
+    if (hits.length >= MAX_THREADS) break
   }
-  const known = new Set(src.known ?? [])
-  const hits = slackHits(matches, me, from, known)
   // The person's own reply in a DM's sub-thread also refreshes the DM itself (it reads its sub-threads, below), so the
   // DM shows the answer and counts as answered.
   for (const h of [...hits]) if (h.user === me && (h.channel.is_im || h.channel.is_mpim) && known.has(h.channel.id) && slackKey(h) !== h.channel.id) hits.push({ ...h, permalink: undefined })
-  let cursor = since
-  for (const h of hits) if (Number(h.ts) > Number(cursor)) cursor = h.ts
-  const all = slackConversations(hits).sort((a, b) => Number(b.latest) - Number(a.latest))
-  // More than one run can read: the newest conversations as a catch-up (no sessions start for them).
-  const catchup = !src.cursor || !complete || all.length > MAX_THREADS
-  const convs = all.slice(0, MAX_THREADS)
+  for (const h of hits) if (Number(h.ts) > Number(scan.high)) scan.high = h.ts
+  // Persist only the conversation descriptors, never the search messages or channel membership.
+  scan.queue = slackConversations(hits).sort((a, b) => Number(b.latest) - Number(a.latest)).map(cv => {
+    const { id, name, is_im, is_mpim, user } = cv.channel
+    return { ...cv, channel: { id, name, is_im, is_mpim, user } }
+  })
+  return true
+}
+
+export async function syncSlack(src, c, { fetcher = fetch, now = Date.now() } = {}) {
+  const token = slackToken(c)
+  const auth = await slackCall(fetcher, token, 'auth.test')
+  const { user_id: me, team_id: team } = auth
+  const since = src.cursor ?? String((now - FIRST_DAYS * DAY) / 1000)
+  // Slack's index lags. Keep the same five-minute overlap until all pages and conversations are drained.
+  const from = String(Number(since) - (src.cursor ? OVERLAP_S : 0))
+  const saved = src.slack
+  const resume = saved && saved.user === me && saved.team === team
+  const scan = resume ? { ...saved } : { user: me, team, from, high: since, page: 1, last: 0, queue: [] }
+  if (!scan.queue.length && !await slackBatch(fetcher, token, me, new Set(src.known ?? []), scan)) {
+    // A numbered page can disappear while earlier batches drain. Restart discovery at the original cut.
+    const error = 'Slack returned incomplete search paging'
+    if (!resume) throw new Error(error)
+    return { ok: false, error, slack: { ...scan, page: 1, last: 0, high: since } }
+  }
   const raw = []
-  for (const cv of convs) raw.push({ cv, msgs: await slackMessages(fetcher, token, cv) })
-  return { cursor, threads: await slackThreads(fetcher, token, auth, raw), ...(catchup ? { catchup: true } : {}) }
+  let error
+  let unavailable = 0
+  for (const cv of scan.queue.slice(0, MAX_THREADS)) {
+    try {
+      raw.push({ cv, msgs: await slackMessages(fetcher, token, cv) })
+    } catch (e) {
+      error = String(e.message ?? e).slice(0, 300)
+      // A deleted thread or lost channel membership can outlive its search hit. Finish the other reads,
+      // then rediscover from the old cut instead of keeping an inaccessible key at the head forever.
+      if (/: (channel_not_found|thread_not_found|not_in_channel)$/.test(error)) {
+        scan.retry = error
+        unavailable++
+        continue
+      }
+      // Even the first read can be throttled. Remember the batch before newer hits can push it aside.
+      if (!raw.length && !unavailable) return { ok: false, error, slack: scan }
+      break
+    }
+  }
+  scan.queue = scan.queue.slice(raw.length + unavailable)
+  error ??= scan.retry
+  if (scan.retry && !scan.queue.length && !scan.page) {
+    scan.page = 1
+    scan.last = 0
+    scan.high = since
+    delete scan.retry
+  }
+  const more = scan.queue.length || scan.page
+  const threads = await slackThreads(fetcher, token, auth, raw)
+  return {
+    threads, cursor: more ? src.cursor : scan.high,
+    ...(more ? { slack: scan } : {}),
+    ...(!src.cursor || resume || more ? { catchup: true } : {}),
+    ...(error ? { ok: false, error } : {}),
+  }
 }
 
 /** One conversation's messages as the sync reads them: a thread's replies, or a DM's newest messages with the

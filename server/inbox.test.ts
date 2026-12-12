@@ -276,6 +276,85 @@ test('sync in code: which channels a run reads, and how its results land (thread
   assert.deepEqual([m.cursor, m.ok, m.error], ['901', false, 'signed out: sign in to the connector again']);
 });
 
+test('Slack sync drains changed DMs across restarts, provider errors and failed writes', async t => {
+  const { runSync } = await import('../kit/lib/inboxsync.mjs');
+  const kit = fs.mkdtempSync(path.join(dir, 'backlog-'));
+  fs.writeFileSync(path.join(kit, 'connectors.json'), JSON.stringify({ connectors: { work: { recipe: 'slack', env: { SLACK_USER_TOKEN: 'test' } } } }));
+  const { source } = inbox.addSource(null, { channel: 'slack', account: 'Backlog', connector: 'work' });
+  const hit = (i: number) => ({ channel: { id: 'D' + i, is_im: true }, ts: (1796680000 + 60 * i) + '.1', user: 'U1', text: 'New' });
+  const hits = Array.from({ length: 56 }, (_, i) => hit(i + 1)).reverse();
+  for (const h of hits) inbox.upsertThread(null, { source: source.id, ext: h.channel.id, messages: [{ id: 'old', from: 'U1', at: 1000, text: 'Old' }] });
+  inbox.setSourceSync(null, source.id, { cursor: hit(0).ts, connector: 'work' });
+  let fail = '';
+  const reads: string[] = [];
+  const fetcher: typeof fetch = async url => {
+    const u = new URL(String(url));
+    switch (u.pathname) {
+      case '/api/auth.test': return Response.json({ ok: true, user_id: 'ME', team_id: 'T1' });
+      case '/api/search.messages': return Response.json({ ok: true, messages: { matches: [hits[0], ...hits], paging: { pages: 1 } } });
+      case '/api/conversations.history': {
+        const id = u.searchParams.get('channel')!;
+        reads.push(id);
+        if (id === fail) return new Response('', { status: 429 });
+        return Response.json({ ok: true, messages: [hits.find(h => h.channel.id === id)] });
+      }
+      case '/api/users.info': return Response.json({ ok: true, user: { name: u.searchParams.get('user') } });
+      default: throw new Error(u.pathname);
+    }
+  };
+  const run = async (badWrite = false) => {
+    inbox.resetInboxCache();
+    const data = inbox.readInbox(null);
+    const sources = sync.syncSources(data.sources.filter(s => s.id === source.id), data.threads);
+    reads.length = 0;
+    const { results: [r] } = await runSync({ sources }, { fetcher, dir: kit });
+    if (badWrite) {
+      // Fail the first thread's actual save, leaving the source state writable.
+      t.mock.method(fs, 'renameSync', () => { throw new Error('inbox write failed'); }, { times: 1 });
+    }
+    sync.applyResults(null, [r]);
+    assert.ok(reads.length <= 25);
+    return r;
+  };
+  fail = 'D56';
+  assert.equal((await run()).ok, false);
+  hits.unshift(hit(57));
+  fail = '';
+  const first = await run();
+  assert.equal(reads[0], 'D56', 'an arrival cannot displace the first failed read');
+  assert.equal(first.threads?.length, 25);
+  assert.equal(first.cursor, hit(0).ts, 'do not pass a DM we have not read');
+  assert.ok(first.slack);
+  const saved = inbox.readInbox(null).sources.find(s => s.id === source.id)!;
+  assert.ok(saved.sync?.slack);
+  const changed = sync.syncSources([{ ...saved, connector: 'other' }])[0];
+  assert.deepEqual([changed.slack, changed.cursor], [undefined, undefined]);
+  const replacement = inbox.addSource(null, { channel: 'slack', account: 'Other backlog', connector: 'other' }).source;
+  inbox.setSourceSync(null, replacement.id, saved.sync);
+  sync.applyResults(null, [{ id: replacement.id, ok: false, error: 'offline' }]);
+  assert.equal(replacement.sync?.slack, undefined, 'an error cannot reassign the old queue to another connector');
+  fail = 'D30';
+  assert.equal((await run()).ok, false);
+  assert.deepEqual(reads, ['D31', 'D30']);
+  fail = '';
+  hits.unshift(hit(58));
+  await run(true);
+  assert.equal(reads[0], 'D30', 'resume at the throttled DM');
+  hits.unshift(hit(59));
+  await run();
+  assert.equal(reads[0], 'D30', 'retry the failed write');
+  assert.equal((await run()).cursor, hit(56).ts);
+  assert.equal((await run()).cursor, hit(59).ts);
+  assert.ok(reads.includes('D55'), 'still reads the overlap');
+  inbox.resetInboxCache();
+  const threads = inbox.readInbox(null).threads.filter(t => t.source === source.id);
+  assert.equal(threads.length, hits.length);
+  for (const h of hits) {
+    const messages = threads.find(t => t.ext === h.channel.id)!.messages;
+    assert.deepEqual(messages.map(m => m.id), Number(h.channel.id.slice(1)) <= 56 ? ['old', h.ts] : [h.ts]);
+  }
+});
+
 test('sync in code: a failed write keeps the cursor', async () => {
   const src = (await api('POST', '/api/inbox/sources', { channel: 'email', account: 'burst@example.com', connector: 'google-burst' })).body.source;
   const mail = (ext: string) => ({ ext, people: ['Ann'], messages: [{ id: `${ext}a`, from: 'Ann', fromMe: false, at: 10, text: 'Hi' }] });

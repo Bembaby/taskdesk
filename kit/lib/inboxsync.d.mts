@@ -1,8 +1,13 @@
-export type SyncSource = { id: string; channel: string; connector?: string; account?: string; cursor?: string; since?: number; /** Gmail: the conversations the Inbox has (ext) */ known?: string[]; /** Gmail: threads an earlier run could not read yet (quota) */ pending?: SyncPending[] };
+/** A bounded Slack search in progress. Only advance the source cursor to high when the queue and pages are empty. */
+export type SlackBacklog = {
+  user: string; team?: string; from: string; high: string; page: number; last: number; retry?: string;
+  queue: { ext: string; latest: string; thread: string | null; permalink?: string; channel: { id: string; name?: string; user?: string; is_im?: boolean; is_mpim?: boolean } }[];
+};
+export type SyncSource = { id: string; slack?: SlackBacklog; channel: string; connector?: string; account?: string; cursor?: string; since?: number; /** Gmail: the conversations the Inbox has (ext) */ known?: string[]; /** Gmail: threads an earlier run could not read yet (quota) */ pending?: SyncPending[] };
 export type SyncPending = { id: string; /** from a catch-up: history, no session */ history?: boolean };
 export type SyncMessage = { id: string; from: string; fromMe: boolean; at: number; text: string; to?: string; reply?: string; /** attachment names */ files?: string[] };
 export type SyncThread = { ext: string; subject?: string; url?: string; people: string[]; messages: SyncMessage[]; auto?: boolean; /** the person wrote last */ mine?: boolean; /** found by the mirror: history, no session */ history?: boolean };
-export type SyncResult = { id: string; ok: boolean; cursor?: string; threads?: SyncThread[]; error?: string; unsupported?: boolean; /** first run, expired cursor or more than one run can read: history, no sessions */ catchup?: boolean; /** Gmail: the threads in the inbox now, the unread ones, and whether the list is whole */ inbox?: string[]; unread?: string[]; inboxComplete?: boolean; unreadComplete?: boolean; /** Gmail: threads left for the next run */ pending?: SyncPending[]; /** Gmail's quota stopped the run early; what it read is kept */ limited?: boolean; note?: string };
+export type SyncResult = { id: string; slack?: SlackBacklog; ok: boolean; cursor?: string; threads?: SyncThread[]; error?: string; unsupported?: boolean; /** first run, expired cursor or more than one run can read: history, no sessions */ catchup?: boolean; /** Gmail: the threads in the inbox now, the unread ones, and whether the list is whole */ inbox?: string[]; unread?: string[]; inboxComplete?: boolean; unreadComplete?: boolean; /** Gmail: threads left for the next run */ pending?: SyncPending[]; /** Gmail's quota stopped the run early; what it read is kept */ limited?: boolean; note?: string };
 export type Readable = { connector: string; channel: 'email' | 'slack'; account: string; label: string };
 export function readable(opts?: { fetcher?: typeof fetch; dir?: string }): Promise<{ connectors: Readable[] }>;
 export function runSync(input: { sources: SyncSource[] }, opts?: { fetcher?: typeof fetch; dir?: string; now?: number }): Promise<{ results: SyncResult[] }>;

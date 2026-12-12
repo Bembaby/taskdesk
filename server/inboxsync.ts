@@ -39,6 +39,8 @@ export function unarchiveSession(t: Pick<InboxThread, 'task'>): boolean {
   return true;
 }
 
+const changedSlack = (s: InboxSource) => s.channel === 'slack' && s.sync?.connector && s.sync.connector !== s.connector;
+
 /** The channels a run reads: mail and Slack with a connector; one the kit found no adapter for waits until its
  *  connector changes. Pure, tested. */
 export function syncSources(sources: InboxSource[], threads: Pick<InboxThread, 'source' | 'ext'>[] = []): SyncSource[] {
@@ -50,7 +52,8 @@ export function syncSources(sources: InboxSource[], threads: Pick<InboxThread, '
       channel: s.channel,
       connector: s.connector,
       account: s.account,
-      ...(s.sync?.cursor ? { cursor: s.sync.cursor } : {}),
+      ...(s.sync?.cursor && !changedSlack(s) ? { cursor: s.sync.cursor } : {}),
+      ...(s.sync?.slack && s.sync.connector === s.connector ? { slack: s.sync.slack } : {}),
       ...(s.sync?.pending?.length ? { pending: s.sync.pending } : {}),
       // The conversations the Inbox has: Gmail's mirror reads only the ones it does not know; Slack reads the person's own
       // replies in these again (an answer written in Slack itself shows in the Inbox too).
@@ -349,8 +352,10 @@ export function applyResults(person: string | null, results: SyncResult[], now =
   for (const r of results) {
     const src = sources.find((s) => s.id === r.id);
     if (!src) continue;
-    if (!r.ok) {
-      setSourceSync(person, r.id, { ...src.sync, at: now, ok: false, error: r.error ?? 'failed', unsupported: r.unsupported || undefined, connector: src.connector });
+    const previous = changedSlack(src) ? undefined : src.sync;
+    // A Slack read can fail partway through its batch. Keep completed conversations and retry the rest.
+    if (!r.ok && !r.slack) {
+      setSourceSync(person, r.id, { ...previous, at: now, ok: false, error: r.error ?? 'failed', unsupported: r.unsupported || undefined, connector: src.connector });
       continue;
     }
     let failed = false;
@@ -389,10 +394,13 @@ export function applyResults(person: string | null, results: SyncResult[], now =
     // Gmail's quota can end a run early: the threads it did not read wait in `pending` (the cursor still moves on).
     const pending = failed ? [...(src.sync?.pending ?? []), ...(r.pending ?? [])].filter((x, i, a) => a.findIndex((y) => y.id === x.id) === i) : (r.pending ?? []);
     if (r.limited) console.log(`[inbox-sync] ${src.id}: ${r.note ?? 'Gmail quota'}; ${pending.length} threads wait for the next run`);
+    const slack = failed ? previous?.slack : r.slack;
     setSourceSync(person, r.id, {
-      cursor: failed ? src.sync?.cursor : (r.cursor ?? src.sync?.cursor),
+      cursor: failed ? previous?.cursor : (r.cursor ?? previous?.cursor),
+      ...(slack ? { slack } : {}),
       at: now,
-      ok: true,
+      ok: r.ok,
+      ...(!r.ok ? { error: r.error } : {}),
       connector: src.connector,
       ...(pending.length ? { pending: pending.slice(0, 200) } : {}),
       ...(r.limited ? { limited: true } : {}),
@@ -412,7 +420,13 @@ export async function syncPerson(person: string | null): Promise<void> {
   running.add(k);
   try {
     const out = (await kit(person, { sources })) as { results?: SyncResult[] };
-    const jobs: { id: string; archive: true }[] = applyResults(person, out.results ?? []);
+    // A Slack connector can change while the kit is reading. Do not attach its queue to the replacement.
+    const current = readInbox(person).sources;
+    const results = (out.results ?? []).filter(r => {
+      const before = sources.find(s => s.id === r.id);
+      return before?.channel !== 'slack' || before.connector === current.find(s => s.id === r.id)?.connector;
+    });
+    const jobs: { id: string; archive: true }[] = applyResults(person, results);
     // "Remind me if no reply" (inboxsend.ts): a reply that came in with this run ends it; one that came due stays in the Inbox.
     await settleFollowUps(person).catch((e: Error) => console.error(`[inbox-sync] reminders: ${e.message}`));
     // Answered last by the person: out of the Inbox and out of the Gmail inbox (Slack: read).
