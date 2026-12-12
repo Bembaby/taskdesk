@@ -46,9 +46,11 @@ Taskdesk's own vaults ([passwords.md](passwords.md)) are the default; 1Password,
 
 The full threat model is in [logins.md](logins.md).
 
-## Protected connectors
+## Connectors that ask you
 
-A protected connector (Google, Microsoft) keeps its sign-in only in your iPhone's Keychain. Every task that wants to use it needs your Face ID approval (read only, or with writing). The approval mints a short-lived access token that stays in the service's memory and is gone at the end of the approval or on a restart. Every call is logged on the phone.
+Every connector has a level, as passwords do: Fills at once, Asks you, Never for agents ([kit/docs/connectors.md](../kit/docs/connectors.md) "Levels"). "Never for agents" takes it from every session and the gateway refuses its calls; only the person sets a level, never an agent.
+
+A Google or Microsoft connector at "Asks you" keeps its sign-in only in your phone's keychain (iPhone Keychain, Android Keystore). Every task that wants to use it needs your Face ID or fingerprint approval (read only, or with writing). The approval mints a short-lived access token that stays in the service's memory and is gone at the end of the approval or on a restart. Every call is logged on the phone.
 
 ## Sensitive sites
 
@@ -71,7 +73,7 @@ Taskdesk itself sends **no telemetry** and no analytics. The desktop app does no
 | GitHub's public API | the version check: how far the running code is behind the newest release (at most twice an hour; `TASKDESK_VERSION_CHECK=off`). Also the star prompt: only when you click Star, with your own `gh` login |
 | OpenRouter, Anthropic, OpenAI, Google (public pages and lists) | price lists for the Usage page: OpenRouter's public model list and the vendors' public pricing pages, every 12 hours (`TASKDESK_PRICES=off`). No account data is sent |
 | OpenRouter, OpenAI | voice messages: the audio goes to the transcription models with the person's own OpenRouter key (Voxtral) and an OpenAI key; turn voice input off in Settings › Behavior |
-| Google, Microsoft | only for protected connectors: the token exchange at sign-in and approval |
+| Google, Microsoft | only for connectors that ask you: the token exchange at sign-in and approval |
 | WhatsApp | only when you link a WhatsApp number (the WhatsApp chat). It uses the unofficial Baileys library, which WhatsApp does not allow: a linked number can be banned. Use a number you can lose. |
 | Hugging Face, npm, Homebrew, apt | at install time: the dictation models, packages |
 

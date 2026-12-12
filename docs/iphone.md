@@ -94,9 +94,10 @@ The web UI and the Mac app can notify you too (⌘K → "Notifications in this b
 
 ## Optional parts
 
-- **Protected connectors** (Settings › Protected: Gmail, Calendar or Microsoft 365 whose sign-in lives only on the
-  iPhone): they need OAuth client ids of your own, made for your bundle id (SETUP.md, "Protected connectors"). Without
-  them the app offers no protected accounts; everything else works.
+- **Connectors that ask you** (Settings › Protected › Connectors that ask you: Gmail, Calendar or Microsoft 365 whose
+  sign-in lives only on the iPhone; on the web they are Google and Microsoft connectors at the level "Asks you"): they
+  need OAuth client ids of your own, made for your bundle id (SETUP.md, "Protected connectors"). Without them the app
+  offers no such accounts; everything else works.
 - **Website logins from 1Password** with Face ID approvals: docs/logins.md.
 - **SMS codes** an agent may fill: a Shortcuts automation on the iPhone, docs/logins.md "SMS codes".
 - **Share to Taskdesk:** the share sheet of any app (Safari, Photos, Files, Mail) has Taskdesk; it opens "Share to…",

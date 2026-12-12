@@ -41,7 +41,7 @@ const SECTION_WORDS: Partial<Record<SettingsId, string>> = {
   folders: "connectors per folder project mcp",
   passwords: "passwords vaults 1password bitwarden keepass logins credentials cards",
   secrets: "secrets keys api key tokens token oauth client env environment variables credentials bot token app password",
-  github: "github git gh sign in repositories repos app",
+  "connector-github": "github git gh sign in repositories repos app",
   mac: "computer mac laptop desktop pc pair run commands",
   phone: "iphone android mobile phone app pair qr",
   chats: "personal assistant chat apps messengers whatsapp telegram slack discord email channel",
@@ -173,19 +173,21 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   { section: "logins", label: "Add a connector", words: "add search connect url mcp integration", find: "Add a connector", only: ["mp"] }, // i18n-ignore
   { section: "logins", label: "Browser logins", group: "Connectors", words: "oauth sign in again login broken", only: ["mp"] }, // i18n-ignore
   { section: "logins", label: "API keys", group: "Connectors", words: "key replace key token secret", only: ["mp"] }, // i18n-ignore
-  { section: "logins", label: "Google and Microsoft accounts", group: "Connectors", words: "gmail outlook calendar drive google microsoft", only: ["mp"] }, // i18n-ignore
-  { section: "logins", label: "Protected", group: "Connectors", words: "protected phone approval face id", only: ["mp"] }, // i18n-ignore
+  { section: "logins", label: "Google Workspace and Microsoft 365", group: "Connectors", words: "gmail outlook calendar drive google microsoft workspace 365", only: ["mp"] }, // i18n-ignore
+  { section: "logins", label: "Levels", group: "Connectors", words: "level fills at once asks you never for agents approval turn off disable protected phone face id", only: ["mp"] }, // i18n-ignore
+  { section: "logins", label: "Google accounts that ask you", group: "Server setup", words: "google oauth client id server admin protected phone", only: ["mp"] }, // i18n-ignore
+  { section: "logins", label: "GitHub", group: "Connectors", words: "github sign in repositories git gh", only: ["mp"] }, // i18n-ignore
   { section: "logins", label: "Other keys", group: "Connectors", words: "secrets env keys key store scripts deploys", only: ["mp"] }, // i18n-ignore
   { section: "folders", label: "Per folder", words: "connectors per folder project", only: ["mp"] }, // i18n-ignore
   { section: "connectors", label: "Per folder", group: "Connectors per folder", words: "connectors per folder project", only: ["single"] }, // i18n-ignore
-  // GitHub (the sign-in and its GitHub App)
-  { section: "github", label: "Signed in", words: "github sign in login gh git account" }, // i18n-ignore
-  { section: "github", label: "GitHub App", words: "github app taskdesk agents installation" }, // i18n-ignore
-  { section: "github", label: "Repositories", words: "github repos pick install access" }, // i18n-ignore
-  { section: "github", label: "Use your own GitHub App", words: "own github app self host self-hosted client id slug device flow" }, // i18n-ignore
-  { section: "github", label: "App slug", group: "Use your own GitHub App", words: "github app slug name" }, // i18n-ignore
-  { section: "github", label: "Client ID", group: "Use your own GitHub App", words: "github app client id iv23 oauth" }, // i18n-ignore
-  { section: "github", label: "Back to Taskdesk Agents", group: "Use your own GitHub App", words: "default reset github app" }, // i18n-ignore
+  // GitHub: the GitHub row's detail inside Connectors (the sign-in and its GitHub App)
+  { section: "connector-github", label: "Signed in", words: "github sign in login gh git account" }, // i18n-ignore
+  { section: "connector-github", label: "GitHub App", words: "github app taskdesk agents installation" }, // i18n-ignore
+  { section: "connector-github", label: "Repositories", words: "github repos pick install access" }, // i18n-ignore
+  { section: "connector-github", label: "Use your own GitHub App", words: "own github app self host self-hosted client id slug device flow" }, // i18n-ignore
+  { section: "connector-github", label: "App slug", group: "Use your own GitHub App", words: "github app slug name" }, // i18n-ignore
+  { section: "connector-github", label: "Client ID", group: "Use your own GitHub App", words: "github app client id iv23 oauth" }, // i18n-ignore
+  { section: "connector-github", label: "Back to Taskdesk Agents", group: "Use your own GitHub App", words: "default reset github app" }, // i18n-ignore
   // Passwords (server)
   { section: "passwords", label: "Your devices", group: "Passwords", words: "devices phone computer mac key link linked set up this computer approve", find: "Your devices", only: ["server"] }, // i18n-ignore
   { section: "passwords", label: "This computer", group: "Your devices", words: "computer mac set up passwords vaults key secure enclave device", only: ["server"] }, // i18n-ignore

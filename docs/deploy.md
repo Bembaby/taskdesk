@@ -18,9 +18,11 @@ You need:
 
 About 15 minutes, most of it waiting.
 
-**The easy way, no SSH:** start in the desktop app. On a fresh computer its welcome tour asks "Where should your
-agents live?": Self-hosted › **Set one up now** picks the provider right in the tour, opens its create page with the
-user data on your clipboard (or copies one prompt for your coding agent to do it) and shows the install live. Later:
+**The easy way, no SSH:** start in the desktop app. On a fresh computer its welcome tour asks "Do you already
+have a Taskdesk server?": **No, set one up for me** shows the providers. At Hetzner, DigitalOcean, Vultr and Akamai
+the app creates the server for you with an API key from that provider (**Create it for me**, the same Create my server
+as below); at the others it opens their create page with the user data on your clipboard (or copies one prompt for
+your coding agent to do it). Either way it shows the install live and joins by itself. Later:
 the start page › **Set up a new server** (File › Set Up a New Server… on every computer, or
 [taskdesk.dev/setup/](https://taskdesk.dev/setup/)). It gives you the user data for step 1
 with a setup token inside, shows the install live and ends with your **join link** (`taskdesk://join?…`), which the app
@@ -66,7 +68,7 @@ Change Server…, or open the link). The phone app needs a phone code: once the 
 network › Add a phone there (the phone apps answer the computer code with that hint). You are in as the
 server's first person and its admin. The welcome tour connects your model account and walks you through the rest:
 GitHub for your repos, the server browser for sign-ins, passwords, the phone app. GitHub goes through Taskdesk's GitHub
-App by default; for production, register your own app first and set it in Settings › GitHub
+App by default; for production, register your own app first and set it in Settings › Connectors › GitHub
 ([github-app.md](github-app.md)).
 
 A code is good for one device for 30 minutes. Every SSH login shows a fresh one until your first device joined, and
@@ -82,7 +84,7 @@ Watching the install: the same SSH, `tail -f /var/log/taskdesk-bootstrap.log`.
 
 The recommended way: no SSH at all. You watch the install live and join from a page on your side.
 
-1. Make a setup token: the desktop app's welcome tour (Self-hosted › Set one up now: it makes the token by itself and
+1. Make a setup token: the desktop app's welcome tour (No, set one up for me › a provider with steps: it makes the token by itself and
    copies the user data for the provider you pick, with that provider's steps; the list is `CREATE` in
    [electron/setupclaim.cjs](../electron/setupclaim.cjs)), its start page › **Set up a new server** › Make a setup
    token (also File › Set Up a New Server…), or [taskdesk.dev/setup/](https://taskdesk.dev/setup/) › Make a setup token (a page with no

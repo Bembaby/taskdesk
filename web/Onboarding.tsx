@@ -43,13 +43,13 @@ const MAC: Screen[] = canAllowMac() ? ['computer', 'access'] : [];
 const SERVER_COMPUTER: Screen[] = MAC.length ? MAC : inElectron ? ['computer'] : [];
 /** The tour's install step: Cua Driver comes only with the yes to computer use, never before it. */
 const TOUR_INSTALL: InstallItem['id'][] = ['claude', 'gh', 'clt'];
-// 'sessions' (Bring in sessions, web/ImportSessions.tsx) is this app's own screen too, not a step of the server's tour.
-// The three short cards close it as on a server (tasks; cards and Needs you; the phone): every first start ends the same.
-const FIRST_RUN: Screen[] = ['hello', 'install', 'model', 'sessions', ...MAC, 'intro'];
-/** On a server (server/onboarding.ts SERVER_STEPS): no install step (its admin installs what it needs); the model,
- *  GitHub, what the person's computer has to bring along (connectors, keys, memory, rules; this app's own screen),
- *  computer use on the person's Mac, and the three short cards. */
-const SERVER_RUN: Screen[] = ['hello', 'model', 'sessions', 'github', 'import', ...SERVER_COMPUTER, 'intro'];
+// One order for every first start (server/onboarding.ts TOUR_STEPS and SERVER_STEPS): name and use, install (only on
+// this computer), the model, GitHub, sessions, the computer's setup (only on a server: here it is already on this
+// computer), computer use, the three short cards. 'sessions' and 'import' are this app's own screens, not server steps.
+const FIRST_RUN: Screen[] = ['hello', 'install', 'model', 'github', 'sessions', ...MAC, 'intro'];
+/** On a server (SERVER_STEPS): no install step (its admin installs what it needs); the rest in the same order, with what
+ *  the person's computer has to bring along (connectors, keys, memory, rules) after the sessions. */
+const SERVER_RUN: Screen[] = ['hello', 'model', 'github', 'sessions', 'import', ...SERVER_COMPUTER, 'intro'];
 /** Every screen a first start may show, to resume on after a restart (whether it is a server is known only later). */
 const ANY_FIRST: Screen[] = [...FIRST_RUN, ...SERVER_RUN.filter((x) => !FIRST_RUN.includes(x))];
 /** The answers of the "Let agents use apps on this computer?" screen: yes first, recommended and preselected. */

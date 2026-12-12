@@ -85,5 +85,4 @@ export const DE_SECRETS: Record<string, string> = {
   'Only you, on your own devices': 'Nur du, auf deinen eigenen Geräten',
   'Sign-in': 'Anmeldung',
   'Account sign-in': 'Konto-Anmeldung',
-  'Protected · your phone': 'Geschützt · dein Handy',
 };

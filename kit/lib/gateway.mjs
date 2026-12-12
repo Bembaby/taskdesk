@@ -19,7 +19,7 @@ import os from 'node:os'
 import path from 'node:path'
 import readline from 'node:readline'
 import { Readable } from 'node:stream'
-import { GATEWAY_TOKEN, secretsOf } from './connectors.mjs'
+import { GATEWAY_TOKEN, offForAgents, secretsOf } from './connectors.mjs'
 import { BIN, CONFIG_DIR, NODE, fill, readJson, writeJson } from './util.mjs'
 import { dropGrantFiles, grantDir, grantEnv, grantOf, readCache, readOnlyTool, writeCache } from './protected.mjs'
 import { signinState } from './signin.mjs'
@@ -546,7 +546,7 @@ async function protectedCall(store, name, c, req, res, body, { locals, runComman
   const answer = async m => {
     if (m.id === undefined) return null
     if (!grant) {
-      if (!FREE.has(m.method)) return rpcError(m.id, `${name} is protected: it runs only after its owner approves it on their iPhone (Taskdesk asks when a task calls it).`)
+      if (!FREE.has(m.method)) return rpcError(m.id, `${name} asks you first (level "Asks you"): it runs only after its owner approves it on their phone (Taskdesk asks when a task calls it).`)
       if (m.method === 'ping') return { jsonrpc: '2.0', id: m.id, result: {} }
       if (cache?.[m.method === 'initialize' ? 'init' : 'tools']) {
         if (m.method === 'initialize') return { jsonrpc: '2.0', id: m.id, result: { ...cache.init, protocolVersion: m.params?.protocolVersion ?? cache.init.protocolVersion ?? PROTOCOL } }
@@ -604,10 +604,12 @@ export function serve({ hosts, port = gatewayPort(), single, runCommand = () => 
     // One answer for a wrong key, an unknown person and a wrong path: nothing tells who is on this server.
     const want = store?.secret(TOKEN_NAME)
     if (!sameKey(req.headers.authorization, want)) return send(res, 403, { error: 'forbidden' })
-    if (m[2] === 'connectors') return send(res, 200, { connectors: Object.keys(store.connectors()).sort() })
+    // A connector at "Never for agents" (connectors.mjs offForAgents) is not listed and refuses every call.
+    if (m[2] === 'connectors') return send(res, 200, { connectors: Object.entries(store.connectors()).filter(([, c]) => !offForAgents(c)).map(([n]) => n).sort() })
     const name = m[3]
     const c = store.connectors()[name]
     if (!c) return send(res, 404, rpcError(null, `no connector ${name} on the server`))
+    if (offForAgents(c)) return send(res, 200, rpcError(null, `${name} is turned off for agents (level "Never for agents"). Only the person can change that, in Taskdesk › Connectors.`))
     const chunks = []
     for await (const ch of req) chunks.push(ch)
     const body = Buffer.concat(chunks)

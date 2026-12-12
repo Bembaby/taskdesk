@@ -101,7 +101,7 @@ const calls = {
   serverSetupJoin: () => ipcRenderer.invoke('setup:join'),
   serverSetupForget: () => ipcRenderer.invoke('setup:forget'),
   // Create my server (createpage.cjs) with an optional preset {provider, size}: the setup agent's call opens it here.
-  openCreateServer: (preset) => ipcRenderer.invoke('create:open', preset && typeof preset === 'object' ? { provider: String(preset.provider || ''), size: String(preset.size || '') } : {}),
+  openCreateServer: (preset) => ipcRenderer.invoke('create:open', preset && typeof preset === 'object' ? { provider: String(preset.provider || ''), size: String(preset.size || ''), tour: preset.tour === true } : {}),
   // A task newly needs the person: the window comes to the front (main.cjs 'window:front'); true when it did.
   bringToFront: () => ipcRenderer.invoke('window:front'),
   // A picture of this window for a bug report (main.cjs 'window:capture'): a JPEG data URL, or null.

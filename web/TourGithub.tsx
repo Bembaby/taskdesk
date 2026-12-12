@@ -17,7 +17,7 @@ import { reserveLoginTab } from './tourSignIn.ts';
 import { useT } from './i18n.ts';
 
 /** GitHub's page to install Taskdesk's GitHub App and pick the repositories (or change them later). A person's own app
- *  (Settings › GitHub) has its own page: `GET /api/github/app` `installUrl`. */
+ *  (Settings › Connectors › GitHub) has its own page: `GET /api/github/app` `installUrl`. */
 export const GITHUB_REPOS_URL = installUrl(DEFAULT_APP);
 
 /** `onKeys`: true while the terminal has the keys (the tour's own keys rest). `onLogin`: the GitHub login once known. */

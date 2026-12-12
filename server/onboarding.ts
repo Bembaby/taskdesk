@@ -12,8 +12,10 @@ export type StepId = 'hello' | 'use' | 'install' | 'model' | 'github' | 'compute
  *  (one screen in the app: hello + use; the setup session picks its items by that), then the AI setup. (The shortcut
  *  practice is gone; a tour file that still names it reads without it, `loadTour`.) */
 export const ALL_STEPS: StepId[] = ['hello', 'use', 'install', 'model', 'github', 'computer', 'access', 'intro'];
-/** The first start on a computer (agents run on it): name and use, install what Taskdesk needs, the model sign-in, computer use (Mac), the three short cards. */
-export const TOUR_STEPS: StepId[] = ['hello', 'use', 'install', 'model', 'computer', 'access', 'intro'];
+/** The first start on a computer (agents run on it): the same order as on a server (SERVER_STEPS), plus the install
+ *  step (a server's admin installs what it needs): name and use, install, the model, GitHub, computer use (Mac), the
+ *  three short cards. Only install (here) and the computer's import (the app's screen on a server) differ. */
+export const TOUR_STEPS: StepId[] = ['hello', 'use', 'install', 'model', 'github', 'computer', 'access', 'intro'];
 /** The first start on a server (after the desktop app joined it): name and use, the model (required), GitHub (skippable), computer
  *  use on the person's Mac, then the short tour of three cards (tasks; cards and Needs you; the phone). No install:
  *  the server's admin installs what it needs. */

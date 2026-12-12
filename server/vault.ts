@@ -210,6 +210,8 @@ export type Account = {
   connector?: string;
   /** Writing was allowed at the sign-in on the phone. */
   write?: boolean;
+  /** Level "Never for agents" (Taskdesk › Connectors): no task gets the connector; else it is "Asks you". */
+  off?: boolean;
 };
 export type Call = { at: number; tool: string; status: 'ok' | 'error' | 'refused'; detail?: string };
 export type Grant = {
@@ -228,7 +230,7 @@ export type Grant = {
   /** End of the access (the shorter of the requested minutes and the token's lifetime). */
   until?: number;
   /** task: the task was archived, deleted or handed to another person; replaced: too many open requests of the task. */
-  endedBy?: 'phone' | 'time' | 'restart' | 'error' | 'team' | 'task' | 'replaced';
+  endedBy?: 'phone' | 'time' | 'restart' | 'error' | 'team' | 'task' | 'replaced' | 'off';
   /** The phone could not make the access after Face ID (the provider refused the sign-in, no network): ended, not
    *  denied; the agent may ask again. */
   error?: string;
@@ -341,6 +343,22 @@ export function removeAccount(person: string, accountId: unknown): Account | und
   if (!a) return undefined;
   s.accounts[person] = list.filter((x) => x !== a);
   for (const g of s.grants) if (g.person === person && g.account === a.id && (g.state === 'active' || g.state === 'pending')) finish(g, g.state === 'active' ? 'ended' : 'denied', 'phone');
+  save();
+  return a;
+}
+
+/**
+ * A protected connector's level: "Asks you" (each task asks on the phone) or "Never for agents" (`off`: no task gets
+ * it, and its open requests and accesses end now). "Fills at once" cannot be: its sign-in lives only on the phone.
+ */
+export function setAccountLevel(person: string, connector: string, level: 'approval' | 'never'): Account {
+  const a = accountOfConnector(person, connector);
+  if (!a) throw new Error('No such connector.');
+  if (level !== 'approval' && level !== 'never') throw new Error('Its sign-in stays on your phone: "Asks you" or "Never for agents".');
+  if (level === 'never') {
+    a.off = true;
+    for (const g of load().grants) if (g.person === person && g.account === a.id && (g.state === 'active' || g.state === 'pending')) finish(g, g.state === 'active' ? 'ended' : 'expired', 'off');
+  } else delete a.off;
   save();
   return a;
 }

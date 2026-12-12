@@ -590,8 +590,13 @@ ipcMain.handle('setup:forget', (e) => {
 // "Create my server" from the page (web/App.tsx, on the server's `create-server` message: the setup agent's
 // POST /api/setup/create-server, or a button): the same page as File › Set Up a New Server… › Create my server, with an
 // optional preset {provider, size} that createflow.cjs checks. The token is still pasted by the person on that page.
+// The tour's "Where should your server run?" (web/TourWhere.tsx) opens it too, on its own start page as well (the Windows
+// app before any server, fromTourWhere): picking an automatic provider there and "Create it for me". Leave then goes
+// back to the tour, not to the setup page.
+let createFromTour = false;
 ipcMain.handle('create:open', (e, preset) => {
-  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  if (!fromTourWhere(e)) throw new Error('not allowed');
+  createFromTour = !!(preset && typeof preset === 'object' && preset.tour === true);
   openCreate(createFlowMod.presetOf(preset));
   return true;
 });
@@ -2338,6 +2343,12 @@ async function createAction({ action, params }) {
     createFlow.leave();
     createShown = false;
     setupShown = false;
+    if (createFromTour) {
+      createFromTour = false;
+      setupOpen = false;
+      showingOffline = false;
+      return void load();
+    }
     openSetup(null);
   }
 }

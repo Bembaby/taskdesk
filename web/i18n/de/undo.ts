@@ -170,8 +170,10 @@ export const DE_UNDO: Record<string, string> = {
   'Deleted a key': 'Schlüssel gelöscht',
   'Replaced a key': 'Schlüssel ersetzt',
   'Signed in again': 'Erneut angemeldet',
-  'Saved a Protected client': 'Geschützten Client gespeichert',
-  'Removed a Protected client': 'Geschützten Client entfernt',
+  "Saved the server's Google client": 'Google-Client des Servers gespeichert',
+  "Removed the server's Google client": 'Google-Client des Servers entfernt',
+  "Changed a connector's level": 'Stufe eines Connectors geändert',
+  'Set it again in Connectors.': 'Stell sie in Connectors wieder um.',
 
   // Server browser
   'Changed where a site goes out': 'Geändert, worüber eine Website rausgeht',

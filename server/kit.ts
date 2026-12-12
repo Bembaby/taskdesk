@@ -113,6 +113,8 @@ export type KitConnector = {
   describe?: string;
   email?: string;
   protected?: boolean;
+  /** Level "Never for agents": turned off for agents (kit/lib/connectors.mjs setLevel). */
+  off?: boolean;
   // from `gateway status` (login connectors)
   signedIn?: boolean;
   expiresAt?: string;
@@ -140,6 +142,8 @@ export type GatewayStatus = {
     email?: string;
     /** Its sign-in lives on the person's iPhone (the provider, e.g. google). */
     protected?: string;
+    /** "Never for agents" (kit/lib/connectors.mjs setLevel): turned off for agents. */
+    level?: 'never';
     /** A Google account whose sign-in the kit keeps here: Taskdesk can sign it in again (googlesignin.ts). */
     loginable?: boolean;
     /** When it was last signed in through the browser, and for how many days at most (kit/lib/signin.mjs). */
@@ -183,6 +187,7 @@ export async function gatewayStatus(person: KitPerson): Promise<GatewayStatus> {
       ...(Array.isArray(c.keys) ? { keys: c.keys.filter((k): k is string => typeof k === 'string' && KEY_NAME.test(k)) } : {}),
       ...(str(c.email) ? { email: str(c.email)!.slice(0, 200) } : {}),
       ...(c.protected ? { protected: typeof c.protected === 'string' ? c.protected : 'yes' } : {}),
+      ...(c.level === 'never' ? { level: 'never' as const } : {}),
       ...(c.loginable === true ? { loginable: true } : {}),
       ...(str(c.signedInAt) ? { signedInAt: str(c.signedInAt) } : {}),
       ...(typeof c.maxAgeDays === 'number' && c.maxAgeDays > 0 ? { maxAgeDays: c.maxAgeDays } : {}),
@@ -227,6 +232,7 @@ export async function listConnectors(person: KitPerson, withStatus = true): Prom
         ...(str(c.email) ? { email: str(c.email) } : {}),
         // A protected connector is never registered in ~/.claude.json (its sign-in lives on the iPhone): not "Not set up".
         ...(s?.protected ? { protected: true } : {}),
+        ...(c.state === 'off' || c.level === 'never' ? { off: true } : {}),
         ...(s && kind === 'login'
           ? { signedIn: !!s.signedIn, ...(s.expiresAt ? { expiresAt: s.expiresAt } : {}), ...(s.renews !== undefined ? { renews: s.renews } : {}), ...(s.refreshedAt ? { refreshedAt: s.refreshedAt } : {}) }
           : {}),

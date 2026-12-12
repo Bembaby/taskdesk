@@ -112,6 +112,16 @@ export function Help({ onClose, server = false, caps: given, whatsapp = false }:
     ['G / O / R / 0  (in Display)', 'Next grouping / ordering, reverse the order, back to the defaults'],
     ['⌫, then Z', 'Delete, undo'],
     ['V', 'List or board'],
+    ...(isMultiplayer()
+      ? ([
+          ['#Connectors', ''],
+          ['R', 'Read again'],
+          ['/', 'Search the catalog'],
+          ['F', 'Per folder'],
+          ['L', 'Level of the row under the pointer (else the first): Fills at once, Asks you, Never for agents'],
+          ['1 / 2 / 3  (level open)', 'Fills at once / Asks you / Never for agents'],
+        ] as [string, string][])
+      : []),
     ...(caps.bots ? ([['#Bots', ''], ['G B', 'All Bots'], ['⇧N', 'Hire a Bot'], ['⇧G  (on a Bot)', 'Bot settings: name, job, budget, level'], ['⇧E  (on a Bot)', 'Add work to its work list']] as [string, string][]) : []),
     ['#New task', ''],
     ['↵', 'Start##verb'],

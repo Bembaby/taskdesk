@@ -297,3 +297,24 @@ test('setVaultClient: admin-saved Google/Microsoft client IDs persist, validate,
   assert.equal(cleared.google.source, null);
   assert.deepEqual(v.providers(noCloud), []);
 });
+
+test('level: "Never for agents" ends open requests and accesses and takes the connector from tasks; "Asks you" brings it back', async () => {
+  const acc = fresh();
+  const { protectedConnectors } = await import('./vaultmcp.ts');
+  const open = v.request({ person: 'alice', taskId: 't-off', taskTitle: 'Mail', account: acc, reason: 'Read', minutes: 15 });
+  const on = v.request({ person: 'alice', taskId: 't-on', taskTitle: 'Mail', account: acc, reason: 'Read', minutes: 15 });
+  v.approve('alice', on.id, TOKEN, 3600, 'Mail.Read');
+  assert.deepEqual(protectedConnectors('alice').map((c) => c.name), ['microsoft-someone']);
+  v.setAccountLevel('alice', 'microsoft-someone', 'never');
+  assert.equal(v.getGrant(open.id)?.state, 'expired');
+  assert.equal(v.getGrant(on.id)?.state, 'ended');
+  assert.equal(v.getGrant(on.id)?.endedBy, 'off');
+  assert.equal(v.accessOf(on.id), null);
+  assert.deepEqual(protectedConnectors('alice'), []);
+  // Fills at once is no level for it: the sign-in lives on the phone.
+  assert.throws(() => v.setAccountLevel('alice', 'microsoft-someone', 'free' as 'never'), /phone/);
+  assert.throws(() => v.setAccountLevel('bob', 'microsoft-someone', 'never'), /No such connector/);
+  v.setAccountLevel('alice', 'microsoft-someone', 'approval');
+  assert.equal(v.accountOfConnector('alice', 'microsoft-someone')?.off, undefined);
+  assert.deepEqual(protectedConnectors('alice').map((c) => c.name), ['microsoft-someone']);
+});

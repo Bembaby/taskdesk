@@ -76,10 +76,10 @@ struct VaultView: View {
                         }
                         .disabled(busy != nil)
                     }
-                } header: { Text(tr("Protected accounts")) } footer: {
+                } header: { Text(tr("Connectors that ask you")) } footer: {
                     Text(page.providers.isEmpty
-                        ? tr("Taskdesk on the server has no sign-in set up for protected accounts yet. An admin can add a Google client in Taskdesk › Connectors.")
-                        : tr("Each one is a connector like the others, with all its tools. The sign-in stays on this phone, behind {biometry}; every task needs your approval here first.", ["biometry": Biometry.name]))
+                        ? tr("Taskdesk on the server has no sign-in set up for Google or Microsoft connectors that ask you yet. An admin can add a Google client in Taskdesk › Connectors.")
+                        : tr("Google and Microsoft connectors at the level “Asks you”: all their tools, but the sign-in stays on this phone, behind {biometry}; every task needs your approval here first.", ["biometry": Biometry.name]))
                 }
                 let past = page.grants.filter { $0.state != "pending" && $0.state != "active" }.prefix(10)
                 if !past.isEmpty {
@@ -137,6 +137,7 @@ struct VaultView: View {
     private func accountLine(_ a: VaultAccount) -> String {
         if a.connector == nil { return "\(a.email) · " + tr("from before connectors: add it again") }
         if !VaultKeychain.has(a) { return "\(a.email) · " + tr("sign-in not on this phone: add it again") }
+        if a.off == true { return "\(a.email) · " + tr("Never for agents") }
         return "\(a.email) · " + (a.write == true ? tr("read and write") : tr("read only"))
     }
 
@@ -329,6 +330,8 @@ struct VaultAccount: Codable, Identifiable {
     var email: String
     var connector: String?
     var write: Bool?
+    /// Level "Never for agents" (set in Taskdesk › Connectors): no task gets it.
+    var off: Bool?
 }
 
 struct VaultCall: Codable {

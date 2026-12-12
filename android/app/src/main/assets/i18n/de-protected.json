@@ -7,7 +7,6 @@
   "Account access now": "Kontozugriff jetzt",
   "WRITE": "SCHREIBEN",
   "End now": "Jetzt beenden",
-  "Protected accounts": "Geschützte Konten",
   "None yet": "Noch keine",
   "{email} · from before connectors: add it again": "{email} · aus der Zeit vor den Konnektoren: füge es neu hinzu",
   "{email} · sign-in not on this phone: add it again": "{email} · Anmeldung nicht auf diesem Handy: füge es neu hinzu",
@@ -15,8 +14,6 @@
   "read only": "nur lesen",
   "Remove": "Entfernen",
   "Add {name}": "{name} hinzufügen",
-  "Taskdesk on the server has no sign-in set up for protected accounts yet. An admin can add a Google client in Taskdesk › Connectors.": "Taskdesk auf dem Server hat noch keine Anmeldung für geschützte Konten eingerichtet. Eine Admin-Person kann unter Taskdesk › Connectors einen Google-Client hinzufügen.",
-  "Each one is a connector like the others, with all its tools. The sign-in stays on this phone, behind your fingerprint or face; every task needs your approval here first.": "Jedes ist ein Konnektor wie die anderen, mit allen seinen Werkzeugen. Die Anmeldung bleibt auf diesem Handy, hinter deinem Fingerabdruck oder Gesicht; jede Aufgabe braucht zuerst hier deine Freigabe.",
   "Earlier": "Früher",
   "denied": "abgelehnt",
   "not answered": "nicht beantwortet",
@@ -657,5 +654,8 @@
   "Server, desktop app and phone app belong on the same channel. Only an admin can switch the server and the desktop app.": "Server, Desktop-App und Handy-App gehören auf denselben Kanal. Nur ein Admin kann den Server und die Desktop-App umstellen.",
   "Not on the server's channel": "Nicht auf dem Kanal des Servers",
   "Show the whole card": "Ganze Karte zeigen",
-  "Shows the whole card": "Zeigt die ganze Karte"
+  "Shows the whole card": "Zeigt die ganze Karte",
+  "Connectors that ask you": "Connectors, die dich fragen",
+  "Taskdesk on the server has no sign-in set up for Google or Microsoft connectors that ask you yet. An admin can add a Google client in Taskdesk › Connectors.": "Taskdesk auf dem Server hat noch keine Anmeldung für Google- oder Microsoft-Connectors eingerichtet, die dich fragen. Eine Admin-Person kann unter Taskdesk › Connectors einen Google-Client hinzufügen.",
+  "Google and Microsoft connectors at the level “Asks you”: all their tools, but the sign-in stays on this phone, behind your fingerprint or face; every task needs your approval here first.": "Google- und Microsoft-Connectors auf der Stufe „Fragt dich“: alle ihre Werkzeuge, aber die Anmeldung bleibt auf diesem Handy, hinter deinem Fingerabdruck oder Gesicht; jede Aufgabe braucht zuerst hier deine Freigabe."
 }

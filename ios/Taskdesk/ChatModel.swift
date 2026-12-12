@@ -212,7 +212,7 @@ final class ChatModel: ObservableObject {
 
     /// Works the derived values out again (one pass); publishes only when something changed.
     func derive() {
-        let next = compute()
+        let next = Perf.interval("chat derive") { compute() }
         if next != d { d = next }
     }
 
@@ -272,6 +272,8 @@ final class ChatModel: ObservableObject {
 
     func load() async {
         guard let api = store.api else { return }
+        let signpost = Perf.begin("chat load")
+        defer { Perf.end("chat load", signpost) }
         generation += 1
         let gen = generation
         inFlight += 1

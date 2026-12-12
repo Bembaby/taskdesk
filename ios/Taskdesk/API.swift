@@ -1024,7 +1024,7 @@ struct API {
     func tasks(etag: String? = nil) async throws -> (tasks: [TaskItem]?, etag: String?) {
         let r = try await exchange("/api/tasks?archived=none", timeout: 10, ifNoneMatch: etag)
         if r.notModified { return (nil, r.etag ?? etag) }
-        return (try JSONDecoder().decode([TaskItem].self, from: r.data), r.etag)
+        return (try Perf.interval("list decode") { try JSONDecoder().decode([TaskItem].self, from: r.data) }, r.etag)
     }
     /// One page of the archive, newest first (`before`: the last page's `next`; nil `next`: no more).
     func archive(before: String? = nil) async throws -> ArchivePage {
@@ -1038,7 +1038,7 @@ struct API {
     func events(_ id: String, etag: String?) async throws -> (events: [ChatEvent]?, etag: String?) {
         let r = try await exchange("/api/tasks/\(id)/events", ifNoneMatch: etag)
         if r.notModified { return (nil, r.etag ?? etag) }
-        return (try JSONDecoder().decode([ChatEvent].self, from: r.data), r.etag)
+        return (try Perf.interval("chat decode") { try JSONDecoder().decode([ChatEvent].self, from: r.data) }, r.etag)
     }
     func folders() async throws -> [Folder] { try JSONDecoder().decode([Folder].self, from: await send("/api/folders")) }
     func me() async throws -> Me { try JSONDecoder().decode(Me.self, from: await send("/api/me", timeout: 6)) }

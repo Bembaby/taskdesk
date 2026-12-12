@@ -165,7 +165,6 @@ export const DE_SETTINGS: Record<string, string> = {
   "in {n} days": "in {n} Tagen",
   "Waits for {keys}": "Wartet auf {keys}",
   "a key": "einen Schlüssel",
-  "Protected · sign-in on your phone": "Geschützt · Anmeldung auf deinem Handy",
   "Not signed in": "Nicht angemeldet",
   "Sign-in expired": "Anmeldung abgelaufen",
   "Signed in · ends {until}": "Angemeldet · endet {until}",
@@ -570,7 +569,7 @@ export const DE_SETTINGS: Record<string, string> = {
   "Show or hide the sign-in terminal": "Anmelde-Terminal zeigen oder ausblenden",
   "Taskdesk has no pinned version of {name} yet, so it cannot be installed on this server.": "Taskdesk hat noch keine festgelegte Version von {name}, daher lässt es sich auf diesem Server nicht installieren.",
   'Claude is ready. Add another Claude account here: tasks move to the next account when one reaches its limit.': 'Claude ist bereit. Füge hier ein weiteres Claude-Konto hinzu: Aufgaben wechseln zum nächsten Konto, wenn eines sein Limit erreicht.',
-  // Settings › GitHub (web/GithubSettings.tsx) and the kit's checks of an own GitHub App (kit/lib/githubapp.mjs)
+  // Settings › Connectors › GitHub (web/GithubSettings.tsx) and the kit's checks of an own GitHub App (kit/lib/githubapp.mjs)
   "One sign-in for your agents: git, gh and the github connector reach only the repositories you pick.": "Eine Anmeldung für deine Agenten: git, gh und der github-Connector erreichen nur die Repositories, die du auswählst.",
   "The old GitHub sign-in belonged to the other app and is gone. Sign in again.": "Die alte GitHub-Anmeldung gehörte zur anderen App und ist weg. Melde dich erneut an.",
   "GitHub App": "GitHub-App",
@@ -591,7 +590,7 @@ export const DE_SETTINGS: Record<string, string> = {
   "Uses your GitHub App {slug} now": "Verwendet jetzt deine GitHub-App {slug}",
   "Uses Taskdesk Agents now": "Verwendet jetzt Taskdesk Agents",
   "Changed the GitHub App": "GitHub-App geändert",
-  "Set the other app again in Settings › GitHub and sign in again.": "Stelle die andere App wieder in Einstellungen › GitHub ein und melde dich erneut an.",
+  "Set the other app again in Settings › Connectors › GitHub and sign in again.": "Stelle die andere App wieder in Einstellungen › Connectors › GitHub ein und melde dich erneut an.",
   "The app's slug is missing (the last part of github.com/apps/<slug>).": "Der Slug der App fehlt (der letzte Teil von github.com/apps/<slug>).",
   "The slug has only lowercase letters, digits and single dashes, like my-taskdesk-agents (the last part of github.com/apps/<slug>).": "Der Slug hat nur Kleinbuchstaben, Ziffern und einzelne Bindestriche, etwa my-taskdesk-agents (der letzte Teil von github.com/apps/<slug>).",
   "The client ID is missing (the app's settings page on GitHub shows it).": "Die Client-ID fehlt (die Einstellungsseite der App bei GitHub zeigt sie).",

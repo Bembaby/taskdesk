@@ -76,8 +76,8 @@ const same = (a, b) => JSON.stringify(a, Object.keys(a ?? {}).sort()) === JSON.s
 export function register(name, c, { keepLogins = false } = {}) {
   const have = readJson(path.join(HOME, '.claude.json'), {}).mcpServers?.[name]
   // A protected connector (lib/protected.mjs) is never in ~/.claude.json: Taskdesk hands it to a task's session
-  // itself, and only through an approval on the person's iPhone.
-  if (c.protected) {
+  // itself, and only through an approval on the person's iPhone. One at "Never for agents" is not there either.
+  if (c.protected || offForAgents(c)) {
     if (have) tryRun('claude', ['mcp', 'remove', name, '-s', 'user'])
     return false
   }
@@ -302,6 +302,30 @@ export function adoptGithubConnector({ load = loadConnectors, store = save, reg 
   for (const n of removed) unreg(n)
   const keys = [...oldKeys].filter(k => delKey(k))
   return { added: !had, updated, removed, keys }
+}
+
+/**
+ * A connector's level, as for passwords and secrets (docs/connectors.md "Levels"): "Fills at once" (free, the default)
+ * or "Never for agents" (`level: 'never'`: turned off for agents; not in ~/.claude.json, the gateway refuses its calls
+ * and leaves it out of its list). "Asks you" is the level of a connector whose sign-in lives on the phone (protected:
+ * Taskdesk keeps that one, server/vault.ts); the kit has no approval step of its own for the others yet.
+ */
+export const LEVELS = ['free', 'never']
+export const offForAgents = c => c?.level === 'never'
+
+/** Sets a connector's level and registers it again (or takes it out of Claude Code). Returns the new level. */
+export function setLevel(name, level, { load = loadConnectors, store = save, reg = register, unreg = unregister } = {}) {
+  if (!LEVELS.includes(level)) throw new Error(`level: ${LEVELS.join(' or ')} (Asks you: only connectors whose sign-in is on your phone)`)
+  const all = load()
+  const c = all[name]
+  if (!c) throw new Error(`No connector ${name}`)
+  if (c.protected) throw new Error(`${name} keeps its sign-in on your phone: its level is set in Taskdesk › Connectors`)
+  if (level === 'never') c.level = 'never'
+  else delete c.level
+  store(all)
+  if (level === 'never') unreg(name)
+  else if (!blockers(c).length) reg(name, c)
+  return level
 }
 
 export function removeConnector(name) {

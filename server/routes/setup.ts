@@ -422,7 +422,7 @@ export function register(router: Router) {
     trackTerminal(id, ctx.person);
     return json(res, 200, { terminalId: id });
   });
-  // Which GitHub App the sign-in uses (Settings › GitHub): Taskdesk Agents, or the person's own (self-hosting). A change
+  // Which GitHub App the sign-in uses (Settings › Connectors › GitHub): Taskdesk Agents, or the person's own (self-hosting). A change
   // is the person's own click (it signs them out when the token belongs to the other app), never an agent's.
   router.add(async (ctx, req, res, url) => {
     const { parts, method } = route(req, url);
@@ -433,7 +433,7 @@ export function register(router: Router) {
     try {
       if (method === 'GET') return json(res, 200, await githubApp(who));
       if (method !== 'POST') return false;
-      if (ctx.actor.kind === 'agent' || ctx.via) return json(res, 403, { error: 'Only the person changes the GitHub App, in Settings › GitHub (it signs them out of GitHub).' });
+      if (ctx.actor.kind === 'agent' || ctx.via) return json(res, 403, { error: 'Only the person changes the GitHub App, in Settings › Connectors › GitHub (it signs them out of GitHub).' });
       const body = await readBody(req);
       const app = body.reset === true ? null : { slug: String(body.slug ?? '').trim(), clientId: String(body.clientId ?? '').trim() };
       const bad = app && githubAppProblem(app);

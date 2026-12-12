@@ -1285,7 +1285,7 @@ onMacGrantChange((g) => {
   }
 });
 
-// ---------- protected connectors (vault.ts, vaultmcp.ts) ----------
+// ---------- connectors at "Asks you" (code name protected: vault.ts, vaultmcp.ts) ----------
 
 /** Grants a `protected_access` call is waiting on right now: their decision comes back as the tool's result. */
 const waitingTools = new Set<string>();
@@ -1297,7 +1297,7 @@ onGrantChange((g) => {
   if (toldState.get(g.id) === g.state) return;
   toldState.set(g.id, g.state);
   const acc = accountsOf(g.person).find((a) => a.id === g.account);
-  const what = acc ? `${acc.connector ?? acc.email} (${acc.email})` : 'a protected connector';
+  const what = acc ? `${acc.connector ?? acc.email} (${acc.email})` : 'a connector that asks you';
   const task = getTask(g.taskId);
   if (!task) return;
   // The person whose account it is: their phone approves (the task's owner, or a teammate of a Bot).
@@ -1306,29 +1306,29 @@ onGrantChange((g) => {
   const how = g.mode === 'write' ? 'read and write' : 'read only';
   if (g.state === 'pending') {
     activity(g.taskId, 'access', `Asked for access to ${whose}${what}, ${how}, ${g.minutes} min: ${g.reason}`);
-    void notifyVault(isMultiplayer() ? g.person || (task.owner ?? null) : null, `${g.mode === 'write' ? 'Write access' : 'Access'} to ${acc?.connector ?? 'a protected connector'}?`, `${g.taskTitle}: ${g.reason} · ${how}, ${g.minutes} min`, g.id).then((n) => console.log(`[vault] ${g.id}: request pushed to ${n} phone(s)`));
+    void notifyVault(isMultiplayer() ? g.person || (task.owner ?? null) : null, `${g.mode === 'write' ? 'Write access' : 'Access'} to ${acc?.connector ?? 'a connector that asks you'}?`, `${g.taskTitle}: ${g.reason} · ${how}, ${g.minutes} min`, g.id).then((n) => console.log(`[vault] ${g.id}: request pushed to ${n} phone(s)`));
     return;
   }
-  const line = g.endedBy === 'team' ? `Access to ${whose}${what} ended: ${name} is no longer on the team` : g.state === 'active' ? `Access to ${whose}${what} until ${hhmm(g.until)}, ${how}, approved on the phone` : g.state === 'denied' ? `Access to ${whose}${what} denied on the phone` : g.state === 'expired' ? `Request for ${whose}${what} ${g.endedBy === 'replaced' ? 'closed: too many open requests of this task' : 'closed with the task'}` : g.endedBy === 'task' ? `Access to ${whose}${what} ended with the task` : g.endedBy === 'error' ? `Access to ${whose}${what} failed on the phone: ${g.error ?? 'unknown error'}` : `Access to ${whose}${what} ended${g.endedBy === 'phone' ? ' on the phone' : g.endedBy === 'restart' ? ' (Taskdesk restarted)' : ''}`;
+  const line = g.endedBy === 'team' ? `Access to ${whose}${what} ended: ${name} is no longer on the team` : g.endedBy === 'off' ? `Access to ${whose}${what} ended: set to Never for agents` : g.state === 'active' ? `Access to ${whose}${what} until ${hhmm(g.until)}, ${how}, approved on the phone` : g.state === 'denied' ? `Access to ${whose}${what} denied on the phone` : g.state === 'expired' ? `Request for ${whose}${what} ${g.endedBy === 'replaced' ? 'closed: too many open requests of this task' : 'closed with the task'}` : g.endedBy === 'task' ? `Access to ${whose}${what} ended with the task` : g.endedBy === 'error' ? `Access to ${whose}${what} failed on the phone: ${g.error ?? 'unknown error'}` : `Access to ${whose}${what} ended${g.endedBy === 'phone' ? ' on the phone' : g.endedBy === 'restart' ? ' (Taskdesk restarted)' : ''}`;
   activity(g.taskId, 'access', line);
   // A failed approval on the phone: not a denial.
   if (!waitingTools.has(g.id) && g.state === 'ended' && g.endedBy === 'error') {
-    void send(g.taskId, `[Taskdesk: ${name} approved access to ${acc?.connector ?? 'the protected connector'} on the phone, but the phone could not make it: ${g.error ?? 'unknown error'} This is not a denial: you may ask again (protected_access, or call its tool again).]`, 'continue', 'system');
+    void send(g.taskId, `[Taskdesk: ${name} approved access to ${acc?.connector ?? 'the connector'} on the phone, but the phone could not make it: ${g.error ?? 'unknown error'} This is not a denial: you may ask again (protected_access, or call its tool again).]`, 'continue', 'system');
     return;
   }
   // Nobody waits on this decision any more (the agent ended its turn): tell the agent.
   if (!waitingTools.has(g.id) && (g.state === 'active' || g.state === 'denied')) {
-    const msg = g.state === 'active' ? `[Taskdesk: ${name} approved ${how} access to ${acc?.connector ?? 'the protected connector'} until ${hhmm(g.until)}. Call its tools again now.]` : `[Taskdesk: ${name} denied the access to ${acc?.connector ?? 'the protected connector'}. Do not try another way to reach ${acc?.email ?? 'it'}.]`;
+    const msg = g.state === 'active' ? `[Taskdesk: ${name} approved ${how} access to ${acc?.connector ?? 'the connector'} until ${hhmm(g.until)}. Call its tools again now.]` : `[Taskdesk: ${name} denied the access to ${acc?.connector ?? 'the connector'}. Do not try another way to reach ${acc?.email ?? 'it'}.]`;
     void send(g.taskId, msg, 'continue', 'system');
   }
 });
 
-/** `protected_access`: ask ahead, with a reason, for one of the task's protected connectors: the person's own, and for
+/** `protected_access` (code name): ask ahead, with a reason, for one of the task's connectors at "Asks you": the person's own, and for
  *  a Bot those of its manager and team (each approved on the phone of the person whose account it is). */
 function vaultTools(taskId: string, n: string): ToolDef[] {
   const task = getTask(taskId);
   const list = taskVaults(task);
-  // Only for tasks with protected connectors: every other session never sees this tool.
+  // Only for tasks with connectors at "Asks you": every other session never sees this tool.
   if (!list.length) return [];
   const nameOf = (p: string) => (isMultiplayer() && p ? (getPerson(p)?.name ?? p) : n);
   const others = isMultiplayer() && list.some((c) => c.person !== task?.owner);
@@ -1337,9 +1337,9 @@ function vaultTools(taskId: string, n: string): ToolDef[] {
   return [
     def(
       'protected_access',
-      `${others ? 'Protected connectors' : `${n}'s protected connectors`} (${names}) work like any other connector, but each task needs ${others ? "that person's" : `${n}'s`} approval on the phone (fingerprint or face) first: their sign-in lives only on that phone.${others ? ` Each request goes to the phone of the person whose account it is, not to ${n}'s.` : ''} Calling one of their tools asks by itself (the phone shows the call). Use this tool to ask ahead with a clear reason, e.g. before a series of calls: one purpose, the least time, and "write" only if the task must change something. The call waits up to 90 s. Approved: use the connector's tools until the end. Still open: end your turn with one short line that you wait for the approval on the phone; Taskdesk sends you a message when ${who} decides. Denied: accept it. Never reach these accounts another way (the server browser, a password, IMAP, another connector). Keep what you read in this task: no memory notes, no files, no copies to other services.`,
+      `${others ? 'These connectors' : `${n}'s connectors`} at the level "Asks you" (${names}) work like any other connector, but each task needs ${others ? "that person's" : `${n}'s`} approval on the phone (fingerprint or face) first: their sign-in lives only on that phone.${others ? ` Each request goes to the phone of the person whose account it is, not to ${n}'s.` : ''} Calling one of their tools asks by itself (the phone shows the call). Use this tool to ask ahead with a clear reason, e.g. before a series of calls: one purpose, the least time, and "write" only if the task must change something. The call waits up to 90 s. Approved: use the connector's tools until the end. Still open: end your turn with one short line that you wait for the approval on the phone; Taskdesk sends you a message when ${who} decides. Denied: accept it. Never reach these accounts another way (the server browser, a password, IMAP, another connector). Keep what you read in this task: no memory notes, no files, no copies to other services.`,
       {
-        connector: z.string().describe('The protected connector (its name or email address)'),
+        connector: z.string().describe('The connector that asks you (its name or email address)'),
         reason: z.string().describe(`What you will do and why, one or two short sentences for ${others ? "the person's" : `${n}'s`} lock screen`),
         write: z.boolean().optional().describe('true only when the task must change data (send, create, edit, delete)'),
         minutes: z.number().optional().describe('How long, 5-60 (default 30). No more than the task needs.'),

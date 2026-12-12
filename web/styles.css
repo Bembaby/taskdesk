@@ -1714,6 +1714,10 @@ label.set-row { cursor: pointer; }
   .settings-item-label { flex: none; overflow: visible; }
   .settings-item-keys, .settings-item-state { display: none; }
   .settings-pane-inner { padding: 16px; }
+  /* While searching, the box and the hits fill the strip's width; the hits scroll in a capped height so the open section stays in view below. */
+  .settings-nav:has(.settings-hits) { flex-wrap: wrap; overflow-y: auto; max-height: 45%; scrollbar-width: auto; }
+  .settings-nav:has(.settings-hits) .settings-search { flex: 1 0 100%; margin: 0 0 4px; }
+  .settings-nav:has(.settings-hits) .settings-hits { flex: 1 0 100%; }
 }
 /* Phone reading size: chat text one step above the desktop's, like the list titles; no key hints on buttons. */
 @media (max-width: 700px) {
@@ -2303,7 +2307,7 @@ button.mrow.team-more { border-top: 1px solid var(--line); }
 .page-back:hover { background: var(--surface-hover); color: var(--ink); }
 .page-back svg { width: 16px; height: 16px; }
 /* Settings: a page inside another section (a messenger in Chat apps) links back to it above its title. */
-.page-back.set-parent { margin: 0 0 -4px -6px; }
+.page-back.set-parent { margin: 0 0 -4px -6px; align-self: flex-start; }
 .page-back:has(> svg:only-child) { width: 28px; padding: 0; justify-content: center; }
 .page-scroll { flex: 1; min-height: 0; overflow-y: auto; }
 .page-col { width: min(720px, 100%); margin: 0 auto; padding: 4px 24px 48px; display: flex; flex-direction: column; gap: 16px; }

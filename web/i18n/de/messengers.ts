@@ -763,4 +763,10 @@ export const DE_MESSENGERS: Record<string, string> = {
   "Remove the snooze": "Zurückstellen aufheben",
   "Archive · E": "Archivieren · E",
   "back in the Inbox now": "jetzt zurück im Posteingang",
+  "Read again": "Neu laden",
+  "Search the catalog": "Im Katalog suchen",
+  "Level of the row under the pointer (else the first): Fills at once, Asks you, Never for agents": "Stufe der Zeile unter dem Zeiger (sonst der ersten): Füllt sofort aus, Fragt dich, Nie für Agenten",
+  "Fills at once / Asks you / Never for agents": "Füllt sofort aus / Fragt dich / Nie für Agenten",
+  "Connector level…": "Stufe eines Connectors…",
+  "Fills at once, Asks you or Never for agents": "Füllt sofort aus, Fragt dich oder Nie für Agenten",
 };

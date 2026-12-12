@@ -75,9 +75,10 @@ as a link). The app then needs neither the Tailscale app nor a VPN.
   forget, only a loopback answer, host names, one shared start, a bounded wait, the background stop after a send),
   `ConnectionRulesTest` (every case of `web/connection.cases.json`, the send keys).
 
-## Protected accounts (server setup)
+## Connectors that ask you (server setup)
 
-Protected accounts (Gmail, Calendar or Microsoft 365 whose sign-in lives only on the phone) sign in with OAuth and PKCE
+Google and Microsoft connectors at the level "Asks you" (Gmail, Calendar or Microsoft 365 whose sign-in lives only on
+the phone; Settings › Protected › Connectors that ask you; code name protected accounts) sign in with OAuth and PKCE
 in the default browser. Android has fixed redirect schemes, so `GET /api/vault?platform=android` gives the app its own:
 
 - Microsoft: `msauth.<package>://auth` (`TASKDESK_ANDROID_PACKAGE`, default `dev.taskdesk.mobile`, or

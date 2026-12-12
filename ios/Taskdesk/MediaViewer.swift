@@ -49,7 +49,10 @@ enum MediaCache {
     static func image(_ path: String, api: API) async -> UIImage? {
         if let img = cached(path) { return img }
         guard let r = api.mediaRequest(path), let data = try? await api.data(r) else { return nil }
-        guard let img = await Task.detached(priority: .userInitiated, operation: { decode(data) }).value else { return nil }
+        let signpost = Perf.begin("image decode")
+        let decoded = await Task.detached(priority: .userInitiated, operation: { decode(data) }).value
+        Perf.end("image decode", signpost)
+        guard let img = decoded else { return nil }
         keep(img, path)
         return img
     }
