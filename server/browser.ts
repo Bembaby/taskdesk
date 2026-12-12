@@ -2696,8 +2696,8 @@ export async function startBrowsers() {
             cdp,
             dir: path.join(BROWSER_DIR, 'downloads', name),
             taskOf: (id) => tabTask(name, id).task ?? callingTask.get(name) ?? undefined,
-            onChange: (list) => {
-              downloading.set(name, list.filter((d) => d.state === 'progress' && d.tab).map((d) => d.tab!));
+            onChange: (list, busyFrames) => {
+              downloading.set(name, busyFrames);
               p.view.setDownloads(list);
             },
           }),
