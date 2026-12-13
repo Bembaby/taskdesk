@@ -1,5 +1,6 @@
 // The Telegram adapter against a fake Bot API: connecting a bot, linking an account with a one-time code, the
 // allowlist, Disconnect; plus the text rules of the shared chat core (channels.ts) that Telegram leans on.
+import './testkeychain.ts'; // first: this test keeps its keys in its own files, never in the Keychain (#1883)
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { until } from './testuntil.ts';

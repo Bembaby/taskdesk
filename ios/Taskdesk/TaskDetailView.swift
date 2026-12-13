@@ -775,7 +775,7 @@ struct TaskChat: View {
     /// The small Archive under a plain reply: quiet, not a card.
     private var replyArchiveRow: some View {
         Button { archive() } label: {
-            Label(ArchiveWord.shown(task?.archiveLabel ?? "Archive"), systemImage: "archivebox").font(.footnote.weight(.medium))
+            Label(ArchiveWord.shown(task?.archiveLabel ?? "Archive"), systemImage: "archivebox").font(.footnote.weight(.medium)) // i18n-ignore: the English key; ArchiveWord.shown translates it
                 .padding(.horizontal, 12).frame(height: 30)
                 .overlay(Capsule().strokeBorder(Palette.line, lineWidth: 1))
                 .foregroundStyle(Palette.inkMuted)
@@ -864,7 +864,7 @@ struct TaskChat: View {
         } else if let p = dockProposal {
             SuggestBar(event: p) { i in pickProposal(p, i) }
         } else if let d = dockDone {
-            DockDoneCard(event: d, canArchive: own && task?.status != "archived", archiveLabel: task?.archiveLabel ?? "Archive", note: hasNote,
+            DockDoneCard(event: d, canArchive: own && task?.status != "archived", archiveLabel: task?.archiveLabel ?? "Archive", note: hasNote, // i18n-ignore: the English key; DockDoneCard shows it through ArchiveWord.shown
                          archive: { archive() }, next: { i in pickNext(i, d) }, nextMany: { idx in pickNextMany(idx, d) },
                          tick: { i, done in tickTodo(i, done) }, explain: { i in explain(d.id, i) },
                          remind: own ? { i in remindFrom(["step": i], at: d.nextSteps?[safe: i]?.at) } : nil)
@@ -1367,7 +1367,7 @@ struct TaskChat: View {
         close()
     }
 
-    /// A next step of the done card: "here" goes on in this task; "new" archives it, starts the new task and goes back to the list.
+    /// A next step of the done card: "here" goes on in this task; "new" starts a new task and leaves this one open.
     private func pickNext(_ i: Int, _ done: ChatEvent) {
         guard let steps = done.nextSteps, i < steps.count else { return }
         let s = steps[i]
@@ -1382,7 +1382,7 @@ struct TaskChat: View {
         repliedCards.insert(done.id)
         Haptics.decide()
         Task {
-            if await st.run(id, "next", body: body, patch: s.kind == "new" ? .archive : .reply("continue")) {
+            if await st.run(id, "next", body: body, patch: s.kind == "new" ? TaskPatch() : .reply("continue")) {
                 if body["note"] != nil { files.clear() }
             } else {
                 Haptics.error()
@@ -1391,11 +1391,11 @@ struct TaskChat: View {
             }
             await load()
         }
-        if next != nil { decided(s.kind == "new" ? tr("Started as a new task") : tr("Sent")) } else if s.kind == "new" { close() }
+        if next != nil { decided(s.kind == "new" ? tr("Started as a new task") : tr("Sent")) }
     }
 
     /// Several next steps at once: the "here" ones go on in this task as one message; each "new" one starts its own task.
-    /// The Mac archives this task only when every pick was a new task: then the app goes back to the list.
+    /// This task stays open, also when every pick was a new task.
     private func pickNextMany(_ idx: [Int], _ done: ChatEvent) {
         guard let steps = done.nextSteps else { return }
         let picks = idx.filter { $0 >= 0 && $0 < steps.count }
@@ -1409,7 +1409,7 @@ struct TaskChat: View {
         repliedCards.insert(done.id)
         Haptics.decide()
         Task {
-            if await st.run(id, "next", body: body, patch: allNew ? .archive : .reply("continue")) {
+            if await st.run(id, "next", body: body, patch: allNew ? TaskPatch() : .reply("continue")) {
                 if body["note"] != nil { files.clear() }
             } else {
                 Haptics.error()
@@ -1418,7 +1418,7 @@ struct TaskChat: View {
             }
             await load()
         }
-        if next != nil { decided(tr("Sent")) } else if allNew { close() }
+        if next != nil { decided(allNew ? tr("Started as a new task") : tr("Sent")) }
     }
 
     /// Ticks or unticks a to-do of the done card. Archive shows only when none is open.

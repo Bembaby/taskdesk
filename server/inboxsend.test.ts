@@ -144,6 +144,31 @@ test('a restart: a waiting send goes out after it; one in the middle of sending 
   assert.equal(t4.draft?.text, 'Was sending.');
 });
 
+test('cancel preserves a newer draft and restore refuses the superseded reply', async () => {
+  const id = await thread('new-draft');
+  const key = 'cancel-new-draft';
+  await out.createSend(null, { key, kind: 'reply', thread: id, body: { text: 'Earlier reply' }, sendAt: now + 60_000 });
+  inbox.updateThread(null, id, { draft: 'Newer reply' }, 'person');
+  const cancelled = await out.cancelSend(null, key);
+  assert.equal(cancelled.body.text, 'Earlier reply');
+  assert.equal(inbox.findThread(null, id)?.draft?.text, 'Newer reply');
+  await assert.rejects(out.restoreSend(null, key), /changed the text/);
+});
+
+test('cancel puts back a pending snooze without overwriting a newer one', async () => {
+  for (const changed of [false, true]) {
+    const id = await thread(`snooze-${changed}`);
+    const key = `cancel-snooze-${changed}`;
+    const until = now + 3600_000;
+    inbox.updateThread(null, id, { snoozeUntil: until }, 'person');
+    await out.createSend(null, { key, kind: 'reply', thread: id, body: { text: 'Later' }, sendAt: now + 60_000 });
+    assert.equal(inbox.findThread(null, id)?.snoozeUntil, undefined);
+    if (changed) inbox.updateThread(null, id, { snoozeUntil: until + 1000 }, 'person');
+    await out.cancelSend(null, key);
+    assert.equal(inbox.findThread(null, id)?.snoozeUntil, changed ? until + 1000 : until);
+  }
+});
+
 test('send later: persisted, the thread goes to Done with "Scheduled", out at its time; cancel is undone by restore', async () => {
   const id = await thread('t5');
   const at = Date.UTC(2026, 11, 10, 7, 0); // tomorrow 8:00 in Berlin
@@ -321,4 +346,48 @@ test('a send that hangs: unsure after the timeout, never sent again, and the oth
   hang = null;
   hangThread = '';
   release?.();
+});
+
+test('a rejected send cannot go out when the outbox becomes writable again', async () => {
+  const key = 'write-failure';
+  const input = { key, kind: 'reply', thread: await thread('write-failure'), body: { text: 'Wait for my retry.' }, sendAt: now + 60_000 };
+  const before = sent.length;
+  // Block the atomic write without changing permissions (also works when running as root).
+  const tmp = path.join(dir, 'data', `inbox-out.json.${process.pid}.tmp`);
+  fs.mkdirSync(tmp);
+  try {
+    assert.equal((await api('POST', '/api/inbox/outbox', input)).status, 400);
+  } finally {
+    fs.rmdirSync(tmp);
+  }
+  // Another successful write must not persist the rejected send either.
+  out.setUndoSeconds(null, 10);
+  now += 60_000;
+  await out.tickOut(null);
+  assert.equal(sent.length, before);
+  out.resetOutboxCache();
+  assert.ok(!out.readOut(null).items.some((i) => i.id === key));
+  const retry = await out.createSend(null, { ...input, sendAt: now + 60_000 });
+  assert.equal(retry.created, true);
+  now += 60_000;
+  await out.tickOut(null);
+  assert.equal(sent.length, before + 1);
+});
+
+test('a failed restore leaves a cancelled send cancelled', async () => {
+  const key = 'restore-failure';
+  await out.createSend(null, { key, kind: 'reply', thread: await thread('restore-failure'), body: { text: 'Stay cancelled.' }, sendAt: now + 60_000 });
+  await out.cancelSend(null, key);
+  const tmp = path.join(dir, 'data', `inbox-out.json.${process.pid}.tmp`);
+  fs.mkdirSync(tmp);
+  try {
+    await assert.rejects(out.restoreSend(null, key), { code: 'EISDIR' });
+  } finally {
+    fs.rmdirSync(tmp);
+  }
+  const before = sent.length;
+  now += 60_000;
+  await out.tickOut(null);
+  assert.equal(sent.length, before);
+  assert.equal(out.readOut(null).items.find((i) => i.id === key)?.state, 'cancelled');
 });

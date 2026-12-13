@@ -318,7 +318,7 @@ export const DE_CHAT: Record<string, string> = {
   'More: {list}': 'Mehr: {list}',
   'Mark as open': 'Als offen markieren',
   'Mark as done': 'Als erledigt markieren',
-  'Archives this task and starts a new task in the same folder': 'Archiviert diese Aufgabe und startet eine neue im selben Ordner',
+  'Starts a new task in the same folder; this one stays open': 'Startet eine neue Aufgabe im selben Ordner; diese bleibt offen',
   'The agent goes on with this here': 'Der Agent macht hier damit weiter',
   '{action}; the open to-dos stay in To-dos · E': '{action}; die offenen To-dos bleiben in To-dos · E',
 

@@ -15,6 +15,8 @@ const data = path.join(dir, 'data');
 const log = path.join(dir, 'log');
 const work = path.join(dir, 'work');
 for (const d of [data, log, work]) fs.mkdirSync(d);
+// Keys exported in the shell that runs the tests would go along as the session's secrets (runas.ts SECRET_KEYS).
+for (const k of ['GH_TOKEN', 'ANTHROPIC_API_KEY', 'CODEX_API_KEY']) delete process.env[k];
 process.env.TASKDESK_DATA = data;
 process.env.HOME = dir; // the service user's ~/.claude (old sessions)
 process.env.TASKDESK_PEOPLE_HOME = log;
@@ -104,8 +106,13 @@ const settings = await import('./settings.ts');
 const places = await import('./places.ts');
 const { agentCtx, callApi, ownerName, taskdeskTools } = await import('./tools.ts');
 
-// Removed at exit: the store may still write its files after the last test.
-process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }));
+// Removed at exit: the store may still write its files after the last test. A turn's fake CLI can still be writing then
+// (seen on a Mac), and a temp folder left behind must not fail the file.
+process.on('exit', () => {
+  try {
+    fs.rmSync(dir, { recursive: true, force: true });
+  } catch {}
+});
 
 const ownTask = (owner: string) => store.createTask({ prompt: 'p', cwd: work, model: 'opus', owner, createdBy: { kind: 'person', person: owner } });
 
@@ -882,5 +889,22 @@ test('a workflow state file still in ~/.claude/workflow-state keeps being used; 
     assert.equal(statePathOf(t, 'j1'), `~/.claude/workflow-state/${t.id}-j1.md`);
   } finally {
     fs.rmSync(legacy, { force: true });
+  }
+});
+
+test('resumeLimited skips tasks on the person\'s computer when moving to a provider that runs only here (#1551)', async () => {
+  const { resumeLimited } = await import('./runner.ts');
+  fs.writeFileSync(path.join(data, 'providers.json'), JSON.stringify([
+    { id: 'codex-lim', kind: 'codex', name: 'OpenAI Codex', models: ['default'] },
+  ]));
+  const away = store.createTask({ prompt: 'p', cwd: work, model: 'opus', place: 'my-mac', owner: 'sam', createdBy: { kind: 'person', person: 'sam' } });
+  store.updateTask(away.id, { status: 'input', pending: 'limit' });
+  try {
+    assert.equal(resumeLimited({ provider: 'codex-lim', model: 'default' }, true), 0);
+    assert.equal(store.getTask(away.id)!.provider, undefined);
+    assert.equal(store.getTask(away.id)!.pending, 'limit');
+  } finally {
+    store.deleteTask(away.id);
+    fs.rmSync(path.join(data, 'providers.json'), { force: true });
   }
 });

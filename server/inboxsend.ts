@@ -59,7 +59,6 @@ export function readOut(person: string | null): OutData {
 /** Written and flushed before anything goes out: the state on disk is never behind a send. */
 function save(person: string | null, data: OutData) {
   data.items = pruneItems(data.items, clock());
-  cache.set(person ?? '', data);
   const file = fileOf(person);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
@@ -71,6 +70,7 @@ function save(person: string | null, data: OutData) {
     fs.closeSync(fd);
   }
   fs.renameSync(tmp, file);
+  cache.set(person ?? '', data);
   broadcast({ type: 'inbox', person });
 }
 
@@ -175,8 +175,8 @@ export async function createSend(person: string | null, input: Record<string, un
     // right away (Done), as after a send, so Send feels instant like Archive. Cancel or failure puts both back.
     item.before = { state: thread.state, unread: thread.unread, snoozeUntil: thread.snoozeUntil ?? null, draft: thread.draft?.text ?? null };
   }
-  data.items.push(item);
-  save(person, data);
+  // Only publish a waiting send after the write succeeds. The clock reads this same cache.
+  save(person, { ...data, items: [...data.items, item] });
   if (thread) holdThread(person, item, thread);
   // Undo window off: start the send now in the background so Send returns at once (the toast tracks it).
   if (sendAt <= now) void fire(person, item.id).catch((e: Error) => console.error(`[inbox-out] ${item.id}: ${e.message}`));
@@ -208,13 +208,13 @@ async function giveBack(person: string | null, item: OutItem, error?: string) {
   const t = findThread(person, item.thread);
   if (!t) return;
   const fields: Record<string, unknown> = {};
-  // A failed send: a newer draft (the person's or an agent's, written while it waited) stays; the failed text is in the
-  // outbox's failed list.
-  const newer = !!error && !!t.draft && t.draft.state === 'ready' && t.draft.text !== item.body.text;
+  // A newer draft stays on failure or cancellation. Restore checks it before requeueing the old text.
+  const newer = t.draft?.state === 'ready' && t.draft.text !== item.body.text;
   if (item.body.mode !== 'forward' && item.body.text?.trim() && t.draft?.state !== 'sending' && !newer) fields.draft = item.body.text;
   if (item.body.mode !== 'forward' && t.state === 'done' && !error) {
     fields.state = item.before?.state && item.before.state !== 'done' ? item.before.state : 'needs';
-    if (item.before?.snoozeUntil) fields.snoozeUntil = item.before.snoozeUntil;
+    const until = item.before?.snoozeUntil;
+    if (!t.snoozeUntil && until && until > clock()) fields.snoozeUntil = until;
   }
   if (error) Object.assign(fields, { state: 'needs', unread: true, snoozeUntil: null });
   if (!Object.keys(fields).length) return;
@@ -255,13 +255,11 @@ export async function restoreSend(person: string | null, id: string): Promise<Ou
   const t0 = item.thread ? findThread(person, item.thread) : undefined;
   if (t0 && item.body.mode !== 'forward' && t0.draft && t0.draft.state !== 'sending' && t0.draft.text !== item.body.text) throw new Error('You changed the text since: send it again from the compose.');
   const now = clock();
-  item.state = 'waiting';
-  item.cancelledAt = undefined;
-  item.sendAt = Math.max(item.sendAt, now);
-  save(person, data);
-  const t = item.thread ? findThread(person, item.thread) : undefined;
-  if (t) holdThread(person, item, t);
-  return item;
+  // Keep the cached cancellation intact if restoring it fails.
+  const restored: OutItem = { ...item, state: 'waiting', cancelledAt: undefined, sendAt: Math.max(item.sendAt, now) };
+  save(person, { ...data, items: data.items.map((i) => (i === item ? restored : i)) });
+  if (t0) holdThread(person, restored, t0);
+  return restored;
 }
 
 const firing = new Set<string>();

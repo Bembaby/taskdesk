@@ -294,15 +294,39 @@ let saved: Saved | null = null;
 
 function load(): Saved {
   if (saved) return saved;
+  // Only a missing file is a first start. Any other read error (EACCES, EIO, EMFILE, a lock on Windows) may pass:
+  // throw and keep nothing in memory, so the next call reads the file again, as issues.ts does. A file that reads but
+  // is not JSON, or not an object, stays next to it: the next save would otherwise write over every person's vaults,
+  // pairing and open requests.
+  let text: string | null = null;
   try {
-    const v = JSON.parse(fs.readFileSync(FILE, 'utf8')) as Saved;
-    saved = { people: v.people ?? {}, grants: Array.isArray(v.grants) ? v.grants : [] };
-    // "Add this Mac" waited for the iPhone until 28.11.2026; the pairing does it now, so a waiting key is gone.
-    for (const c of Object.values(saved.people)) delete (c as { macPending?: unknown }).macPending;
-    for (const c of Object.values(saved.people)) migrateComputers(c);
-  } catch {
-    saved = { people: {}, grants: [] };
+    text = fs.readFileSync(FILE, 'utf8');
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code !== 'ENOENT') throw new Error(`site-logins.json could not be read (${code ?? (e as Error).name}); nothing was changed, the next call tries again`);
   }
+  let v: unknown = null;
+  let why = '';
+  if (text !== null) {
+    try {
+      v = JSON.parse(text);
+      if (!v || typeof v !== 'object' || Array.isArray(v)) why = 'is not an object';
+    } catch (e) {
+      // The kind only: a parse error's message quotes the file, and the file holds sealed tokens.
+      why = (e as Error).name;
+    }
+  }
+  if (why) {
+    const aside = `${FILE}.broken-${Date.now()}`;
+    fs.renameSync(FILE, aside);
+    console.error(`[site-logins] site-logins.json did not read (${why}); kept as ${path.basename(aside)}`);
+    v = null;
+  }
+  const s = (v ?? {}) as Partial<Saved>;
+  saved = { people: s.people ?? {}, grants: Array.isArray(s.grants) ? s.grants : [] };
+  // "Add this Mac" waited for the iPhone until 28.11.2026; the pairing does it now, so a waiting key is gone.
+  for (const c of Object.values(saved.people)) delete (c as { macPending?: unknown }).macPending;
+  for (const c of Object.values(saved.people)) migrateComputers(c);
   // A restart forgets every secret: what was approved is over. An open request holds none (task, reason, sites and
   // item titles only), so it stays open until the person decides; one whose approval was being fetched (the opened
   // tokens were in memory only) is open again and needs a new approval.
@@ -580,9 +604,11 @@ export function putVault(person: string, input: { /** Taskdesk's own vaults (pws
   const slug = input.slug !== undefined && input.manager === 'taskdesk' ? input.slug : slugOf(name);
   if (!SLUG.test(slug)) throw new Error('Bad vault name.');
   const c = cfgOf(person);
+  const had = c.vaults.find((x) => x.slug === slug);
+  // Another vault whose name gives the same id (every name in Cyrillic, Japanese, … gives "vault"): never replace it.
+  if (had && had.manager !== 'taskdesk' && input.manager !== 'taskdesk' && had.name.toLowerCase() !== name.toLowerCase()) throw new Error(`"${had.name}" is set up already with the same id as "${name}" (${slug}). Rename one of them in your password manager, or remove "${had.name}" first (POST /api/site-logins/remove).`);
   // Set up again by the person: no longer removed.
   if (c.removed?.[slug] !== undefined) delete c.removed[slug];
-  const had = c.vaults.find((x) => x.slug === slug);
   if (had && had.tier !== tier) throw new Error(`${had.name} is ${had.tier === 'free' ? 'free' : 'on request'} now. To change its tier, remove it first (POST /api/site-logins/remove), then set it up again.`);
   if (input.manager !== undefined && !isManagerId(input.manager)) throw new Error('Unknown password manager.');
   let manager: ManagerId = (input.manager as ManagerId | undefined) ?? 'onepassword';
@@ -867,7 +893,15 @@ export function sweep(now = Date.now()) {
   if (changed) save();
 }
 // Secrets go at their end even when nothing else happens.
-setInterval(() => sweep(), 30_000).unref();
+// A file that cannot be read makes load() throw; a timer must not take the service down with it.
+export function sweepTick() {
+  try {
+    sweep();
+  } catch (e) {
+    console.error(`[site-logins] sweep skipped: ${(e as Error).message}`);
+  }
+}
+setInterval(sweepTick, 30_000).unref();
 
 /** The task's active approval for this site that holds this item's secrets (or any item of the site). */
 export function activeFor(taskId: string, site: string, key?: string): LoginGrant | undefined {

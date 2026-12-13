@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import readline from 'node:readline';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import { can, capsOf, foreignSession, unsupported, type Engine } from './engines.ts';
 import { execFileSync } from 'node:child_process';
 import { query, tool, createSdkMcpServer, forkSession, getSessionMessages, type McpServerConfig, type Options, type SDKMessage, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
@@ -48,7 +49,7 @@ import { ownerName, taskdeskTools } from './tools.ts';
 import { toolCallsOf } from './toolcalls.ts';
 import { PER_SESSION, personAllServers, personNamedServers, personSessionMcp, pickServers, sessionServers, type McpPick } from './mcp.ts';
 import { proxyServer } from './mcpproxy.ts';
-import { cardTexts, echoesCard } from './cardecho.ts';
+import { repeatsAfterCard } from './cardecho.ts';
 import { computerCua, computerPlatform, execOnMac, liveComputerPlatform, macAwayFor, macGraceMs, macCanSpawn, macConnected, macStatus, onMacReady, spawnOnMac } from './macchannel.ts';
 import { CUA_CONNECTORS, CUA_OFF_TOOLS, CUA_SERVER_NAMES, localCuaReady } from './computercua.ts';
 import { cuaPermissions } from './macperms.ts';
@@ -135,6 +136,8 @@ type TurnOutcome = {
   lastText: string;
   /** Texts this turn already said that a later message must not repeat (a done card held back by questionOnlyDone). */
   said?: string[];
+  /** The agent's chat texts of this turn: after a card, a text that only repeats one of them stays out (#1491). */
+  texts?: string[];
   error: string | null;
   aborted: boolean;
   /** Codex reported a 401 (signed out) in its event stream: its stderr then holds only transport errors. */
@@ -254,6 +257,7 @@ export function crashRetryDelay(error: string | undefined, tries: number, max = 
   return null;
 }
 const crashTries = new Map<string, number>();
+const crashTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 /** A provider other than Claude's own login (a custom Anthropic-compatible endpoint, OpenRouter, …) refused the key.
  *  Claude Code prints it as its last text ("Failed to authenticate. API Error: 401 API key is invalid, expired, or
@@ -1276,6 +1280,7 @@ async function deliver(task: Task, ev: ChatEvent, text: string, agentText: strin
         if ((by === 'person' || askId) && !command) note = markAnswered(taskId, askId, who, by === 'person' ? text : null, ev.id);
         if (!openAsks(taskId).length) run.outcome.ask = null;
         run.outcome.done = null;
+        run.outcome.texts = [];
         updateTask(taskId, { ...(by === 'person' ? { autoTurns: 0 } : {}), lastMode: mode, ...(waitsWhileRun(taskId, by) ? {} : { status: mode === 'continue' ? 'working' : 'input', pending: mode === 'continue' ? null : 'reply' }) });
       }
       // Multiplayer: files attached to a reply are copied to the owner, as at the start of a turn.
@@ -1624,7 +1629,7 @@ async function runTurn(task0: Task, text: string, mode: Mode, by: UserBy, askId?
       if (no) throw new Error(no);
     }
     // Claude Code providers with an address on the internet run on other places too (portableSession).
-    const elsewhere = isRemote(place) || isMacPlace(place) ? elsewhereProblem(provider, place.name, isServer() ? hubName() : 'This Mac', isRemote(place)) : null;
+    const elsewhere = isRemote(place) || isMacPlace(place) ? elsewhereProblem(provider, place.name, hubName(), isRemote(place)) : null;
     if (elsewhere) throw new Error(elsewhere);
     const engine = engineOf(provider);
     // Engines that read new messages only between turns got this one whole: it is no longer queued.
@@ -2618,7 +2623,7 @@ async function runLoopTurn(task: Task, run: Run, provider: Provider, message: st
       signal: run.abort.signal,
       // The checks Claude Code runs before a tool call: the person's and the project's PreToolUse hooks, the Bot's level,
       // and on a server the heavy-job slots (loophooks.ts).
-      guard: loopGuard({ cwd: task.cwd, env, sessionId, botLevel: env.TASKDESK_BOT_LEVEL, signal: run.abort.signal, rewrite: heavyOn() ? (tool, input) => (tool === 'Bash' ? heavyInput(input) : null) : undefined }),
+      guard: loopGuard({ cwd: task.cwd, env, sessionId, botLevel: env.TASKDESK_BOT_LEVEL, signal: run.abort.signal, rewrite: heavyOn() ? (tool, input) => (tool === 'Bash' ? heavyInput(input, undefined, undefined, task.cwd) : null) : undefined }),
       contextWindow: window,
       onText: (text) => addEvent(task.id, { kind: 'assistant', text }),
       onTool: (id, display, input, result) => {
@@ -2711,9 +2716,10 @@ function handleCodexEvent(taskId: string, provider: Provider, e: ThreadEvent, ou
       // Codex sometimes sends the same message twice in one turn (two items, same text): show it once. After ask_user
       // or report_done it often says the card again (its question, the done summary in other words): the card shows
       // that already (cardecho.ts). A message with new content after a card still shows.
-      if (done && item.text.trim() && item.text.trim() !== outcome.lastText.trim() && !echoesCard(item.text, [...cardTexts(outcome.ask, outcome.done), ...(outcome.said ?? [])])) {
+      if (done && item.text.trim() && item.text.trim() !== outcome.lastText.trim() && !repeatsAfterCard(item.text, { ...outcome, earlier: outcome.texts })) {
         addEvent(taskId, { kind: 'assistant', text: item.text });
         outcome.lastText = item.text;
+        outcome.texts = [...(outcome.texts ?? []), item.text];
       }
       return;
     case 'command_execution':
@@ -2911,8 +2917,9 @@ async function computerAcp(task: Task, place: Place, flavor: AcpFlavor, provider
 function acpUpdates(task: Task, names: string[], toolEvents: Map<string, string>, outcome?: TurnOutcome) {
   return new Updates({
     text: (text) => {
-      if (outcome && echoesCard(text, [...cardTexts(outcome.ask, outcome.done), ...(outcome.said ?? [])])) return;
+      if (outcome && repeatsAfterCard(text, { ...outcome, earlier: outcome.texts })) return;
       addEvent(task.id, { kind: 'assistant', text });
+      if (outcome) outcome.texts = [...(outcome.texts ?? []), text];
     },
     tool: (id, ev) => {
       const known = toolEvents.get(id);
@@ -3497,12 +3504,13 @@ function handleMessage(taskId: string, m: SDKMessage, run: Run, toolEvents: Map<
       if (block.type === 'text' && block.text.trim()) {
         broadcast({ type: 'delta-clear', taskId });
         // After a card of this turn (ask_user, report_done, or a done card held back by questionOnlyDone) the agent
-        // often says it again: the same text as its last message, or the card's text (cardecho.ts). The chat shows
-        // that already (#1181). A message with new content after a card still shows.
-        const said = [...cardTexts(outcome.ask, outcome.done), ...(outcome.said ?? [])];
-        if (said.length && (block.text.trim() === outcome.lastText.trim() || echoesCard(block.text, said))) continue;
+        // often says it again: the same text as its last message, the card's text (#1181), or the answer it wrote
+        // before the card in other words, because Claude Code asks for visible text after the last tool call (#1491).
+        // The chat shows that already (cardecho.ts). A message with new content after a card still shows.
+        if (repeatsAfterCard(block.text, { ...outcome, earlier: outcome.texts })) continue;
         addEvent(taskId, { kind: 'assistant', text: block.text });
         outcome.lastText = block.text;
+        outcome.texts = [...(outcome.texts ?? []), block.text];
       } else if (block.type === 'tool_use') {
         if (block.name.startsWith('mcp__taskdesk__')) continue;
         const input = (block.input ?? {}) as Record<string, unknown>;
@@ -3898,11 +3906,15 @@ async function settleTurn(taskId: string, run: Run) {
       const why = lost ? `The ${engine} session of this task is gone; Taskdesk starts a new one with the conversation so far.` : outcome.error.replace(/\.?$/, '.');
       addEvent(taskId, { kind: 'status', text: `${why} Trying again in ${secs} s (${tries}/${CRASH_RETRIES}).` });
       updateTask(taskId, { status: 'working', pending: null });
-      setTimeout(() => {
+      clearTimeout(crashTimers.get(taskId));
+      const timer = setTimeout(() => {
+        crashTimers.delete(taskId);
         const t = getTask(taskId);
         if (!t || t.status === 'archived' || running.has(taskId) || t.status !== 'working') return;
         void send(taskId, lost ? 'Continue where you stopped.' : `The ${engine} process stopped unexpectedly. Check where you stopped and continue.`, 'continue', 'system');
-      }, secs * 1000).unref();
+      }, secs * 1000);
+      timer.unref();
+      crashTimers.set(taskId, timer);
       return;
     }
     crashTries.delete(taskId);
@@ -4484,9 +4496,22 @@ export function stop(taskId: string, by?: ActBy) {
   // A voice message still transcribing (#1301): its transcription ends now (the engine stops, as with Cancel), and
   // `send` hands it to no session (stoppedSince); the bubble says Stopped and offers Transcribe again.
   for (const e of getEvents(taskId)) if (e.kind === 'user' && e.voice?.state === 'pending') cancelVoice(e.voice.id, STOPPED);
+  const retry = crashTimers.get(taskId);
+  if (retry) {
+    clearTimeout(retry);
+    crashTimers.delete(taskId);
+  }
+  crashTries.delete(taskId);
   judging.get(taskId)?.abort();
   const run = running.get(taskId);
-  if (!run) return;
+  if (!run) {
+    // Also stop a task waiting on a crash-retry countdown or a disconnected Mac (no active run).
+    if (!judging.has(taskId) && getTask(taskId)?.status === 'working') {
+      stoppedRow(taskId);
+      updateTask(taskId, { status: 'input', pending: 'stopped', macWait: null });
+    }
+    return;
+  }
   run.inbox.settle();
   run.inbox.unread.clear();
   run.inbox.late.length = 0;
@@ -5417,6 +5442,13 @@ export function resumeLimited(to: { provider: string; model: string }, move = fa
     if (auto && isMultiplayer() && t.owner && (t.provider || 'claude') === p.id && p.kind === 'claude' && !accountReadyFor(t.owner)) continue;
     const same = (t.provider || 'claude') === p.id;
     if (!same && !move) continue;
+    // Only to a provider the task can run on: not one its place or incognito cannot use (#1551).
+    if (!same && t.incognito && (unsupported(engineOf(p), 'incognito', p.name) ?? incognitoEngineProblem(engineOf(p), p.name))) continue;
+    if (isMultiplayer() && !can(engineOf(p), 'sharedServer')) continue;
+    if (t.place && t.place !== 'mac') {
+      const place = getPlace(t.place, t.owner);
+      if (elsewhereProblem(p, place.name, '', isRemote(place))) continue;
+    }
     // Off a subscription because of the limit: back to it later (returnFromLimit).
     const from = same ? null : backOf(t, getProvider(t.provider), p);
     // An automatic task on OpenRouter gets the open model of its tier (openmodels.ts): simple work the cheap one.
@@ -5541,12 +5573,13 @@ export function tick() {
     if (!due.length) continue;
     // Busy, or stopped on something only the person can fix (limit, error, stop, a reminder): skip this run, plan the
     // next one. A question card does not stop it: the run goes on in the background and the card stays (waitsWhileRun).
-    const free = freeForRun(t) && !gating.has(t.id);
+    const checkingGate = gating.has(t.id);
+    const free = freeForRun(t) && !checkingGate;
     // One run at a time: the first due job runs now. Other jobs due at the same time wait for the next free tick
-    // (up to 2 h) while this task's own scheduled run is going; busy for another reason, they are skipped.
+    // (up to 2 h) while this task's gate or scheduled run is going; busy for another reason, they are skipped.
     const job = due[0];
     const lastRun = job.lastRunAt ?? undefined;
-    const waits = (j: (typeof jobs)[number]) => (free ? j.id !== job.id : scheduledRuns.has(t.id)) && now - j.nextRunAt < 2 * 3_600_000;
+    const waits = (j: (typeof jobs)[number]) => (free ? j.id !== job.id : checkingGate || scheduledRuns.has(t.id)) && now - j.nextRunAt < 2 * 3_600_000;
     const next = jobs.map((j) => (j.nextRunAt <= now && !j.paused && !waits(j) ? { ...j, nextRunAt: nextCron(j.cron, Math.max(now, now + MIN_GAP - 60_000), jobZone(t, j)) ?? now + 3_600_000, lastRunAt: free && !j.gate ? now : j.lastRunAt } : j));
     updateTask(t.id, { workflow: { jobs: next } });
     if (!free) continue;
@@ -5597,30 +5630,34 @@ function quietNight(t: Task, job: WorkflowJob, lastRun: number | undefined, now:
  *  card does not stop it: the run goes on in the background and the card stays (waitsWhileRun). */
 const freeForRun = (t: Task) => !running.has(t.id) && !t.busy && !t.remindAt && (t.pending === null || t.pending === 'reply' || t.pending === 'done' || t.pending === 'ask');
 
-async function gated(t: Task, job: WorkflowJob) {
+export async function gated(t: Task, job: WorkflowJob, check = runGate, launch = startRun) {
   const owner = isMultiplayer() && t.owner ? (getPerson(t.owner) ?? null) : null;
   if (isMultiplayer() && !owner) return;
-  const result = await runGate(job.gate!, t.cwd, owner, t.id, undefined, job.id);
+  const result = await check(job.gate!, t.cwd, owner, t.id, undefined, job.id);
+  const now = getTask(t.id);
+  const current = now?.workflow?.jobs.find((j) => j.id === job.id);
+  // A pause, deletion or schedule edit can land while the old gate is still running.
+  if (!now || !current || current.paused || current.cron !== job.cron || current.tz !== job.tz ||
+    current.gate !== job.gate || current.prompt !== job.prompt || current.fresh !== job.fresh ||
+    current.model !== job.model || !isDeepStrictEqual(current.connectors, job.connectors)) return;
   const d = gateDecision(result);
   // Care (care.ts): a gate that errors or times out is a failure (the run still starts with a note).
   const gf = gateFailure(result);
   if (gf) careFailure(t, { kind: gf, job: job.id, cron: job.cron, text: `${gf === 'gate-timeout' ? 'The gate did not finish in time' : `The gate exited with ${result.code}`}: ${(result.err || result.out).trim().slice(-800) || '(no output)'}` });
   bumpTally(t.id, job.id, 'checks');
-  const now = getTask(t.id);
-  if (!now?.workflow) return;
   const at = Date.now();
   const patchJob = (p: Partial<WorkflowJob>) => {
     const cur = getTask(t.id)?.workflow;
     if (cur) updateTask(t.id, { workflow: { jobs: cur.jobs.map((j) => (j.id === job.id ? { ...j, ...p } : j)) } });
   };
   if (!d.run) {
-    patchJob({ lastCheckAt: at, skips: (job.skips ?? 0) + 1 });
+    patchJob({ lastCheckAt: at, skips: (current.skips ?? 0) + 1 });
     return;
   }
   // The gate took a while: the person or another turn may have come first.
-  if (!freeForRun(now) || !now.workflow.jobs.some((j) => j.id === job.id)) return;
+  if (!freeForRun(now)) return;
   patchJob({ lastCheckAt: at, lastRunAt: at, skips: 0 });
-  startRun(t.id, job, d.note);
+  launch(t.id, current, d.note);
 }
 
 /** Care (care.ts): records a failure in the task owner's log and queues the immediate repair when it is due. */

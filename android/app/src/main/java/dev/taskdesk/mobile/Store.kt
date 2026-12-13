@@ -1108,7 +1108,8 @@ class Store(app: Application) : AndroidViewModel(app) {
         action(id, "explain", mapOf("cardId" to cardId, "index" to index))
     }
 
-    /** Next steps of the done card: "here" ones go on in this task; each "new" one starts its own task. */
+    /** Next steps of the done card: "here" ones go on in this task; each "new" one starts its own task. This task stays
+     *  open (also when every pick was a new task): Archive stays its own click, as on the web and the iPhone. */
     fun next(card: ChatEvent, indices: List<Int>) {
         val id = openTask.value ?: return
         val steps = card.nextSteps.orEmpty()
@@ -1116,7 +1117,7 @@ class Store(app: Application) : AndroidViewModel(app) {
         if (picks.isEmpty()) return
         val allNew = picks.all { steps[it].kind == "new" }
         val body: Map<String, Any?> = if (picks.size == 1) mapOf("index" to picks[0]) else mapOf("indices" to picks)
-        action(id, "next", body) { decided(id, if (allNew) tr("Started as a new task") else tr("Sent"), leave = allNew) }
+        action(id, "next", body) { decided(id, if (allNew) tr("Started as a new task") else tr("Sent")) }
     }
 
     fun todo(index: Int, done: Boolean) {

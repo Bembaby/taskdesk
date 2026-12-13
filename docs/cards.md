@@ -167,7 +167,7 @@ cannot sign itself; the page opens in a window of its own on the device the pers
 - Head "✓ Done" (iPhone; the web has no head line). Summary clamped to 3 lines with "more".
 - To-dos as a checklist (tick = `todo`). They never block anything.
 - The next steps as one list, like the classic cards: each a full-width row with its description (a step that starts
-  a new task has the tag "New task"), the first one dark (the recommendation), a "?" next to each; with two or more, boxes to tick several
+  a new task has the tag "New task" and leaves this task open: Archive stays its own click), the first one dark (the recommendation), a "?" next to each; with two or more, boxes to tick several
   and "Send n together". **Archive** below (E on the web), dark when there are no next steps; on the web in one foot row with the reminders and links.
 - Remind steps: bell chips. Links: chips.
 - A done card comes only when the work is shipped (Archive is on it): a question answered, a decision to build
