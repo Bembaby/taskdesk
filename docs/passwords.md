@@ -25,17 +25,31 @@ vault's token (`tdv_…`). The level decides where that token is:
 | Level | Where the key is | Agents |
 | --- | --- | --- |
 | Fills at once (`free`) | the service-only store (`tokenstore.ts`), like a free 1Password vault | fill at once |
-| Asks you (`approval`) | only sealed to the person's devices (phone, computer) for `release`, like an on-request vault | after Face ID / Touch ID, for that task and site |
+| Asks you (`approval`) | only sealed to the person's devices (phone, computer) for `release`, like an on-request vault | after the person's approval on a device (Face ID, Touch ID, Windows Hello, the desktop app's confirmation), for that task and site |
 | Never for agents (`never`) | only sealed to the person's devices for `keep` | never; agents can still save new logins into it |
+
+The same sealing keeps a connector's sign-in at "Asks you" (Connectors, `server/connseal.ts`): an item of the person's vault that asks, opened by one of their devices per task (docs/security-model.md).
 
 Each device also gets a `keep` copy of every vault's key (`StoredVault.keep` for the phone, `keepMac` for the
 computer), so it can read all of its person's vaults itself. A vault that asks or never fills needs at least one
 device: the phone app, or this computer set up in Settings › Passwords › Your devices. Linking the two gives each the
 other's vaults (docs/logins.md "Devices").
 
+### Devices
+
+Every computer counts as a device, the same way as the phones: a Mac (its Secure Enclave, Touch ID), a Windows PC and a
+Linux desktop (the desktop app's key: Windows keeps it with its data protection and asks Windows Hello where it is set
+up, else a confirmation; Linux keeps it in the keyring, or a file only that user can read, and asks with a
+confirmation, since Linux has no Touch ID equivalent). A person can set up any number of computers, mixed. Each is set
+up under Settings › Passwords › Your devices (its own row, C), links with the phone through the same pairing, keeps its
+own `keep` copies, approves releases of vaults and of "Asks you" connectors (a request goes to every device, any one
+decides), and is removed on its own: only its copies go, the phone and the other computers keep theirs. docs/logins.md
+"Devices" and "Windows and Linux" have the details and where Windows and Linux are weaker than the Mac.
+
 Free and approval vaults are website-login vaults of `sitelogins.ts` with manager `taskdesk` (`pwmanagers.ts`).
-Because the token is just a token there, `login_fill`, `login_otp`, `login_list`, `card_fill` and both approvals (Face
-ID on the phone, Touch ID on the Mac) work for them unchanged. An approval hands the server the vault's key for the
+Because the token is just a token there, `login_fill`, `login_otp`, `login_list`, `card_fill` and the approvals (Face
+ID on the phone, Touch ID on a Mac, Windows Hello or the desktop app's confirmation on Windows and Linux) work for them
+unchanged. An approval hands the server the vault's key for the
 seconds it reads the approved items, exactly like an on-request 1Password vault.
 
 Moving up (free → approval → never) works on the server: it seals the key to the person's devices and forgets its own copy.

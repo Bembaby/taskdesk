@@ -58,6 +58,14 @@ object Demo {
         /** The people of the demo's Bots (GET /api/people): the Bot sheet shows its People and Owner rows with them. */
         val people = listOf(mapOf("id" to "demo", "name" to "Alice"), mapOf("id" to "td-bob", "name" to "Bob"), mapOf("id" to "td-carol", "name" to "Carol"))
         val workUntil = mutableMapOf<String, Long>()
+        /** The demo person's projects (GET /api/projects): the list groups its chats under them. */
+        val projects = listOf<Obj>(
+            mutableMapOf("id" to "p-launch", "name" to "Launch", "cwd" to S + "web-app", "icon" to "star", "color" to "green",
+                "instructions" to "We launch v2.4 on the 1st. Keep changes small, write tests first and note every user-facing change for the release notes."),
+            mutableMapOf("id" to "p-company", "name" to "Company", "cwd" to S + "admin", "color" to "amber",
+                "instructions" to "Company admin: banks, tax and domains. Ask before you pay or sign anything."),
+        )
+        val taskProjects = mutableMapOf("t3" to "p-launch", "t4" to "p-launch", "t9" to "p-launch", "t10" to "p-launch", "t2" to "p-company", "t12" to "p-company", "t13" to "p-company")
         var bugOffers = true
         /** The account the switcher put first; the Connectors page's one broken key, until it is replaced. */
         var active = "a1"
@@ -259,10 +267,12 @@ object Demo {
         val p = url.split('/').filter { it.isNotEmpty() }
         if (method == "GET") {
             return when {
+                url == "/api/tasks" && "project=" in path -> path.substringAfter("project=").substringBefore('&').let { want -> encode(s.tasks.filter { s.taskProjects[it["id"]] == want }) }
                 url == "/api/tasks" -> encode(s.tasks)
+                url == "/api/projects" -> encode(mapOf("sort" to "folders", "projects" to s.projects, "taskProjects" to s.taskProjects))
                 url == "/api/tasks/archive" -> encode(mapOf("tasks" to s.tasks.filter { it["status"] == "archived" }, "next" to null))
                 url == "/api/me" -> encode(s.me)
-                url == "/api/models" -> encode(listOf(model("claude", "claude-opus-5-5", "Opus 5.5") + ("isDefault" to true), model("claude", "claude-sonnet-5-5", "Sonnet 5.5")))
+                url == "/api/models" -> encode(listOf(model("claude", "claude-opus-5-5", "Opus 5.5") + ("isDefault" to true) + ("options" to OPUS_OPTIONS), model("claude", "claude-sonnet-5-5", "Sonnet 5.5")))
                 url == "/api/todos" -> encode(mapOf("todos" to s.todos, "groups" to s.groups))
                 url == "/api/issues" -> encode(mapOf("issues" to s.issues, "groups" to s.issueGroups, "labels" to s.issueLabels, "people" to listOf(mapOf("id" to "me", "name" to "You")), "me" to "me"))
                 url == "/api/bots" -> encode(listOf(mapOf(
@@ -383,10 +393,11 @@ object Demo {
                 val prompt = (b["prompt"] as? String).orEmpty().ifBlank { (issue?.get("text") as? String) ?: "New task" }
                 // The app picks the id (it opens the task at once); the same id again is the same task.
                 (b["id"] as? String)?.let { want -> s.tasks.firstOrNull { it["id"] == want }?.let { return encode(it) } }
-                val cwd = (b["cwd"] as? String)?.takeIf { it.isNotBlank() && it != "auto" } ?: (S + "api")
+                val cwd = (b["cwd"] as? String)?.takeIf { it.isNotBlank() && it != "auto" } ?: s.projects.firstOrNull { it["id"] == b["projectId"] }?.get("cwd") as? String ?: (S + "api")
                 val t: Obj = mutableMapOf("id" to ((b["id"] as? String) ?: "t${++s.n}"), "title" to prompt.lineSequence().first().take(48), "cwd" to cwd, "incognito" to (b["incognito"] == true),
                     "status" to "working", "busy" to true, "pending" to null, "updatedAt" to now, "now" to mutableMapOf("text" to "Reading the code"))
                 s.tasks.add(0, t)
+                (b["projectId"] as? String)?.takeIf { want -> s.projects.any { it["id"] == want } }?.let { s.taskProjects[t["id"] as String] = it }
                 s.events[t["id"] as String] = mutableListOf(mutableMapOf("id" to "u${s.n}", "at" to now, "kind" to "user", "text" to prompt, "by" to "person", "mode" to "continue"))
                 s.workUntil[t["id"] as String] = now + WORK_MS
                 issue?.putAll(mapOf("assignee" to "agent", "status" to "progress", "agentTask" to t["id"], "updatedAt" to now))
@@ -491,6 +502,7 @@ object Demo {
                 t["pins"] = pins
             }
             "model" -> { t["provider"] = b["provider"]; t["model"] = b["model"] }
+            "traits" -> t["traits"] = (b["traits"] as? Map<*, *>)?.takeIf { it.isNotEmpty() }
             "stop" -> { t.putAll(mapOf("busy" to false, "status" to "input", "pending" to "stopped", "now" to null)); s.workUntil.remove(id) }
             "resume" -> work()
             "start-now" -> { t["placeWait"] = null; work() }
@@ -607,3 +619,12 @@ object Demo {
         else -> JsonPrimitive(v.toString())
     }
 }
+
+/** Opus's options as the server sends them (web/modeloptions.ts claudeOptions): Reasoning, Fast Mode, Ultracode. */
+private val OPUS_OPTIONS = listOf(
+    mapOf("id" to "effort", "label" to "Reasoning", "type" to "select", "native" to "medium", "promptInjectedValues" to listOf("ultrathink"), // i18n-ignore: the server's words
+        "options" to listOf("low" to "Low", "medium" to "Medium", "high" to "High", "xhigh" to "Extra High", "max" to "Max", "ultrathink" to "Ultrathink") // i18n-ignore: the server's words
+            .map { (id, label) -> mapOf("id" to id, "label" to label) + (if (id == "medium") mapOf("isDefault" to true) else emptyMap()) }),
+    mapOf("id" to "fastMode", "label" to "Fast Mode", "type" to "boolean", "description" to "Faster output, uses more of your limits"), // i18n-ignore: the server's words
+    mapOf("id" to "ultracode", "label" to "Ultracode", "type" to "boolean", "description" to "Extra high effort plus multi-agent workflows"), // i18n-ignore: the server's words
+)

@@ -5,6 +5,9 @@ import UserNotifications
 @MainActor
 final class Store: ObservableObject {
     @Published var pairing: Pairing? = Pairing.load()
+    /// The saved servers (Servers.swift), in the order they were added; `pairing` is the current one's. Set only when
+    /// the list changes (pair, switch, remove, a new name), never by a poll.
+    @Published private(set) var servers: [SavedServer] = Servers.all
     /// The Mac's list with the local changes on top (instant UI, Optimistic.swift).
     @Published private(set) var tasks: [TaskItem] = [] { didSet { lists = nil } }
     private var server: [TaskItem] = []
@@ -129,6 +132,10 @@ final class Store: ObservableObject {
     /// The issue tracker (server/issues.ts), loaded with the task list; nil while the server has none (an older
     /// server answers 404 or the phone listener refuses): then the Issues tab hides.
     @Published var issueList: IssueList?
+    /// The person's projects (Projects.swift, GET /api/projects), loaded with the to-dos at most every 20 s; nil while
+    /// the server has none (an older server answers 404): then the list shows no projects, as before.
+    @Published var projects: ProjectsInfo?
+    private var projectsAt: Date?
     /// A background call that failed after the screen already showed it (a new task that did not start).
     @Published var failure: String?
     /// The text of a new task that did not start: the New task sheet opens with it again.
@@ -192,6 +199,8 @@ final class Store: ObservableObject {
     private let stream = LiveStream()
     /// The push stream is connected: the polls of the list and the open chat run only as a fallback.
     var streaming: Bool { stream.connected }
+    /// The open chat: the push stream brings its agent's text as it writes it (LiveStream `watch`).
+    func watchChat(_ taskId: String) { stream.watch(taskId, api: api) }
     nonisolated static let listFallback: TimeInterval = 30
     /// When the last whole load (the list with the to-dos, issues and Bots) came in: the stream's `tasks` loads only the
     /// list, so while it is connected the poll loads the whole every `listFallback` seconds.
@@ -225,15 +234,115 @@ final class Store: ObservableObject {
     /// The name of a task's place (the default place without one).
     func placeName(_ id: String?) -> String { places.first { $0.id == (id ?? "mac") }?.name ?? (id == nil || id == "mac" ? tr("Default") : id!) }
 
+    /// A new server (the pairing screen, a scanned code, a `taskdesk://pair` or `join` link): added to the saved
+    /// servers (or updated in its place) and made the current one. The server the app was on stays saved.
     func pair(_ p: Pairing) {
+        let old = pairing
         p.save()
+        servers = Servers.all
+        move(from: old, to: p)
+    }
+
+    /// Switches to a saved server (Settings › Server, the switcher in the task list, a tap on another server's
+    /// notification). Every saved server keeps sending notifications; the new one is told again (a server on the
+    /// Taskdesk network is registered only while the app is on it).
+    func switchServer(_ id: String) {
+        guard id != pairing?.id, let p = Pairing.load(id: id) else { return }
+        let old = pairing
+        Servers.setCurrent(id)
+        move(from: old, to: p)
+    }
+
+    /// The last switch asked for: an older one that waited (`leaveOld`) does not connect after it.
+    private var switchGen = 0
+
+    private func move(from old: Pairing?, to p: Pairing) {
+        switchGen += 1
+        let gen = switchGen
+        guard let old, old.id != p.id, let m = old.mesh, MeshNet.isRunning(for: m) else {
+            if let m = old?.mesh, old?.id != p.id { MeshNet.leave(m) }
+            return connect(p)
+        }
+        Task {
+            await leaveOld(old, mesh: m)
+            if gen == switchGen { connect(p) }
+        }
+    }
+
+    /// A server on the Taskdesk network the app leaves while its node still runs: it is told once more (now with
+    /// `badgeSum` when a second server was added; nothing goes out when nothing changed), at most 4 s, then its node
+    /// ends. It keeps sending notifications (every saved server does, docs/multi-server-push.md).
+    private func leaveOld(_ old: Pairing, mesh m: MeshServer) async {
+        await withTaskGroup(of: Void.self) { g in
+            g.addTask { await Push.shared.resend(to: old) }
+            g.addTask { try? await Task.sleep(for: .seconds(4)) }
+            await g.next()
+            g.cancelAll()
+        }
+        MeshNet.leave(m)
+    }
+
+    /// The app is on `p` from now on: everything shown of the server before goes (the list, its saved copy, the chats,
+    /// who the phone is), and the polls read the new one.
+    private func connect(_ p: Pairing) {
         pairing = p
-        server = []; local = [:]; tasks = []; resetList(); listAt = nil; fullAt = nil; ListCache.clear()
-        me = nil; people = [:]
-        loaded = false
-        fetched = false
+        wipe()
+        reportedTimeZone = nil
+        if offline { offline = false }
+        if error != nil { error = nil }
+        ApprovalCenter.shared.reset()
+        if p.isDemo { ApprovalCenter.shared.stop() } else if timer != nil { ApprovalCenter.shared.start() }
+        // AutoFill's own saves go to the current server (a Tailscale one; the Taskdesk network needs the app's node).
+        // The vaults AutoFill shows are the old server's: they go until the new server's come in (saves made from them
+        // wait for their own server, PwShared.queue).
+        if !p.isDemo { PwShared.switchPage(to: p.id) }
+        PwShared.setServer(p.mesh == nil && !p.isDemo ? p.baseURL.map { PwShared.Server(base: $0.absoluteString, token: p.token, sid: p.id) } : nil)
+        if !p.isDemo, let api { Task { await PwShared.sendSaves(api) } }
+        // The push stream reads the new server (LiveStream.swift).
         if timer != nil { stream.restart(api) }
         Task { await loadMe(); await refresh(); if !p.isDemo { await Push.shared.send() } }
+    }
+
+    /// Forgets what the app knew of the server it was on.
+    private func wipe() {
+        server = []; local = [:]; tasks = []; resetList(); listAt = nil; fullAt = nil; ListCache.clear(); ChatCache.clear()
+        me = nil; people = [:]
+        if !bots.isEmpty { bots = [] }
+        if !ownTodos.isEmpty { ownTodos = [] }
+        if !todoGroups.isEmpty { todoGroups = [] }
+        if issueList != nil { issueList = nil }
+        if projects != nil { projects = nil }
+        projectsAt = nil
+        if !places.isEmpty { places = [] }
+        if brokenLogins != 0 { brokenLogins = 0 }
+        if serverBrowser { serverBrowser = false }
+        AgentText.resetAll()  // the agent texts streamed from the server before
+        loaded = false
+        fetched = false
+    }
+
+    /// Pairs with any Taskdesk code: a phone code at once (`pair`), a computer's join code (`needsToken`) after the
+    /// phone joined the network with it (target :80, the web UI, where the network names the person) and asked for its
+    /// own phone-listener token (`POST /api/mobile/token`, PhoneJoin). The node's state folder is per control host, so
+    /// the node keeps its keys when it starts again for the phone listener's `target`. Throws what went wrong.
+    func join(_ p: Pairing) async throws {
+        guard p.needsToken, let m = p.mesh, let key = p.joinKey else { return pair(p) }
+        // The same network as the pairing now: its node's folder is the one this join uses. Leave it first (without
+        // the push farewell, which waits on the old node), so a later clean-up of the old pairing never deletes the new
+        // node's keys.
+        // With several saved servers: the saved server of the same network (its id is the control host), current or not.
+        if Servers.all.contains(where: { $0.id == m.serverId }) { removeServer(m.serverId, tellServer: false) }
+        MeshNet.saveKey(key, for: m)
+        let reply: PhoneJoin.Reply
+        do { reply = try await PhoneJoin.token(m) } catch {
+            // The key is used or bad: nothing of this join stays (another network's pairing keeps its own folder).
+            if !Servers.all.contains(where: { $0.id == m.serverId }) { MeshNet.forget(m) }
+            throw error
+        }
+        let server = MeshServer(control: m.control, target: reply.target)
+        // `save` ends the node of the join (or of the pairing before it); the first request starts it again for the
+        // phone listener, in the same folder, without the one-time key (used up).
+        pair(Pairing(host: server.targetHost, port: server.targetPort, token: reply.token, mesh: server))
     }
 
     /// "Try the demo": sample tasks answered inside the app (Demo.swift), until the person leaves it in Settings.
@@ -242,14 +351,45 @@ final class Store: ObservableObject {
         pair(Demo.pairing)
     }
 
-    func unpair() {
-        let told = pairing.flatMap { $0.isDemo ? nil : Push.shared.forget($0) }
-        Pairing.clear(after: told)
-        PwShared.clear()  // the vaults as last seen, waiting saves and the extension's server go with the pairing
-        pairing = nil
-        stream.stop()
-        server = []; local = [:]; tasks = []; resetList(); listAt = nil; fullAt = nil; ListCache.clear()
-        me = nil; people = [:]
+    /// Removes a saved server (Settings › Server: swipe, or Disconnect for the current one). The current one removed:
+    /// the next saved server becomes current; the last one removed: the pairing screen, as before.
+    /// `tellServer: false`: the server is not told to stop its notifications (a join with a computer's code of the same
+    /// network, Store.join: the farewell would wait on the node the join replaces).
+    func removeServer(_ id: String, tellServer: Bool = true) {
+        let p = Pairing.load(id: id)
+        let wasCurrent = pairing?.id == id
+        let next = Servers.drop(id)
+        servers = Servers.all
+        let told = tellServer ? p.flatMap { $0.isDemo ? nil : Push.shared.unregister($0) } : nil
+        if let m = p?.mesh { MeshNet.forget(m, after: told) }
+        let badge = PushBadges.remove(id)
+        Task { try? await UNUserNotificationCenter.current().setBadgeCount(badge) }
+        let gone = id
+        Task { await Push.clearAll(sid: gone) }
+        if servers.isEmpty {
+            Push.shared.forgetKey() // the next server gets a new sealing key
+            Pairing.deleteAllTokens()
+            PwShared.clear()  // the vaults as last seen, waiting saves and the extension's server go with the last pairing
+            Host.isServer = false
+            ApprovalCenter.shared.stop()
+            ApprovalCenter.shared.reset()
+            pairing = nil
+            stream.stop()
+            wipe()
+            return
+        }
+        // The others are told again (one server left: it sends its badge as before, no sum).
+        guard wasCurrent else { Task { await Push.shared.send() }; return }
+        if let id = next ?? servers.first?.id, let np = Pairing.load(id: id) {
+            Servers.setCurrent(id)
+            connect(np)
+        }
+    }
+
+    /// Disconnect from the current server (Settings › Server, Leave the demo).
+    func unpair(tellServer: Bool = true) {
+        guard let id = pairing?.id else { return }
+        removeServer(id, tellServer: tellServer)
     }
 
     var multiplayer: Bool { me?.multiplayer == true }
@@ -273,6 +413,8 @@ final class Store: ObservableObject {
         guard let api else { return }
         do {
             let m = try await api.me()
+            // Another server became current while this one answered: its answer is not for the screen.
+            guard pairing == api.pairing else { return }
             me = m
             if let l = m.language, let lang = Lang(rawValue: l) { L10n.shared.set(lang) }
             Host.isServer = m.multiplayer
@@ -428,6 +570,8 @@ final class Store: ObservableObject {
         var changed = false
         do {
             let got = try await api.tasks(etag: server.isEmpty ? nil : listEtag)
+            // Another server became current while this list loaded (Servers.swift): it is not the list on screen.
+            guard pairing == api.pairing else { return false }
             listEtag = got.etag
             if let list = got.tasks {
                 server = Store.mergeLoaded(server, list)
@@ -477,9 +621,11 @@ final class Store: ObservableObject {
         badgeDue = false
         // The badge counts what waits for me: on a shared server my own tasks only.
         let waiting = tasks.filter { $0.view == .input && !isTeammates($0) }
-        try? await UNUserNotificationCenter.current().setBadgeCount(waiting.count)
-        // Notifications of tasks that no longer wait (answered on the web or the Mac): out of the list.
-        if fetched { await Push.prune(waiting: Set(tasks.filter { $0.view == .input }.map(\.id))) }
+        // Every saved server sends its own count (docs/multi-server-push.md): the badge is the sum, this one's from its list.
+        let sid = api.pairing.id
+        try? await UNUserNotificationCenter.current().setBadgeCount(api.pairing.isDemo ? waiting.count : PushBadges.set(sid, waiting.count))
+        // Notifications of this server's tasks that no longer wait (answered on the web or the Mac): out of the list.
+        if fetched { await Push.prune(waiting: Set(tasks.filter { $0.view == .input }.map(\.id)), sid: sid) }
         return ok
     }
 
@@ -495,7 +641,15 @@ final class Store: ObservableObject {
         async let todosR = Store.attempt { try await api.todos(etag: te) }
         async let issuesR = Store.attempt { try await api.issues(etag: ie) }
         async let botsR = Store.botsPoll(api, etag: be, on: wantsBots)
-        let (t, i, b) = await (todosR, issuesR, botsR)
+        // The projects change only on the computer (no ETag there): read again at most every 20 s, and after a pull.
+        let wantsProjects = projectsAt.map { Date().timeIntervalSince($0) > 20 } ?? true
+        async let projectsR = Store.projectsPoll(api, on: wantsProjects)
+        let (t, i, b, p) = await (todosR, issuesR, botsR, projectsR)
+        guard pairing == api.pairing else { return }
+        if case .success(let info)? = p {
+            projectsAt = Date()
+            if info != projects { withAnimation(.snappy) { projects = info } }
+        }
         if case .success(let r) = t {
             todosEtag = r.etag
             if let page = r.value, page.todos != ownTodos || page.groups != todoGroups { ownTodos = page.todos; todoGroups = page.groups }
@@ -520,6 +674,15 @@ final class Store: ObservableObject {
     nonisolated private static func attempt<T>(_ f: () async throws -> T) async -> Result<T, Error> {
         do { return .success(try await f()) } catch { return .failure(error) }
     }
+
+    /// The projects (nil result: not asked this time; a nil value: the server has none, 404).
+    nonisolated private static func projectsPoll(_ api: API, on: Bool) async -> Result<ProjectsInfo?, Error>? {
+        guard on else { return nil }
+        return await attempt { try await api.projects() }
+    }
+
+    /// The person pulled the list: the projects come along now, not after their 20 s.
+    func projectsDue() { projectsAt = nil }
 
     /// The Bots (only while Bots are on for the person, `caps.bots`; nil otherwise).
     nonisolated private static func botsPoll(_ api: API, etag: String?, on: Bool) async -> Result<(value: [BotStats]?, etag: String?), Error>? {

@@ -1,6 +1,9 @@
 import SwiftUI
 
 struct NewTaskView: View {
+    /// New task in a project (Projects.swift): the head says so and the task goes into it (`projectId`); the project's
+    /// folder replaces Automatic on the server, a folder picked here wins.
+    var project: ProjectsInfo.Project? = nil
     let onCreated: (String) -> Void
     @EnvironmentObject var store: Store
     @Environment(\.dismiss) private var dismiss
@@ -14,6 +17,12 @@ struct NewTaskView: View {
     @State private var place = ""
     /// Incognito: the agent runs in an empty box and knows nothing of the person. No folder, no place.
     @State private var incognito = false
+    /// The model picked here (nil: the default model; provider "auto": Automatic) and its options (reasoning, speed, …).
+    @State private var model: ModelRows.Pick?
+    @State private var traits: ModelOptions.Traits = [:]
+    @State private var models: [ModelItem] = []
+    @State private var providers: [ProviderUsage] = []
+    @State private var pickingModel = false
     @State private var error: String?
     @FocusState private var focused: Bool
     // Held, not observed (see TaskDetailView): only the voice row below observes them.
@@ -103,9 +112,12 @@ struct NewTaskView: View {
                     .pickerStyle(.navigationLink)
                     if !cwd.isEmpty && cwd != "auto" { Text(cwd).font(.caption).foregroundStyle(.secondary) }
                 } footer: {
-                    if cwd == "auto" { Text(tr("Taskdesk picks the folder from the task, or makes a new one.")) }
+                    if cwd == "auto", let f = project?.cwd, !f.isEmpty {
+                        Text(tr("Default working folder: {folder}", ["folder": f]))
+                    } else if cwd == "auto" { Text(tr("Taskdesk picks the folder from the task, or makes a new one.")) }
                 }
                 }
+                if !incognito { Section { modelField } }
                 if store.places.count > 1 && !incognito {
                     Section {
                         Picker(tr("Runs on"), selection: $place) {
@@ -123,7 +135,18 @@ struct NewTaskView: View {
                 }
                 if let error { Text(error).foregroundStyle(.red) }
             }
-            .navigationTitle(tr("New task"))
+            .sheet(isPresented: $pickingModel) {
+                if let api = store.api {
+                    ModelPicker(current: model ?? .init(provider: "", model: ""), picked: traits, api: api,
+                                startTab: UserDefaults.standard.string(forKey: "demoModelTab"), onTraits: { traits = $0 }) { provider, m in
+                        pickingModel = false
+                        let next = ModelRows.Pick(provider: provider, model: m ?? (provider == "auto" ? "auto" : ""))
+                        if next != model { traits = [:] }  // a new model starts with its defaults
+                        model = next
+                    }
+                }
+            }
+            .navigationTitle(project.map { tr("New task in {project}", ["project": $0.name]) } ?? tr("New task"))
             .scrollDismissesKeyboard(.interactively)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -156,9 +179,25 @@ struct NewTaskView: View {
                     if v == "locked" { voice.phase = .locked }
                     return
                 }
-                #endif
+                // `-demoNewModel <provider>/<model>`: New task with that model picked; `-demoNewModels 1` opens the picker.
+                if let m = UserDefaults.standard.string(forKey: "demoNewModel"), let slash = m.firstIndex(of: "/") {
+                    model = .init(provider: String(m[..<slash]), model: String(m[m.index(after: slash)...]))
+                    traits = ["effort": .choice("high"), "fastMode": .on(true)]
+                }
+                if UserDefaults.standard.bool(forKey: "demoNewModels") {
+                    Task { try? await Task.sleep(for: .seconds(2)); pickingModel = true }
+                }
+                // The Model row's shots: no keyboard over it.
+                focused = UserDefaults.standard.string(forKey: "demoNewModel") == nil
+                #else
                 focused = true
+                #endif
                 guard let api = store.api else { return }
+                // For the Model field's name, logo and options; the picker loads its own.
+                async let m = try? api.models()
+                async let p = try? api.providers()
+                models = await m ?? []
+                providers = await p ?? []
                 do {
                     folders = try await api.folders()
                 } catch { self.error = error.localizedDescription }
@@ -166,6 +205,31 @@ struct NewTaskView: View {
                 if place.isEmpty { place = store.places.first { $0.default }?.id ?? store.places.first?.id ?? "" }
             }
         }
+    }
+
+    /// The model as a row like Folder: "Default", or the provider's logo, the model and its options ("Opus 5.5 · High ·
+    /// Fast"). A tap opens the model picker (ModelPicker, the same as a task's, with the options bar).
+    private var modelField: some View {
+        let pick = model
+        let m = pick.flatMap { p in models.first { $0.provider == p.provider && $0.id == p.model } }
+        let name = pick == nil ? tr("Default") : pick?.provider == "auto" ? tr("Automatic") : (m?.label.flatMap { $0.isEmpty ? nil : $0 } ?? pick?.model ?? "")
+        let detail = pick.map { ModelOptions.detail(ModelPicker.options(models, $0), traits).split(separator: " · ").map { tr(String($0)) }.joined(separator: " · ") } ?? ""
+        let provider = pick.flatMap { p in providers.first { $0.id == p.provider } }
+        return Button { pickingModel = true } label: {
+            HStack(spacing: 8) {
+                Text(tr("Model")).foregroundStyle(Palette.ink)
+                Spacer(minLength: 8)
+                if pick?.provider == "auto" { Image(systemName: "arrow.triangle.2.circlepath").foregroundStyle(.secondary) }
+                else if let provider {
+                    ProviderLogo(key: ModelRows.logoKey(.init(id: provider.id, name: provider.name, kind: provider.kind, ready: provider.ready, agent: provider.agent)), size: 16)
+                }
+                Text(detail.isEmpty ? name : "\(name) · \(detail)").foregroundStyle(.secondary).lineLimit(1)
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Palette.inkFaint)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel([tr("Model"), name, detail].filter { !$0.isEmpty }.joined(separator: ", "))
     }
 
     /// What another app shared: its text goes into the box (after what is there), its files are attached and uploaded.
@@ -254,6 +318,10 @@ struct NewTaskView: View {
         let t = pendingTask(id: id, text: text, voice: file != nil, cwd: cwd, place: place, incognito: incognito)
         let files = self.files
         let cwd = self.cwd, place = self.place, incognito = self.incognito
+        let pick = incognito ? nil : model, picks = incognito ? [:] : traits
+        let projectId = project?.id
+        // The new task shows under its project at once (the projects are read again only every 20 s).
+        if let projectId, !incognito { store.projects?.taskProjects[id] = projectId }
         if let file {
             let st = store
             store.add(t)
@@ -261,7 +329,9 @@ struct NewTaskView: View {
             onCreated(id)
             Task {
                 let full = await files.composeWhenReady(text)
-                VoiceOutbox.shared.send(taskId: id, file: file, typed: full, newTask: .init(cwd: cwd, place: place.isEmpty ? nil : place, incognito: incognito), store: st,
+                VoiceOutbox.shared.send(taskId: id, file: file, typed: full, newTask: .init(cwd: cwd, place: place.isEmpty ? nil : place, incognito: incognito,
+                                                                                                provider: pick?.provider, model: pick?.model, traits: picks.isEmpty ? nil : picks,
+                                                                                                projectId: incognito ? nil : projectId), store: st,
                                         asText: true, heard: rec?.heard ?? "", voiceId: rec?.voiceId)
             }
             return
@@ -273,7 +343,9 @@ struct NewTaskView: View {
         Task {
             do {
                 let full = await files.composeWhenReady(text)
-                _ = try await api.newTask(prompt: full, cwd: incognito ? "" : cwd, place: place.isEmpty ? nil : place, id: id, incognito: incognito)
+                _ = try await api.newTask(prompt: full, cwd: incognito ? "" : cwd, place: place.isEmpty ? nil : place, id: id, incognito: incognito,
+                                       provider: pick?.provider, model: pick?.model, traits: picks, projectId: projectId)
+                if projectId != nil { store.projectsDue() }
                 _ = await store.refresh()
             } catch {
                 // The answer may be what got lost: when the server knows the id, the task did start.
@@ -398,7 +470,7 @@ struct SettingsView: View {
                     }
                     NavigationLink { DevicesView() } label: { Label(tr("Places"), systemImage: "desktopcomputer.and.iphone") }
                 } header: { Text(tr("Devices")) } footer: {
-                    Text(tr("Your computer: Run on my computer without asking and the Computer guard. Places: where agents run, and your computers and phones on the Taskdesk network."))
+                    Text(tr("Your computer: Run on my computer without asking, linking it with this phone, and on a Mac the Computer guard. Places: where agents run, and your computers and phones on the Taskdesk network."))
                 }
                 if store.pairing?.isDemo == true {
                     Section {
@@ -542,6 +614,7 @@ struct BehaviorView: View {
     @AppStorage(LinkOpening.key) private var linksInApp = false
     @AppStorage(QuickLink.key) private var quickLink = QuickLink.fallback
     @AppStorage(SpeechToText.key) private var speechToText = SpeechToText.standard
+    @AppStorage(Haptics.key) private var haptics = true
     @State private var chipError: String?
     @State private var voiceError: String?
     @State private var languageError: String?
@@ -568,6 +641,12 @@ struct BehaviorView: View {
                     .tint(Palette.live)
             } header: { Text(tr("Wide screen")) } footer: {
                 Text(tr("On a wide screen (the Duo opened or turned, an iPad) a task opens with the chat over the full width and the list hidden. The button at the top left of the chat shows the list again. Off (default): list and chat side by side. This device only."))
+            }
+            Section {
+                Toggle(tr("Haptics"), isOn: $haptics)
+                    .tint(Palette.live)
+            } header: { Text(tr("Touch")) } footer: {
+                Text(tr("On (default): a light tap when you send, a firmer one when you answer a card, and one when the open task needs you or is done. Off: no taps from Taskdesk. The system's own haptics setting still applies. This device only."))
             }
             if store.me != nil {
                 Section {

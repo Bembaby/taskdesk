@@ -13,7 +13,7 @@ import { isServer } from './mode.ts';
 import { getPerson, isMultiplayer } from './people.ts';
 import { engineRelay, runAs, type RunAsChild } from './runas.ts';
 import { Acp, rejectPermission, type AcpChild } from './antigravity.ts';
-import { ACP_SIGNED_OUT, agentEnv, learn, wrapperMode, type AcpAgentSpec, type AcpSession, type Learned } from './acpagents.ts';
+import { ACP_SIGNED_OUT, agentEnv, learn, readPlan, wrapperMode, type AcpAgentSpec, type AcpPlan, type AcpSession, type Learned } from './acpagents.ts';
 import type { OptionDescriptor } from '../web/modeloptions.ts';
 import { acpAuthMethods, type AcpAuthMethod } from './loginmethods.ts';
 
@@ -135,7 +135,7 @@ export function acpRun(spec: AcpAgentSpec, person: string | null | undefined, ar
 
 // ---- Status probe ----
 
-export type ProbeResult = { ok: boolean; signedOut?: boolean; error?: string; models: { id: string; label: string }[] };
+export type ProbeResult = { ok: boolean; signedOut?: boolean; error?: string; models: { id: string; label: string }[]; /** The sign-in's plan and usage (spec `plan`) */ plan?: AcpPlan };
 const probes = new Map<string, { at: number; r: ProbeResult }>();
 /** The sign-in methods each agent named in its last `initialize` (loginmethods.ts), for the wizard's Sign in step. */
 const auths = new Map<string, AcpAuthMethod[]>();
@@ -180,7 +180,9 @@ export async function probe(spec: AcpAgentSpec, person: string | null | undefine
     const s = await acp.request<AcpSession>('session/new', { cwd, mcpServers: [] });
     remember(spec, s, '', person, true);
     if (s.sessionId) await Promise.race([acp.request('session/close', { sessionId: s.sessionId }).catch(() => null), new Promise((res) => setTimeout(res, 2000))]);
-    r = { ok: true, models: learnedModels(spec.id, person) };
+    // The plan and its usage (Grok: `_x.ai/billing`); an API key has none, and a missing answer only leaves it out.
+    const plan = spec.plan && !env ? readPlan(spec.plan.format, await Promise.race([acp.request(spec.plan.method, {}).catch(() => null), new Promise((res) => setTimeout(() => res(null), 8000))])) : null;
+    r = { ok: true, models: learnedModels(spec.id, person), ...(plan ? { plan } : {}) };
   } catch (e) {
     const text = `${(e as Error).message} ${acp.stderr.slice(-300)}`;
     r = { ok: false, signedOut: ACP_SIGNED_OUT.test(text), error: (e as Error).message.slice(0, 200), models: learnedModels(spec.id, person) };

@@ -46,13 +46,18 @@ const meta = (f: Found) => f.item.secret!;
 /** A person's key in pwstore (single-user: ''). */
 export const pw = (person: string | null | undefined) => (isMultiplayer() ? (person ?? '') : '');
 
-export function checkName(name: unknown, service: unknown = DEFAULT_SERVICE): { name: string; service: string } {
+/** A sealed connector's sign-in (connseal.ts): an item in the person's vault that asks, but no key: only Taskdesk
+ *  writes it, no program or agent reads, lists, sets or deletes it. */
+export const CRED_SERVICE = 'taskdesk-connector';
+
+export function checkName(name: unknown, service: unknown = DEFAULT_SERVICE, own = false): { name: string; service: string } {
   const n = typeof name === 'string' ? name.trim() : '';
   const s = typeof service === 'string' && service.trim() ? service.trim() : DEFAULT_SERVICE;
   if (!SECRET_NAME.test(n)) throw new Error('A secret name has letters, digits and . _ @ - only (like LINEAR_API_KEY).');
   if (!SECRET_SERVICE.test(s)) throw new Error('Not a service name.');
   if (s === DEFAULT_SERVICE && KIT_OWN.has(n)) throw new Error(`${n} is the kit's own and stays on its computer.`);
   if (OWN_SERVICES.has(s)) throw new Error(`${s} is Taskdesk's own and stays on its computer.`);
+  if (s === CRED_SERVICE && !own) throw new Error(`${s} holds connector sign-ins: Taskdesk keeps them (Taskdesk › Connectors).`);
   return { name: n, service: s };
 }
 
@@ -63,7 +68,7 @@ export function findSecret(person: string, name: string, service = DEFAULT_SERVI
   all.sort((a, b) => rank[a.vault.level] - rank[b.vault.level]);
   return all[0] ?? null;
 }
-export const allSecrets = (person: string): Found[] => secretItemsOf(person);
+export const allSecrets = (person: string): Found[] => secretItemsOf(person).filter(({ item }) => item.secret!.service !== CRED_SERVICE);
 
 /** The vault new secrets of this level go into: one that holds secrets already, else the one named for it, else a
  *  new one (an "Asks you" or "Never" vault needs one of the person's devices, like every protected vault). */
@@ -80,10 +85,10 @@ export function secretsVault(person: string, level: Level = 'free'): StoredVault
 
 /** Stores a value: a new value for the secret with that name (the old one goes into its history), else a new secret
  *  in the person's vault for `level` (default: Fills at once). */
-export function putSecret(person: string, input: { name: unknown; service?: unknown; value: unknown; title?: unknown; level?: Level; from?: string }): Found & { created: boolean } {
-  const { name, service } = checkName(input.name, input.service);
+export function putSecret(person: string, input: { name: unknown; service?: unknown; value: unknown; title?: unknown; level?: Level; from?: string; own?: boolean }): Found & { created: boolean } {
+  const { name, service } = checkName(input.name, input.service, input.own);
   if (typeof input.value !== 'string' || !input.value.trim()) throw new Error('The value is empty.');
-  if (input.value.length > 64 * 1024 || input.value.includes('\0')) throw new Error('That is not a key.');
+  if (input.value.length > (input.own ? 256 : 64) * 1024 || input.value.includes('\0')) throw new Error('That is not a key.');
   const had = findSecret(person, name, service);
   if (had) {
     putItem(person, had.vault.slug, { id: had.item.id, value: input.value, ...(typeof input.title === 'string' && input.title.trim() ? { title: input.title } : {}) });
@@ -143,6 +148,7 @@ export type ReadResult =
  * for that approval (ms).
  */
 export async function readSecretFor(person: string, name: string, service: string, who: { by: string; task?: string; taskKey?: string; reason?: string; wait?: number }): Promise<ReadResult> {
+  if (service === CRED_SERVICE) return { ok: false, why: 'never', message: `${service} holds connector sign-ins: no program or agent reads them.` };
   const f = findSecret(person, name, service);
   if (!f) return { ok: false, why: 'missing', message: `No secret ${name}.`, ...(archivedSecretOf(person, service, name) ? { migrated: true } : {}) };
   const v = f.vault;

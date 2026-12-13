@@ -18,6 +18,11 @@ test('relative times, also written out (like Superhuman)', () => {
   assert.equal(parseWhen('1 month', NOW), d(2026, 12, 20, 12, 8));
   assert.equal(parseWhen('2 days 9am', NOW), d(2026, 11, 22, 9));
   assert.equal(parseWhen('2 hours 9am', NOW), null);
+  // "couple" and "few" with the article people write before them.
+  for (const s of ['couple of days', 'a couple of days', 'in a couple of days', 'a couple days']) assert.equal(parseWhen(s, NOW), NOW + 48 * H, s);
+  for (const s of ['few hours', 'a few hours', 'in a few hours']) assert.equal(parseWhen(s, NOW), NOW + 3 * H, s);
+  assert.equal(parseWhen('a few days 9am', NOW), d(2026, 11, 23, 9));
+  assert.equal(suggestWhen('in a few days', NOW)[0]?.at, NOW + 72 * H);
 });
 
 test('a month later: a day the month lacks becomes its last day', () => {
@@ -56,9 +61,18 @@ for (const [name, [eve]] of Object.entries(JSON.parse(process.env.EVES))) {
     card: local(w.cardPresets(late).find((c) => c.label === 'Tomorrow 9:00').at),
     tomorrow: ['tomorrow', 'in 3 days'].map((s) => w.whenText(w.parseWhen(s, late), late).startsWith('tomorrow ')),
     hours: (w.parseWhen('1 day', t(10)) - t(10)) / 3600000,
+    // A day count with a time is that calendar day, typed at 23:30 and at 0:30 after midnight.
+    withTime: local(w.parseWhen('1 day 9am', late)),
+    early: local(w.parseWhen('1 day 9am', t(24, 30))),
   };
 }
 console.log(JSON.stringify(out));`;
+
+/** The calendar day after `ymd` ("2027-03-28" → "2027-03-29"). */
+const dayAfter = (ymd: string) => {
+  const [y, m, day] = ymd.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, day + 1)).toISOString().slice(0, 10);
+};
 
 test('tomorrow is the next calendar day at that time, also when the clocks change that night', () => {
   for (const [tz, eves] of Object.entries(EVES)) {
@@ -69,8 +83,9 @@ test('tomorrow is the next calendar day at that time, also when the clocks chang
       assert.deepEqual(
         got[name],
         // "9am" after 9: tomorrow 9:00, before 9: today; "tomorrow 9am" and the next day's name at 23:30; the card's
-        // Tomorrow 9:00; that night the next day reads "tomorrow", three days on does not; "1 day" stays 24 hours.
-        { passed: `${next} 09:00`, ahead: `${today} 09:00`, named: [`${next} 09:00`, `${next} 09:00`], card: `${next} 09:00`, tomorrow: [true, false], hours: 24 },
+        // Tomorrow 9:00; that night the next day reads "tomorrow", three days on does not; "1 day" stays 24 hours;
+        // "1 day 9am" is the next day at 9:00, typed at 0:30 the day after that.
+        { passed: `${next} 09:00`, ahead: `${today} 09:00`, named: [`${next} 09:00`, `${next} 09:00`], card: `${next} 09:00`, tomorrow: [true, false], hours: 24, withTime: `${next} 09:00`, early: `${dayAfter(next)} 09:00` },
         `${tz} ${name}`,
       );
     }

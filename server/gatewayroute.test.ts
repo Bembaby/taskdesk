@@ -41,13 +41,16 @@ test('proxyGateway passes the bearer key and the body on, streams the answer, ne
   await new Promise<void>((r) => front.listen(0, '127.0.0.1', () => r()));
   const fport = (front.address() as AddressInfo).port;
   try {
-    const r = await fetch(`http://127.0.0.1:${fport}/gateway/u/alice/mcp/linear`, { method: 'POST', headers: { authorization: 'Bearer k', cookie: 'c=1', 'x-taskdesk-net': 's', 'tailscale-user-login': 'x' }, body: '{"jsonrpc":"2.0"}' });
+    const r = await fetch(`http://127.0.0.1:${fport}/gateway/u/alice/mcp/linear`, { method: 'POST', headers: { authorization: 'Bearer k', cookie: 'c=1', 'x-taskdesk-net': 's', 'tailscale-user-login': 'x', 'x-taskdesk-grant': 'g_forged', 'x-taskdesk-grant-token': 'not-an-approval' }, body: '{"jsonrpc":"2.0"}' });
     assert.equal(r.status, 200);
     assert.equal(await r.text(), 'data: one\n\ndata: two\n\n');
     assert.equal(seen.authorization, 'Bearer k');
     assert.equal(seen.cookie, undefined);
     assert.equal(seen['x-taskdesk-net'], undefined);
     assert.equal(seen['tailscale-user-login'], undefined);
+    // An approval's headers come only from Taskdesk itself, never from a client through this route.
+    assert.equal(seen['x-taskdesk-grant'], undefined);
+    assert.equal(seen['x-taskdesk-grant-token'], undefined);
     assert.equal(seen.host, `127.0.0.1:${gport}`);
     assert.equal(body, '{"jsonrpc":"2.0"}');
   } finally {

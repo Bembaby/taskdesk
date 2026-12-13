@@ -13,13 +13,13 @@ import { ago } from './md.tsx';
 import { I } from './icons.tsx';
 import { CloseButton, Surface, keyAway } from './surface.tsx';
 import { RowMenu, rowMenuOpen, type Item } from './RowMenu.tsx';
-import { ConnectorCatalog, type KeyAsk, type RowNote } from './ConnectorCatalog.tsx';
-import { CATALOG, byAgent, connectedAs, newName as addedName, type CatalogEntry } from './connectorCatalog.ts';
+import { ConnectorCatalog, ConnectorLogo, type KeyAsk, type RowNote } from './ConnectorCatalog.tsx';
+import { CATALOG, byAgent, connectedAs, entryOf, newName as addedName, type CatalogEntry } from './connectorCatalog.ts';
 import { isTyping, inOverlay } from './typing.ts';
 import { Notice, Dot, Badge, Button, IconButton, Kbd, Segmented, SkeletonRows } from "./ui.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { t, uiLocale, useT } from './i18n.ts';
-import { SecretLink } from './secretlink.tsx';
+import { SecretLink, openPasswords } from './secretlink.tsx';
 
 const STATE_TEXT: Record<LoginConnector['state'], string> = { ok: 'OK', error: 'Sign-in broken', expired: 'Sign-in expired', 'needs-login': 'Not signed in' };
 const label = (s: Pick<LoginSecret, 'service' | 'name'>) => (s.service === 'taskdesk' ? s.name : `${s.service} / ${s.name}`);
@@ -31,7 +31,7 @@ const GROUPS: { id: LoginGroup; title: string; about: string }[] = [
   { id: 'login', title: 'Browser logins', about: 'You signed in once in the browser; the server renews the login by itself. When one breaks: Sign in again.' }, // i18n-ignore: translated at render
   { id: 'key', title: 'API keys', about: 'Sign in with a key you made at the service. When it expires or was revoked: Replace, with a new one from the service.' }, // i18n-ignore: translated at render
   { id: 'account', title: 'Account sign-in', about: "The connector keeps the account's sign-in on the server. When it runs out, an agent signs in again and sends you the link." }, // i18n-ignore: translated at render
-  { id: 'protected', title: 'Sign-in on your phone', about: 'A Google or Microsoft account whose sign-in stays on your phone: every task asks you there first, with your fingerprint or face (phone app: Settings › Protected).' }, // i18n-ignore: translated at render
+  { id: 'protected', title: 'Sign-in on your phone', about: 'A Google or Microsoft account an older Taskdesk signed in on your phone. It still works for now; sign it in again on the server: it keeps its name and stays at “Asks you”.' }, // i18n-ignore: translated at render
   { id: 'server', title: 'Without sign-in', about: 'Run on the server and need no login.' }, // i18n-ignore: translated at render
 ];
 /** How a connector gets in, in the row (Settings › Connectors lists by state; the access names the way in). */
@@ -45,7 +45,7 @@ const LEVELS: { value: ConnectorLevel; label: string; tip: string }[] = [
 ];
 /** Why a level is not open to a connector today (one line in its level form). */
 const levelOff = (c: LoginConnector, l: ConnectorLevel): string =>
-  l === 'free' ? 'Its sign-in stays on your phone, so a task always asks you there first.' : l === 'approval' ? 'For now only a connector whose sign-in is on your phone can ask you. Its key has a level of its own, on Settings › Secrets.' : '';
+  l === 'free' ? 'Its sign-in stays on your phone, so a task always asks you there first.' : l === 'approval' ? (c.levelWhy ?? '“Asks you” needs Taskdesk on a shared server: the approval goes to your phone.') : '';
 const levelsOf = (c: LoginConnector): ConnectorLevel[] => c.levels ?? ['free', 'never'];
 const levelNow = (c: LoginConnector): ConnectorLevel => c.level ?? (groupOf(c) === 'protected' ? 'approval' : 'free');
 const groupOf = (c: LoginConnector): LoginGroup => c.group ?? (c.kind === 'login' ? 'login' : c.kind === 'key' ? 'key' : 'server');
@@ -56,6 +56,7 @@ const isGithub = (c: Pick<LoginConnector, 'name' | 'kind'>) => c.name === GITHUB
 /** A row's name: the catalog's title (HubSpot, not hubspot); an account whose sign-in is on the phone by its
  *  provider (Google Workspace, Microsoft 365), like the open Google and Microsoft connectors. */
 const PROVIDER_ENTRY: Record<string, string> = { google: 'google', microsoft: 'ms365' };
+const entryFor = (c: Pick<LoginConnector, 'name' | 'provider'>) => CATALOG.find((e) => e.id === (c.provider ? PROVIDER_ENTRY[c.provider] : c.name)) ?? entryOf(c.name);
 const titleOf = (c: Pick<LoginConnector, 'name' | 'provider'>) => CATALOG.find((e) => e.id === (c.provider ? PROVIDER_ENTRY[c.provider] : c.name))?.title ?? c.name;
 /** A key a connector needs that is not stored yet: Replace stores it under that name. */
 const missingSecret = (id: string): LoginSecret => {
@@ -64,11 +65,26 @@ const missingSecret = (id: string): LoginSecret => {
 };
 
 function connectorSub(c: LoginConnector, secrets: LoginSecret[]): string {
+  const base = subOf(c, secrets);
+  // At “Asks you” its sign-in is sealed to your devices (server/connseal.ts): the server cannot read it alone.
+  return c.sealed && c.state === 'ok' && !c.unsealing ? `${base} · ${t('sealed to your devices')}` : base;
+}
+
+function subOf(c: LoginConnector, secrets: LoginSecret[]): string {
   if (c.state === 'error') return c.error ? c.error.replace(/^[^:]*: /, '') : t('The last renewal failed');
   if (c.state === 'expired') return t('The token ran out and cannot renew itself');
   // A Google account signed in for at most N days (kit max-age): the server forgot the sign-in.
   if (c.state === 'needs-login' && c.maxAgeDays && c.expiresAt && Date.parse(c.expiresAt) <= Date.now()) return `${c.email ? `${c.email} · ` : ''}${t('sign-in ended after {n} days', { n: c.maxAgeDays })}`;
+  // A phone-held account (until the date in its error, server/vault.ts PHONE_ACCOUNTS_UNTIL): it still works.
+  if (groupOf(c) === 'protected') {
+    const until = c.error?.match(/\d{4}-\d{2}-\d{2}/)?.[0];
+    const works = until ? t('works on your phone until {date}', { date: new Date(until).toLocaleDateString(uiLocale(), { day: 'numeric', month: 'short', year: 'numeric' }) }) : '';
+    return [c.email, works].filter(Boolean).join(' · ') || t('sign-in on your phone');
+  }
+  // Sealed to devices of which none is linked now (server/connseal.ts): only a new sign-in helps.
+  if (c.state === 'needs-login' && c.error?.startsWith('Sign in again: its sign-in was sealed')) return t('Sealed to devices that are no longer linked: sign in again');
   if (c.state === 'needs-login') return t('No login on the server yet');
+  if (c.unsealing) return t('Back to “Fills at once” once you approve on your phone or computer');
   switch (groupOf(c)) {
     case 'login':
       return c.refreshedAt ? t('Renews itself · renewed {when}', { when: when(c.refreshedAt) }) : t('Logged in · renews itself');
@@ -158,7 +174,7 @@ export function Logins({
   notice,
   onFolders,
   onAgent,
-  onProtectedGoogleSetup,
+  onStartTerm,
   openLevel,
   onGithub,
   onGithubSignIn,
@@ -168,8 +184,8 @@ export function Logins({
   onFolders?: () => void;
   /** Hands a service to a new Taskdesk task that connects it (a key, an own OAuth app, an account, or a failed try). */
   onAgent?: (e: CatalogEntry, failed?: string) => Promise<void>;
-  /** Starts a Taskdesk task that creates the server's own Google iOS OAuth client for Protected Google. */
-  onProtectedGoogleSetup?: (bundleId: string) => Promise<void>;
+  /** A sign-in in an app terminal (a Microsoft account's device code): the label and the call that opens it. */
+  onStartTerm?: (label: string, open: () => Promise<{ terminalId: string }>) => void;
   /** ⌘K "Connector level": open the first row's level form once the list is there. */
   openLevel?: boolean;
   /** The GitHub row's detail: its sign-in, the GitHub App it goes through and the repositories (web/GithubSettings.tsx). */
@@ -191,9 +207,6 @@ export function Logins({
   const searchRef = useRef<HTMLInputElement>(null);
   const [keyAsk, setKeyAsk] = useState<(KeyAsk & { name: string }) | null>(null);
   const [rowNote, setRowNote] = useState<RowNote | null>(null);
-  const [googleGuide, setGoogleGuide] = useState(false);
-  const [googleClientId, setGoogleClientId] = useState('');
-  const [copiedBundle, setCopiedBundle] = useState(false);
   // The connector whose level form is open (one at a time, under its row).
   const [leveling, setLeveling] = useState<string | null>(null);
   // The row under the pointer or with the focus: L opens its level form (else the first row's).
@@ -302,32 +315,16 @@ export function Logins({
       setNote({ ok: true, text: tr('{name} removed.', { name }) });
     });
   };
-  const saveVaultGoogle = (clientId: string | null) =>
-    void run('vault:google', async () => {
-      const next = await api.setVaultClient('google', clientId);
-      setData(next);
-      setGoogleGuide(false);
-      setGoogleClientId('');
-      setNote({
-        ok: true,
-        text: clientId
-          ? tr('Google client saved. You can now add your Google account on your phone under Settings › Protected: it shows here as a connector that asks you.')
-          : tr("This server's Google client is removed."),
-      });
-    });
   const setLevel = (c: LoginConnector, level: ConnectorLevel) => {
     if (level === levelNow(c)) return;
     void run(`level:${c.name}`, async () => {
-      setData(await api.setConnectorLevel(c.name, level));
+      const r = await api.setConnectorLevel(c.name, level);
+      setData(r);
       setLeveling(null);
       const name = titleOf(c);
+      // Sealed: back to “Fills at once” waits for the approval on a device (server/connseal.ts).
+      if (r.pending) return setNote({ ok: true, text: tr('Approve on your phone or computer: {name} goes back to “Fills at once” then.', { name }) });
       setNote({ ok: true, text: level === 'never' ? tr('{name} is turned off for agents. Tasks get it again once you set another level.', { name }) : tr('{name}: {level}. Tasks get it from their next turn.', { name, level: tr(LEVEL_TEXT[level]) }) });
-    });
-  };
-  const copyBundleId = (bundleId: string) => {
-    void navigator.clipboard?.writeText(bundleId).then(() => {
-      setCopiedBundle(true);
-      setTimeout(() => setCopiedBundle(false), 1800);
     });
   };
   // A failed sign-in shows in its row (the page's error line is far above a long list: the click looked dead).
@@ -383,6 +380,13 @@ export function Logins({
     }
     window.location.assign(r.url);
   };
+  // A Microsoft account on the server: a device code in an app terminal (the server moves a phone-held one first).
+  const deviceSignIn = (name: string) =>
+    onStartTerm?.(tr('Microsoft: sign in'), async () => {
+      const r = await api.loginDevice(name);
+      setData(await api.logins());
+      return r;
+    });
   const loginAgain = (name: string) => {
     const popup = openSignInWindow();
     return run(`login:${name}`, () =>
@@ -482,7 +486,6 @@ export function Logins({
         if (replacing) setReplacing(null);
         else if (leveling) setLeveling(null);
         else if (removing) setRemoving(null);
-        else if (googleGuide) setGoogleGuide(false);
         else if (t && t.tagName === 'INPUT') t.blur();
         else onClose();
         return;
@@ -502,7 +505,7 @@ export function Logins({
     };
     window.addEventListener('keydown', on, true);
     return () => window.removeEventListener('keydown', on, true);
-  }, [replacing, leveling, removing, googleGuide, onClose, load, onFolders, data]);
+  }, [replacing, leveling, removing, onClose, load, onFolders, data]);
 
   // What the sidebar's "A connector needs you" counts (the server's broken list): on top, out of its own group.
   const brokenSecrets = new Set((data?.broken ?? []).filter((b) => b.kind === 'secret').map((b) => b.id.slice('secret:'.length)));
@@ -527,8 +530,8 @@ export function Logins({
       <Button variant="ghost" size="sm" onClick={() => setReplacing(null)}>
         {tr('Cancel')}
       </Button>
-      <Button variant="primary" size="sm" busy={busy === `replace:${keyOf(s)}`} disabled={!value || !!busy} onClick={() => replace(s)}>
-        {busy === `replace:${keyOf(s)}` ? tr('Saving…') : tr('Save')} <Kbd>↵</Kbd>
+      <Button variant="primary" size="sm" busy={busy === `replace:${keyOf(s)}`} disabled={!value || !!busy} onClick={() => replace(s)} kbd="↵">
+        {busy === `replace:${keyOf(s)}` ? tr('Saving…') : tr('Save')}
       </Button>
     </div>
   );
@@ -545,8 +548,12 @@ export function Logins({
     // The one fix, right in the row, only when it is broken; the menu then leaves it out (no second button).
     // GitHub's row: its own sign-in (a device code), and its detail page (the GitHub App, the repositories).
     const gh = isGithub(c) && !!onGithubSignIn;
-    const loginFix = bad && (c.canLogin || gh);
-    const login = () => (gh ? onGithubSignIn!() : void loginAgain(c.name));
+    // A phone-held account (until 2027-06-30): "Sign in again on the server" moves it there, at "Asks you". Google
+    // signs in in the browser (the server moves it first); Microsoft with a code in an app terminal.
+    const phone = g.id === 'protected';
+    const device = phone && c.provider === 'microsoft' && !!onStartTerm;
+    const loginFix = bad && (c.canLogin || gh || device);
+    const login = () => (gh ? onGithubSignIn!() : device ? deviceSignIn(c.name) : void loginAgain(c.name));
     const items: Item[] = [
       ...(g.id !== 'protected' ? [{ label: tr('Check'), run: () => void checkConnector(c) }] : []),
       ...(g.id === 'key' ? keys.map((k) => ({ label: keyLabel(k), run: () => (setReplacing(k), setValue('')) })) : []),
@@ -555,8 +562,8 @@ export function Logins({
       { label: tr('Remove'), danger: true, confirm: tr('Click again to remove'), run: () => remove(c.name) },
     ];
     const fix = bad && (loginFix ? (
-      <Button variant="primary" size="sm" busy={busy === `login:${c.name}`} disabled={!!busy} onClick={login} tip={gh ? tr('A one-time code in a terminal here, typed on github.com') : tr("Opens the provider's sign-in; it comes back here")}>
-        {busy === `login:${c.name}` ? tr('Opening…') : gh ? tr('Sign in to GitHub') : signInLabel}
+      <Button variant="primary" size="sm" icon={gh ? <I.github /> : undefined} busy={busy === `login:${c.name}`} disabled={!!busy} onClick={login} tip={gh ? tr('A one-time code in a terminal here, typed on github.com') : device ? tr('A one-time code in a terminal here, typed at Microsoft; it keeps its name and stays at “Asks you”') : phone ? tr('Signs it in on the server; it keeps its name and stays at “Asks you”') : tr("Opens the provider's sign-in; it comes back here")}>
+        {busy === `login:${c.name}` ? tr('Opening…') : gh ? tr('Sign in to GitHub') : phone ? tr('Sign in again on the server') : signInLabel}
       </Button>
     ) : g.id === 'key' && keys[0] ? (
       <Button variant="primary" size="sm" disabled={!!busy} onClick={() => (setReplacing(keys[0]), setValue(''))} tip={tr('A new key from the service; it is checked right away')}>
@@ -570,9 +577,10 @@ export function Logins({
     return (
       <div className="mrow" key={c.name} data-connector={c.name} onMouseEnter={() => (pointed.current = c.name)} onMouseLeave={() => pointed.current === c.name && (pointed.current = null)} onFocus={() => (pointed.current = c.name)}>
         <div className="mrow-main">
-          <Dot tone={level === 'never' ? 'muted' : g.id === 'protected' ? 'ok' : bad ? 'bad' : 'ok'} />
+          <Dot tone={level === 'never' ? 'muted' : bad ? 'bad' : 'ok'} />
+          <ConnectorLogo name={c.name} entry={entryFor(c)} />
           <span className="mrow-name" title={c.name}>{titleOf(c)}</span>
-          {c.state !== 'ok' && <Badge tone="bad">{tr(STATE_TEXT[c.state])}</Badge>}
+          {c.state !== 'ok' && <Badge tone="bad">{phone ? tr('Phone sign-in ends') : tr(STATE_TEXT[c.state])}</Badge>}
           <span className="logins-access" data-tip={tr(GROUPS.find((x) => x.id === g.id)?.about ?? '')}>
             {g.id === 'key' && keys.length ? (
               keys.map((k) => {
@@ -611,7 +619,16 @@ export function Logins({
               onChange={(l) => setLevel(c, l)}
               options={LEVELS.map((l, i) => ({ value: l.value, label: tr(l.label), tip: levelsOf(c).includes(l.value) ? `${tr(l.tip)} · ${i + 1}` : tr(levelOff(c, l.value)), disabled: !levelsOf(c).includes(l.value) || busy === `level:${c.name}` }))}
             />
-            <span className="muted small logins-levelwhy">{tr(levelOff(c, LEVELS.map((l) => l.value).find((l) => !levelsOf(c).includes(l)) ?? 'never'))}</span>
+            <span className="muted small logins-levelwhy">
+              {tr(levelOff(c, LEVELS.map((l) => l.value).find((l) => !levelsOf(c).includes(l)) ?? 'never'))}
+              {/* No device for “Asks you” (server/connseal.ts): set one up on Settings › Passwords. */}
+              {c.levelWhy && (
+                <Button variant="ghost" size="sm" className="secret-link" onClick={openPasswords} tip={tr('Settings › Passwords › Your devices')}>
+                  {tr('Set up a device')} ›
+                </Button>
+              )}
+              {c.sealed && !c.levelWhy && tr('Its sign-in is sealed to your devices; back to “Fills at once” asks you there once.')}
+            </span>
           </div>
         )}
         {rowError?.name === c.name && <Notice tone="danger" inline>{rowError.text.charAt(0).toUpperCase() + rowError.text.slice(1)}</Notice>}
@@ -707,162 +724,7 @@ export function Logins({
                 .map((c) => connectorRow(data, c))}
             </div>
           )}
-          {data &&
-            (() => {
-              // The server's own Google client for connectors that ask you (their sign-in on the phone): an admin's
-              // server setting, not a key of each person.
-              const vc = data.vaultClients;
-              const needGoogleClient = !!vc && !vc.google.configured && vc.google.source !== 'off';
-              const savedGoogleClient = !!vc && vc.canEdit && vc.google.source === 'saved' && !!vc.google.clientId;
-              if (!needGoogleClient && !savedGoogleClient) return null;
-              return (
-                <div className="mgroup" key="server-setup">
-                  <div className="mgroup-head" data-tip={tr("An admin's setting for everyone on this server")}>
-                    {tr('Server setup')}
-                  </div>
-                  {needGoogleClient && vc && (
-                    <div className="mrow">
-                      {vc.canEdit ? (
-                        <>
-                          <div className="mrow-main">
-                            <Dot tone="wait" />
-                            <span className="mrow-name">{tr('Google accounts that ask you')}</span>
-                            <span className="mrow-usage logins-desc">
-                              {tr("Need this server's own Google OAuth client (takes effect at once)")}
-                            </span>
-                            <Button
-                              variant="primary"
-                              size="sm"
-                              disabled={!!busy}
-                              onClick={() => setGoogleGuide((v) => !v)}
-                            >
-                              {googleGuide ? tr('Hide steps') : tr('Set up')}
-                            </Button>
-                            {onProtectedGoogleSetup && (
-                              <Button
-                                size="sm"
-                                busy={busy === 'vault:agent'}
-                                disabled={!!busy}
-                                onClick={() => void run('vault:agent', () => onProtectedGoogleSetup(vc.google.bundleId))}
-                                tip={tr('A Taskdesk task creates the Google OAuth client with you')}
-                              >
-                                {tr('Let an agent do it')}
-                              </Button>
-                            )}
-                          </div>
-                          {googleGuide && (
-                            <div className="logins-guide">
-                              <ol>
-                                <li>
-                                  {tr('Open')}{' '}
-                                  <a href="https://console.cloud.google.com" target="_blank" rel="noreferrer">
-                                    console.cloud.google.com
-                                  </a>{' '}
-                                  {tr('and create or pick a project.')}
-                                </li>
-                                <li>{tr('Enable the APIs you want: Gmail, Google Calendar, Google Drive, Google Docs, Google Sheets, Google Slides.')}</li>
-                                <li>{tr('Under Google Auth Platform › Audience, pick External and add your Google account as a test user (or publish the app).')}</li>
-                                <li>
-                                  {tr('Under Clients › Create client, pick iOS and enter bundle ID')}{' '}
-                                  <code>{vc.google.bundleId}</code>{' '}
-                                  <Button variant="ghost" size="sm" onClick={() => copyBundleId(vc.google.bundleId)}>
-                                    {copiedBundle ? tr('Copied') : tr('Copy')}
-                                  </Button>
-                                </li>
-                              </ol>
-                              <div className="mrow-form team-keyform">
-                                <Input
-                                  className="plain"
-                                  value={googleClientId}
-                                  onChange={(e) => setGoogleClientId(e.target.value)}
-                                  onKeyDown={(e) => e.key === 'Enter' && googleClientId.trim() && (e.preventDefault(), saveVaultGoogle(googleClientId.trim()))}
-                                  placeholder="123456789-abc.apps.googleusercontent.com" // i18n-ignore
-                                  spellCheck={false}
-                                  aria-label={tr('Google OAuth client ID')}
-                                />
-                                <Button variant="ghost" size="sm" onClick={() => setGoogleGuide(false)}>
-                                  {tr('Cancel')}
-                                </Button>
-                                <Button
-                                  variant="primary"
-                                  size="sm"
-                                  kbd="↵"
-                                  busy={busy === 'vault:google'}
-                                  disabled={!googleClientId.trim() || !!busy}
-                                  onClick={() => saveVaultGoogle(googleClientId.trim())}
-                                >
-                                  {busy === 'vault:google' ? tr('Saving…') : tr('Save')}
-                                </Button>
-                              </div>
-                            </div>
-                          )}
-                        </>
-                      ) : (
-                        <div className="mrow-main muted">
-                          {tr('Google accounts that ask you are not set up on this server yet. Ask an admin to add a Google OAuth client here.')}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                  {savedGoogleClient && vc && (
-                    <div className="mrow">
-                      <div className="mrow-main">
-                        <Dot tone="ok" />
-                        <span className="mrow-name">{tr("This server's Google client")}</span>
-                        <span className="mrow-usage logins-desc mono" title={vc.google.clientId}>
-                          {vc.google.clientId}
-                        </span>
-                        <RowMenu
-                          label={tr("This server's Google client")}
-                          items={[
-                            {
-                              label: tr('Change'),
-                              run: () => {
-                                setGoogleClientId(vc.google.clientId ?? '');
-                                setGoogleGuide(true);
-                              },
-                            },
-                            {
-                              label: tr('Remove'),
-                              danger: true,
-                              confirm: tr('Click again to remove'),
-                              run: () => saveVaultGoogle(null),
-                            },
-                          ]}
-                        />
-                      </div>
-                      {googleGuide && (
-                        <div className="mrow-form team-keyform">
-                          <Input
-                            className="plain"
-                            value={googleClientId}
-                            autoFocus
-                            onChange={(e) => setGoogleClientId(e.target.value)}
-                            onKeyDown={(e) => e.key === 'Enter' && googleClientId.trim() && (e.preventDefault(), saveVaultGoogle(googleClientId.trim()))}
-                            placeholder="123456789-abc.apps.googleusercontent.com" // i18n-ignore
-                            spellCheck={false}
-                            aria-label={tr('Google OAuth client ID')}
-                          />
-                          <Button variant="ghost" size="sm" onClick={() => setGoogleGuide(false)}>
-                            {tr('Cancel')}
-                          </Button>
-                          <Button
-                            variant="primary"
-                            size="sm"
-                            kbd="↵"
-                            busy={busy === 'vault:google'}
-                            disabled={!googleClientId.trim() || !!busy}
-                            onClick={() => saveVaultGoogle(googleClientId.trim())}
-                          >
-                            {busy === 'vault:google' ? tr('Saving…') : tr('Save')}
-                          </Button>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              );
-            })()}
+
 
           <div className="mgroup">
             <div className="mrow">

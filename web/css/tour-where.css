@@ -1,4 +1,4 @@
-/* The desktop app's first screens (web/TourWhere.tsx): where agents live, setting up the server, the provider picker,
+/* The setup wizard's screens (web/ServerWizard.tsx, web/Onboarding.tsx): where agents live, setting up the server, the provider picker,
    the install live; the three short cards after a server's setup (web/Onboarding.tsx). */
 .tour-card.tw-wide { width: min(820px, 100%); }
 

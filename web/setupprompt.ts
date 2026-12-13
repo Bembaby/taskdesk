@@ -1,8 +1,7 @@
-// The setup watch's "Copy for my agent" (the tour's watch screen, web/TourWhere.tsx): the problem as a prompt for a
-// coding agent, in English like every prompt. The desktop app's separate "Set up a new server" window has the same
-// button (electron/setuppage.cjs), with a copy of these builders in electron/setupprompt.cjs, as it cannot load web
-// code: web/setupprompt.test.ts runs both on the same views, so change them together (#1333).
-import type { SetupView } from './TourWhere.tsx';
+// The setup progress' "Copy the problem for my coding agent" (the wizard's S5, web/ServerWizard.tsx): the problem as a
+// prompt for a coding agent, in English like every prompt. electron/setupprompt.cjs keeps a copy of these builders;
+// web/setupprompt.test.ts runs both on the same views, so change them together (#1333).
+import type { SetupView } from './setupapp.ts';
 
 /** For a coding agent: the failed step and the server's log, to find out what went wrong. */
 export function failurePrompt(v: SetupView): string {

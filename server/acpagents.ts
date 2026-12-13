@@ -53,7 +53,34 @@ export type AcpAgentSpec = {
   /** `_meta` of a turn's session/new, session/load and session/resume (Grok: `yoloMode`, full access without asking for
    *  each tool). Never sent by a one-shot, which stays read only. */
   turnMeta?: Record<string, unknown>;
+  /** The agent tells the sign-in's plan and its usage over an ACP extension call (`method`, answer read by
+   *  `readPlan(format, …)`). Such an agent signed in without an API key counts as a subscription (fallback.ts). */
+  plan?: { method: string; format: 'xai-billing' };
 };
+
+/** A plan's usage window, the same shape as the other providers' (antigravity.ts `UsageWindow`). */
+export type PlanWindow = { group: string; window: '5h' | 'day' | 'week' | 'month'; pct: number; resetsAt: number | null };
+/** What an agent says of its sign-in's plan: its name (SuperGrok) and its usage windows. */
+export type AcpPlan = { tier: string | null; usage: PlanWindow[] };
+
+/**
+ * Grok Build's `_x.ai/billing`: `{config: {creditUsagePercent, currentPeriod: {type: USAGE_PERIOD_TYPE_WEEKLY, end}},
+ * subscription_tier: 'SuperGrok'}`. Null when the answer has neither.
+ */
+export function readPlan(format: 'xai-billing', raw: unknown): AcpPlan | null {
+  if (format !== 'xai-billing' || !raw || typeof raw !== 'object') return null;
+  const r = raw as { config?: { creditUsagePercent?: unknown; currentPeriod?: { type?: unknown; end?: unknown } | null; billingPeriodEnd?: unknown } | null; subscription_tier?: unknown };
+  const tier = typeof r.subscription_tier === 'string' && r.subscription_tier.trim() ? r.subscription_tier.trim() : null;
+  const usage: PlanWindow[] = [];
+  const pct = r.config?.creditUsagePercent;
+  if (typeof pct === 'number' && Number.isFinite(pct)) {
+    const type = String(r.config?.currentPeriod?.type ?? '');
+    const window: PlanWindow['window'] = /DAILY|DAY/.test(type) ? 'day' : /MONTH/.test(type) ? 'month' : /HOUR/.test(type) ? '5h' : 'week';
+    const end = Date.parse(String(r.config?.currentPeriod?.end ?? r.config?.billingPeriodEnd ?? ''));
+    usage.push({ group: tier ?? 'Grok', window, pct: Math.max(0, Math.min(100, pct)), resetsAt: Number.isFinite(end) ? end : null });
+  }
+  return tier || usage.length ? { tier, usage } : null;
+}
 
 /** Where install-acp-agent.sh puts the pinned agents (root-owned; the wrapper starts only files in here). */
 export const AGENTS_ROOT = '/usr/local/lib/taskdesk-agents';
@@ -142,6 +169,7 @@ export const AGENTS: AcpAgentSpec[] = [
     // Device code: a link and a code, also on a server without a browser.
     login: ['login', '--device-auth'],
     turnMeta: { yoloMode: true },
+    plan: { method: '_x.ai/billing', format: 'xai-billing' },
     hint: 'xAI\'s Grok Build agent with your SuperGrok or X Premium plan (grok login), or an xAI API key.',
     docs: 'https://x.ai/cli',
     keyEnv: 'XAI_API_KEY',

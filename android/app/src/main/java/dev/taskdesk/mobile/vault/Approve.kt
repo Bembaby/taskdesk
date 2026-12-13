@@ -40,8 +40,25 @@ object Approve {
     suspend fun connector(api: Api, ctx: Context, g: VaultGrant, page: VaultPage): Note? {
         val path = "/api/vault/grants/${g.id}"
         val acc = page.accounts.firstOrNull { it.id == g.account }
+        // A connector whose key or sign-in stays on the server: the lock screen, then the approval alone (nothing to mint).
+        if (acc != null && acc.isServerConnector) {
+            val name = acc.connector ?: g.account
+            return try {
+                val ok = Auth.confirm(if (g.mode == "write") tr("Read and write access to {name}", "name" to name) else tr("Read access to {name}", "name" to name), tr("{n} min for {task}: {reason}", "n" to g.minutes, "task" to g.taskTitle, "reason" to g.reason))
+                if (!ok) return null
+                api.call("$path/approve", "POST", emptyMap<String, Any?>())
+                Note(true, tr("Approved until {time}.", "time" to time(g.minutes)))
+            } catch (e: Cancelled) {
+                null
+            } catch (e: Exception) {
+                failed(api, path, e.message ?: tr("Failed."))
+            }
+        }
         val p = acc?.let { a -> page.providers.firstOrNull { it.id == a.provider } }
-        if (acc == null || p == null) return failed(api, path, tr("This account is not set up on this phone."))
+        // The server knows the account, but not as a sign-in this app can open (a kind of connector newer than this
+        // build): say to update the app, not that the account is missing.
+        if (acc == null) return failed(api, path, tr("This account is not set up on this phone."))
+        if (p == null) return failed(api, path, tr("This request needs a newer Taskdesk app. Update the app and try again."))
         val write = g.mode == "write"
         return try {
             Auth.confirm(if (write) tr("Read and write access to {name}", "name" to (acc.connector ?: acc.email)) else tr("Read access to {name}", "name" to (acc.connector ?: acc.email)), tr("{n} min for {task}: {reason}", "n" to g.minutes, "task" to g.taskTitle, "reason" to g.reason))

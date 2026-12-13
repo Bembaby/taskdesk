@@ -3,6 +3,7 @@
 // the person's own Linux user, which can read none of the service's files. So it asks the service over loopback:
 //
 //   POST http://127.0.0.1:<port>/kitapi/secret/<get|set|list|import|checked>   Authorization: Bearer tdk_…
+//   POST http://127.0.0.1:<port>/kitapi/connector/reseal   the gateway's renewed sign-in of a sealed connector
 //
 // The key (`tdk_` + 32 random bytes) is the person's: the service keeps only its SHA-256 (<data>/kit-links.json), the
 // kit keeps the key and the address in its own local store as TASKDESK_KIT_VAULT (the Keychain on a Mac, the 0600
@@ -136,6 +137,12 @@ export async function handleKitApi(req: http.IncomingMessage, res: http.ServerRe
       const { name, service } = checkName(body.name, body.service);
       const f = putSecret(person, { name, service, value: body.value });
       return json(res, 200, { ok: true, created: f.created, vault: f.vault.name, level: f.vault.level });
+    }
+    // A sealed connector's sign-in the gateway renewed during an approval (connseal.ts): sealed again at once.
+    if (what === 'connector/reseal') {
+      const { resealFromKit } = await import('./connseal.ts');
+      resealFromKit(person, body);
+      return json(res, 200, { ok: true });
     }
     // No secret/rm: deleting a secret is the person's own click (Settings › Secrets), never a program's.
     if (what === 'secret/import') return json(res, 200, { results: importSecrets(person, body.items, typeof body.from === 'string' ? body.from : 'kit') });

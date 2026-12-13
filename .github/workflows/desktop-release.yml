@@ -50,6 +50,7 @@ on:
       - 'electron/**'
       - 'assets/Taskdesk.ico'
       - 'assets/Taskdesk.png'
+      - 'assets/windows-install.gif'
       - 'scripts/build-desktop.mjs'
       - 'scripts/desktop-linux.mjs'
       - 'mesh/go.mod'

@@ -1,12 +1,13 @@
 import LocalAuthentication
 import SwiftUI
 
-/// Settings › Your Mac (server mode): everything about the person's Mac in one place. The channel's state and
-/// "Run on my Mac without asking" (server/macchannel.ts), and the Mac guard (server/macguard.ts, MacGuard.swift):
-/// pairing this iPhone with the Mac, how long one approval lasts, the Mac's open requests and its access now. The one
-/// pairing also covers the Mac's website-logins key: right after it this iPhone adds that key (one Face ID), so on-request
-/// logins can be approved on the Mac with Touch ID too (WebLogins.swift, docs/logins.md "On the Mac").
-/// A Mac request's push (open: "mac") and a waiting request when the app comes to the front open this page.
+/// Settings › Your computer (server mode): everything about the person's computer in one place. The channel's state and
+/// "Run on my computer without asking" (server/macchannel.ts), linking this phone with the computer, and on a Mac the
+/// Computer guard (server/macguard.ts, MacGuard.swift): how long one approval lasts, the computer's open requests and its
+/// access now. The one pairing also covers the computer's website-logins key: right after it this phone adds that key
+/// (one Face ID), so on-request logins can be approved on the computer too, with its own check (ComputerCheck: Touch ID
+/// on a Mac, Windows Hello or the desktop app's confirmation on Windows, the confirmation on Linux; docs/logins.md).
+/// A computer request's push (open: "mac") and a waiting request when the app comes to the front open this page.
 struct MacView: View {
     @EnvironmentObject var store: Store
     @State private var mac: MacPage?
@@ -95,13 +96,31 @@ struct MacView: View {
     /// display here, never about a grant).
     private func pairedHere(_ g: VaultMac) -> Bool { g.paired && g.phone != nil && g.phone == myKey }
 
+    /// The guard's computer's platform (/api/vault's `mac`, else /api/mac `macs`; older servers: a Mac).
+    private var platform: String {
+        if let p = guardState?.platform { return p }
+        let list = mac?.macs ?? []
+        return (list.first { $0.id == guardState?.id } ?? list.first)?.platform ?? "mac"
+    }
+    /// How that computer approves (Touch ID, Windows Hello or the desktop app's confirmation), from the logins page.
+    private var check: String {
+        let c = logins?.computers?.first { ($0.platform ?? "mac") == platform } ?? ((logins?.mac?.platform ?? "mac") == platform ? logins?.mac : nil)
+        return ComputerCheck.name(platform, presence: c?.presence)
+    }
+
     @ViewBuilder private func guardSection(_ g: VaultMac) -> some View {
         let here = pairedHere(g)
-        let on = g.on ?? g.paired
+        let hasGuard = ComputerCheck.hasGuard(platform)
+        let on = hasGuard && (g.on ?? g.paired)
         Section {
-            LabeledContent(tr("Computer guard")) {
-                // Offline: what the Mac said last (the server keeps it), so a paired iPhone still shows as paired.
-                Text(g.id == nil ? tr("Computer offline") : g.connected ? (on ? tr("On") : tr("Off")) : "\(on ? tr("On") : tr("Off")) · " + tr("Computer offline")).foregroundStyle(on ? Color.green : .secondary) // i18n-ignore
+            // The Computer guard is a Mac's alone (its signed Touch ID helper); a Windows or Linux computer only links.
+            if hasGuard {
+                LabeledContent(tr("Computer guard")) {
+                    // Offline: what the Mac said last (the server keeps it), so a paired iPhone still shows as paired.
+                    Text(g.id == nil ? tr("Computer offline") : g.connected ? (on ? tr("On") : tr("Off")) : "\(on ? tr("On") : tr("Off")) · " + tr("Computer offline")).foregroundStyle(on ? Color.green : .secondary) // i18n-ignore
+                }
+            } else if g.id == nil || !g.connected {
+                LabeledContent(tr("Computer"), value: tr("Computer offline"))
             }
             // The phone app is paired with Taskdesk already; this row only says which phone approves the guard's requests.
             if g.paired || g.unpairQueued == true {
@@ -117,7 +136,7 @@ struct MacView: View {
                     // The server's "paired" alone proves nothing to this iPhone: only the person saw the Mac's dialog.
                     VStack(alignment: .leading, spacing: 8) {
                         Text(tr("Did your computer show exactly {code}, and did you click Trust there?", ["code": c.code])).font(.subheadline)
-                        Text(tr("Then your computer can approve website logins with Touch ID too: {biometry} once, this phone seals your on-request vaults to the computer's key.", ["biometry": Biometry.name])).font(.caption).foregroundStyle(.secondary)
+                        Text(tr("Then your computer can approve website logins too, with {check}: {biometry} once, this phone seals your on-request vaults to the computer's key.", ["check": check, "biometry": Biometry.name])).font(.caption).foregroundStyle(.secondary)
                         HStack {
                             Button {
                                 MacGuardKey.pairedLoginsKey = c.key
@@ -162,9 +181,16 @@ struct MacView: View {
                 Button(tr("Stop approvals on this phone"), role: .destructive) { Task { await unpairMac(g, keep: true) } }
                     .disabled(busy != nil)
             }
-        } header: { Text(tr("Computer guard")) } footer: {
-            Text(guardFooter(g, here: here, on: on))
+        } header: { Text(hasGuard ? tr("Computer guard") : tr("Linked with this phone")) } footer: {
+            Text(hasGuard ? guardFooter(g, here: here, on: on) : linkFooter(g, here: here))
         }
+    }
+
+    /// A Windows or Linux computer: no guard there, only the linking (its commands ask in the desktop app itself).
+    private func linkFooter(_ g: VaultMac, here: Bool) -> String {
+        if !g.connected && g.id != nil && here { return tr("Your computer is offline right now; this is what it said last.") }
+        if here { return tr("Linked: your vaults are on this phone and on your computer, and either one approves website logins (on the computer with {check}). Commands there ask you in the desktop app once per task.", ["check": check]) }
+        return g.connected ? tr("Link this phone to share your vaults with your computer; then it approves website logins too, with {check}. Commands there ask you in the desktop app once per task.", ["check": check]) : tr("Your computer is not connected to Taskdesk right now.")
     }
 
     private func guardFooter(_ g: VaultMac, here: Bool, on: Bool) -> String {
@@ -319,7 +345,7 @@ struct MacView: View {
                     confirmLogins = (loginsKey, code)
                     note = (true, tr("Your computer says yes. Confirm the code below."))
                 } else {
-                    note = (true, tr("Computer guard is on, if your computer showed {code} and you clicked Trust. Your computer now asks here before it runs anything for the server.", ["code": code]))
+                    note = (true, ComputerCheck.hasGuard(platform) ? tr("Computer guard is on, if your computer showed {code} and you clicked Trust. Your computer now asks here before it runs anything for the server.", ["code": code]) : tr("Linked, if your computer showed {code} and you clicked Trust.", ["code": code]))
                 }
             } else {
                 note = (false, (o["error"] as? String) ?? tr("The computer did not confirm."))
@@ -340,7 +366,7 @@ struct MacView: View {
         defer { busy = nil }
         triedAdd = true
         let ctx = LAContext()
-        let reason = code.map { tr("Let your computer (code {code}) approve website logins with Touch ID too", ["code": $0]) } ?? tr("Let your paired computer approve website logins with Touch ID too")
+        let reason = code.map { tr("Let your computer (code {code}) approve website logins too, with {check}", ["code": $0, "check": check]) } ?? tr("Let your paired computer approve website logins too, with {check}", ["check": check])
         ctx.localizedReason = reason
         do {
             do {
@@ -366,7 +392,7 @@ struct MacView: View {
                 keep[slug] = ["v": s.v, "epk": s.epk, "box": s.box, "kid": s.kid]
             }
             _ = try await api.send("/api/vault/logins/mac/approve", method: "POST", body: ["publicKey": macKey, "text": text, "signature": signature, "sealed": sealed, "keep": keep], timeout: 20)
-            note = (true, tr("Website logins on request can now be approved on your computer with Touch ID too."))
+            note = (true, tr("Website logins on request can now be approved on your computer too, with {check}.", ["check": check]))
         } catch { note = (false, error.localizedDescription) }
         await load()
     }
@@ -404,11 +430,12 @@ struct MacView: View {
             if o["ok"] as? Bool == true {
                 note = (true, o["queued"] as? Bool == true
                     ? tr("Stopped here. Your computer forgets this phone as soon as it is online again.")
-                    : keep ? (mac.on == true ? tr("This phone no longer approves. Your Computer guard stays as it is: requests now ask on the computer with Touch ID.") : tr("This phone no longer approves. Your Computer guard stays as it is: off.")) : tr("Computer guard is off."))
+                    : keep ? (!ComputerCheck.hasGuard(platform) ? tr("This phone no longer approves. Requests now ask on the computer, with {check}.", ["check": check]) : mac.on == true ? tr("This phone no longer approves. Your Computer guard stays as it is: requests now ask on the computer with Touch ID.") : tr("This phone no longer approves. Your Computer guard stays as it is: off.")) : tr("Computer guard is off."))
             } else if signed == nil {
                 note = (true, tr("Stopped here."))
             } else {
-                note = (false, tr("Stopped here, but your computer did not take it ({error}). On the computer: Taskdesk ⇧D › Computer guard › Forget the phone (Touch ID). Turning it on again here also replaces it.", ["error": (o["error"] as? String) ?? tr("no answer")]))
+                let why = (o["error"] as? String) ?? tr("no answer")
+                note = (false, ComputerCheck.hasGuard(platform) ? tr("Stopped here, but your computer did not take it ({error}). On the computer: Taskdesk ⇧D › Computer guard › Forget the phone (Touch ID). Turning it on again here also replaces it.", ["error": why]) : tr("Stopped here, but your computer did not take it ({error}). Linking this phone again replaces it.", ["error": why]))
             }
         } catch MacGuardKey.Failure.cancelled {
             return
@@ -421,6 +448,7 @@ struct MacView: View {
         busy = g.id
         defer { busy = nil }
         guard let n = await ApproveActions.mac(api: api, g) else { return }
+        Haptics.decided(ok: n.ok)
         note = n
         await load()
     }

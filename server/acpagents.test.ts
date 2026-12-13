@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AGENTS, AGENTS_ROOT, AGENT_ID, WRAPPER_MODES, agentEnv, agentSpec, antigravityModel, fullAccessCalls, learn, learnedOptions, lowReasoningCalls, modelCall, readOnlyCalls, resumeWay, sessionModels, sessionOptions, traitCalls, withConfig, withInstructions, type AcpSession } from './acpagents.ts';
+import { AGENTS, AGENTS_ROOT, AGENT_ID, WRAPPER_MODES, agentEnv, agentSpec, antigravityModel, fullAccessCalls, learn, learnedOptions, lowReasoningCalls, modelCall, readOnlyCalls, readPlan, resumeWay, sessionModels, sessionOptions, traitCalls, withConfig, withInstructions, type AcpSession } from './acpagents.ts';
 import { ENGINES, can } from './engines.ts';
 import { runAsCommand } from './runas.ts';
 import { AGENT_VENDOR, vendorOf } from '../web/vendors.ts';
@@ -308,4 +308,14 @@ test('Grok Build: xAI\'s agent, full access only in turns (one-shots stay read o
     process.env.PATH = was.PATH;
     fs.rmSync(home, { recursive: true, force: true });
   }
+});
+
+test('readPlan: Grok Build\'s _x.ai/billing gives the plan and its weekly usage', () => {
+  const raw = { config: { creditUsagePercent: 37, currentPeriod: { type: 'USAGE_PERIOD_TYPE_WEEKLY', start: '2026-12-12T14:33:16.225+00:00', end: '2026-12-19T14:33:16.225+00:00' }, prepaidBalance: { val: 0 } }, subscription_tier: 'SuperGrok' };
+  assert.deepEqual(readPlan('xai-billing', raw), { tier: 'SuperGrok', usage: [{ group: 'SuperGrok', window: 'week', pct: 37, resetsAt: Date.parse('2026-12-19T14:33:16.225Z') }] });
+  assert.equal(readPlan('xai-billing', { config: { currentPeriod: { type: 'USAGE_PERIOD_TYPE_DAILY' }, creditUsagePercent: 140 } })?.usage[0]?.pct, 100);
+  assert.equal(readPlan('xai-billing', { config: { currentPeriod: { type: 'USAGE_PERIOD_TYPE_DAILY' }, creditUsagePercent: 5 } })?.usage[0]?.window, 'day');
+  assert.equal(readPlan('xai-billing', null), null);
+  assert.equal(readPlan('xai-billing', { config: {} }), null);
+  assert.equal(agentSpec('grok-build')?.plan?.method, '_x.ai/billing');
 });

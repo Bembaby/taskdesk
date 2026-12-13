@@ -251,6 +251,15 @@ class Api(private val pairing: Pairing) {
     /** One page of the archive, newest first (`before`: the last page's `next`). */
     suspend fun archive(before: String? = null): ArchivePage =
         json.decodeFromString(ArchivePage.serializer(), send("/api/tasks/archive" + (before?.let { "?before=" + java.net.URLEncoder.encode(it, "UTF-8") } ?: "")))
+    /** The person's projects (GET /api/projects); null: an older server without projects (404), the list stays as it was. */
+    suspend fun projects(): dev.taskdesk.mobile.ProjectsInfo? = try {
+        json.decodeFromString(dev.taskdesk.mobile.ProjectsInfo.serializer(), send("/api/projects"))
+    } catch (e: ApiException) {
+        if (e.code == 404) null else throw e
+    }
+    /** A project's chats of mine, archived ones too (GET /api/tasks?project=<id>). */
+    suspend fun projectTasks(id: String): List<TaskItem> =
+        json.decodeFromString(ListSerializer(TaskItem.serializer()), send("/api/tasks?project=" + enc(id)))
     suspend fun events(id: String): List<ChatEvent> = json.decodeFromString(ListSerializer(ChatEvent.serializer()), send("/api/tasks/$id/events"))
     suspend fun me(): Me = json.decodeFromString(Me.serializer(), send("/api/me"))
 
@@ -391,16 +400,20 @@ class Api(private val pairing: Pairing) {
     /** `model`: a model of `provider`, or "auto" (Automatic); null: the person's default. `voice`: a recording as the task.
      *  `id`: picked by the app, so the task shows before Taskdesk answers (the same id again is the same request).
      *  `incognito`: the agent runs in a box of its own (no folder, place or model). `id` is also the send's
-     *  Idempotency-Key, so a try whose answer was lost never starts a second task (#984). */
-    suspend fun newTask(prompt: String, cwd: String, place: String?, provider: String? = null, model: String? = null, voice: String? = null, id: String? = null, incognito: Boolean = false): TaskItem =
+     *  Idempotency-Key, so a try whose answer was lost never starts a second task (#984). `projectId`: the task goes
+     *  into that project (Projects.kt). */
+    suspend fun newTask(prompt: String, cwd: String, place: String?, provider: String? = null, model: String? = null, voice: String? = null, id: String? = null, incognito: Boolean = false, traits: Map<String, JsonPrimitive>? = null, projectId: String? = null): TaskItem =
         json.decodeFromString(TaskItem.serializer(), send("/api/tasks", "POST", buildMap {
             put("prompt", prompt); put("cwd", if (incognito) "" else cwd)
+            // A task in a project: the project's folder replaces Automatic (an explicit folder wins), its instructions go along.
+            if (projectId != null && !incognito) put("projectId", projectId)
             if (id != null) put("id", id)
             if (incognito) put("incognito", true)
             if (place != null && !incognito) put("place", place)
             if (provider != null) put("provider", provider)
             if (model != null) put("model", model)
             if (voice != null) put("voice", voice)
+            if (!traits.isNullOrEmpty() && !incognito) put("traits", traits)
         }, key = id?.let(::newTaskKey)))
 
     /** A new task's Idempotency-Key: from its id, the same on every try (the iPhone's API.newTaskKey). */
@@ -429,10 +442,12 @@ class Api(private val pairing: Pairing) {
     /** The phone's FCM token (server push.ts registerPhone, platform "fcm"), with what the server needs to reach a public
      *  build through the push relay: the app's id, its Firebase project and the phone's key for sealed notifications.
      *  `off`: the kinds this phone does not want (push.ts NOTIFY_KINDS). Returns whether Taskdesk can reach it (`configured`). */
-    suspend fun registerPush(token: String, name: String, muted: Boolean, off: List<String>, key: String?, bundle: String, project: String): Boolean? {
+    suspend fun registerPush(token: String, name: String, muted: Boolean, off: List<String>, key: String?, bundle: String, project: String, sid: String? = null): Boolean? {
         val r = send("/api/push", "POST", buildMap {
             put("token", token); put("platform", "fcm"); put("env", "production"); put("name", name); put("muted", muted); put("off", off)
             put("bundle", bundle); if (project.isNotEmpty()) put("project", project); if (key != null) put("key", key)
+            // The phone's own id of this server (SavedServers): the server sends it back in every push (docs/multi-server-push.md).
+            if (!sid.isNullOrEmpty()) put("sid", sid.take(256))
         })
         return runCatching { json.parseToJsonElement(r).jsonObject["configured"]?.jsonPrimitive?.booleanOrNull }.getOrNull()
     }

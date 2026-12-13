@@ -18,6 +18,7 @@ import { DE_SENDTIME } from './sendtime.ts';
 import { DE_INBOXCAL } from './inboxcal.ts';
 import { DE_PEOPLE } from './people.ts';
 import { DE_SECRETS } from './secrets.ts';
+import { DE_SERVERS } from './servers.ts';
 
 export const PARTS: Record<string, Record<string, string>> = {
   app: DE_APP,
@@ -39,4 +40,5 @@ export const PARTS: Record<string, Record<string, string>> = {
   inboxcal: DE_INBOXCAL,
   people: DE_PEOPLE,
   secrets: DE_SECRETS,
+  servers: DE_SERVERS,
 };

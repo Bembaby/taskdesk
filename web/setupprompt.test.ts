@@ -1,10 +1,10 @@
-// "Copy for my agent" in the tour (web/setupprompt.ts) and in the desktop app's separate setup window
+// "Copy for my agent" in the tour (web/setupprompt.ts) and in its old copy
 // (electron/setupprompt.cjs): the same prompt for the same setup, so the two can't drift apart (#1333).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { failurePrompt, fixPrompt, helpPrompt } from './setupprompt.ts';
-import type { SetupView } from './TourWhere.tsx';
+import type { SetupView } from './setupapp.ts';
 
 const require = createRequire(import.meta.url);
 const app = require('../electron/setupprompt.cjs');

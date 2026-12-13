@@ -62,11 +62,20 @@ final class VoiceOutbox: ObservableObject {
         /// text, which tells the language.
         var onDevice: Bool?
         var heard: String?
+        /// The saved server it was recorded for (Servers.swift); it goes only there, also after a switch. nil: an
+        /// older build's item (the current server).
+        var sid: String?
 
         struct NewTask: Codable, Equatable {
             var cwd: String
             var place: String?
             var incognito: Bool
+            /// The model picked on New task and its options (nil: the default model).
+            var provider: String? = nil
+            var model: String? = nil
+            var traits: ModelOptions.Traits? = nil
+            /// New task in a project (Projects.swift): the task goes into it.
+            var projectId: String? = nil
         }
 
         var event: ChatEvent {
@@ -123,6 +132,7 @@ final class VoiceOutbox: ObservableObject {
             item.heard = heard
             if !SpeechToText.onDevice { item.voiceId = voiceId }
         }
+        item.sid = store.pairing?.id
         items.append(item)
         Task { await run(item.id, store: store, onFail: onFail) }
     }
@@ -150,7 +160,16 @@ final class VoiceOutbox: ObservableObject {
     }
 
     private func run(_ id: String, store: Store, onFail: (@MainActor (String) -> Void)?) async {
-        guard let api = store.api else { fail(id, APIError.notPaired.errorDescription ?? tr("Not connected yet."), store: store, onFail: onFail); return }
+        guard var api = store.api else { fail(id, APIError.notPaired.errorDescription ?? tr("Not connected yet."), store: store, onFail: onFail); return }
+        // Recorded for another saved server than the one the app is on now: it goes there, with that server's token.
+        // A server on the Taskdesk network is reached only while the app is on it (one node at a time): it waits.
+        if let sid = items.first(where: { $0.id == id })?.sid, sid != api.pairing.id {
+            guard let p = Pairing.load(id: sid), p.mesh == nil else {
+                fail(id, tr("Not sent: switch to its server to send it."), store: store, onFail: onFail)
+                return
+            }
+            api = API(pairing: p)
+        }
         do {
             guard let first = items.first(where: { $0.id == id }) else { return }
             // In the task's send order: a message typed after this one waits for its upload (SendOrder).
@@ -179,7 +198,7 @@ final class VoiceOutbox: ObservableObject {
             guard !text.isEmpty else { throw APIError.http(0, tr("Nothing heard")) }
             if let n = it.newTask {
                 let taskId = it.taskId
-                _ = try await Self.retrying { try await api.newTask(prompt: text, cwd: n.incognito ? "" : n.cwd, place: n.place, id: taskId, incognito: n.incognito) }
+                _ = try await Self.retrying { try await api.newTask(prompt: text, cwd: n.incognito ? "" : n.cwd, place: n.place, id: taskId, incognito: n.incognito, provider: n.provider, model: n.model, traits: n.traits, projectId: n.projectId) }
                 _ = await store.refresh()
             } else {
                 let taskId = it.taskId, askId = it.askId
@@ -199,7 +218,7 @@ final class VoiceOutbox: ObservableObject {
         if let n = it.newTask {
             let typed = it.typed, taskId = it.taskId, asText = it.asText == true
             _ = try await Self.retrying {
-                try await api.newTask(prompt: typed, cwd: n.incognito ? "" : n.cwd, place: n.place, id: taskId, incognito: n.incognito, voice: voiceId, voiceText: asText)
+                try await api.newTask(prompt: typed, cwd: n.incognito ? "" : n.cwd, place: n.place, id: taskId, incognito: n.incognito, voice: voiceId, voiceText: asText, provider: n.provider, model: n.model, traits: n.traits, projectId: n.projectId)
             }
             _ = await store.refresh()
         } else {

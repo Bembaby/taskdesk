@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { chatUrl, loadSession, repair, runLoop, askOnce, runCommand, LoopHttpError, type LoopUsage, type Msg } from './agentloop.ts';
+import { chatUrl, loadSession, repair, runLoop, askOnce, runCommand, runBuiltin, LoopHttpError, type LoopUsage, type Msg } from './agentloop.ts';
 import { loopEndpoint, loopFunctionName, loopInstructions, ollamaWindow, OLLAMA_DEFAULT_WINDOW, INSTRUCTIONS_MAX } from './loopturn.ts';
 import { loopGuard, matches, preToolHooks } from './loophooks.ts';
 
@@ -268,6 +268,18 @@ test('guard: a PreToolUse hook that exits 2 refuses the call; the Bot level is c
   assert.equal(results[1], 'two');
 });
 
+test('a tool output cut through an emoji still goes out as valid JSON', async () => {
+  // 1 + 20,000 emoji is 40,001 UTF-16 units: the cut to 30,000 keeps the first 15,000, which ends in half an emoji.
+  const s = await fakeServer([{ calls: [{ name: 'Bash', args: { command: `"${process.execPath}" -e "process.stdout.write('a' + '🎉'.repeat(20000))"` } }] }, { text: 'Seen.' }]);
+  const r = await runLoop(base(s.url, 'emoji'), 'Print emoji', 'loop-emoji');
+  await s.close();
+  assert.equal(r.lastText, 'Seen.');
+  const out = s.seen[1].req.messages.find((m) => m.role === 'tool') as { content: string };
+  assert.match(out.content, /characters cut/);
+  assert.doesNotMatch(out.content, /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/, 'no half of a surrogate pair in the request');
+  assert.ok(out.content.includes('\uFFFD'));
+});
+
 test('Bash: a child started in the background does not hold the command; it keeps running', async () => {
   const pidFile = path.join(dir, 'bg.pid');
   const t0 = Date.now();
@@ -388,4 +400,23 @@ test('engines: a custom endpoint runs on the loop only by its own setting; loop 
   assert.equal(foreignSession('3f2a-uuid', 'claude'), false);
   assert.equal(foreignSession('3f2a-uuid', 'loop'), true);
   assert.equal(foreignSession('loop-1', 'loop'), false);
+});
+
+test('a command cancelled before spawn does no work', async () => {
+  const r = await runCommand('bash', ['-c', 'echo started'], { cwd: dir, timeoutMs: 5000, signal: AbortSignal.abort() });
+  assert.equal(r.code, null);
+  assert.equal(r.out, '');
+  assert.equal(r.timedOut, false);
+});
+
+test('Bash reports a signal exit as a failed tool call, keeping partial output', async () => {
+  const r = await runBuiltin('Bash', { command: 'echo partial; kill -TERM $$' }, { cwd: dir });
+  assert.equal(r.isError, true);
+  assert.match(r.text, /partial.*SIGTERM/s);
+});
+
+test('a cancelled Grep is not an empty successful search', async () => {
+  const r = await runBuiltin('Grep', { pattern: 'example', path: dir }, { cwd: dir, signal: AbortSignal.abort() });
+  assert.equal(r.isError, true);
+  assert.match(r.text, /cancelled/);
 });

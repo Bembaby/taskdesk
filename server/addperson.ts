@@ -6,11 +6,11 @@
 //   here. A path unit (deploy/taskdesk-people.path) starts deploy/taskdesk-people.service, which runs
 //   scripts/server/people-request.sh as root: it reads the file without following a link, checks every field again with
 //   its own rules, runs scripts/add-person.sh, then install-server.sh (the new person's home must be writable for the
-//   service, which restarts once) and, on a Taskdesk network server, makes the person's first join code.
+//   service, which restarts once) and, on a Taskdesk network server, makes the person's first invite link.
 // - the state, written by that script into /var/lib/taskdesk-people/status.json (root-owned, readable here): running,
-//   done (with the join code on a Taskdesk network server) or failed (with the last lines of what went wrong).
+//   done (with the invite link on a Taskdesk network server) or failed (with the last lines of what went wrong).
 //
-// Who: an admin's own click (never an agent). The join code is for the new person's first device: valid 30 minutes.
+// Who: an admin's own click (never an agent). The invite link is for the new person's first device: valid 30 minutes.
 import fs from 'node:fs';
 import path from 'node:path';
 import { cleanName, nameFree, type PersonId } from './people.ts';
@@ -92,7 +92,7 @@ export type AddStatus = {
   state?: AddState;
   id?: string;
   name?: string;
-  /** A one-time join code for the person's first device (Taskdesk network servers only). */
+  /** A one-time invite link for the person's first device (Taskdesk network servers only). */
   code?: string;
   /** What went wrong (the last lines of the run) or a short note. */
   message?: string;

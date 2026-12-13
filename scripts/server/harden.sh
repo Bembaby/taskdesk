@@ -369,7 +369,7 @@ echo
 if locked_down; then
   ok "done"
 elif mesh_way_in; then
-  echo "  Next, once a computer has joined and SSH over the Taskdesk network works (Settings › Places › Taskdesk network):"
+  echo "  Next, once a computer is connected and SSH over the Taskdesk network works (Settings › Places › Taskdesk network):"
   echo "    sudo $0 --lockdown"
 else
   echo "  Next, once \`sudo tailscale up --ssh\` ran and SSH over Tailscale works from another device:"

@@ -1,5 +1,5 @@
 // The Taskdesk network in the desktop app (Mac, Windows, Linux; docs/mesh.md, "The client contract"): a computer joins
-// a Taskdesk server's own network with a join code from Settings › Taskdesk network, without Tailscale.
+// a Taskdesk server's own network with an invite link from Settings › Taskdesk network, without Tailscale.
 //
 // The app carries the helper `taskdesk-net` (mesh/cmd/taskdesk-net, Go, built per platform next to these files). On
 // every start with a mesh server it runs the helper, which starts this computer's node (its keys in a state folder
@@ -31,21 +31,21 @@ function helperPath(dir, { platform = process.platform, exists = fs.existsSync }
   return exists(p) ? p : null;
 }
 
-/** A join code is the link taskdesk://join?control=…&target=…&key=… (server/mesh.ts joinCode). */
+/** An invite link is the link taskdesk://join?control=…&target=…&key=… (server/mesh.ts joinCode). */
 const looksLikeJoin = (text) => /^\s*taskdesk:\/\/join\?/i.test(String(text || ''));
 
 /**
- * The parts of a join code, checked: the control URL (https, an origin), the server's name on the network (host:port)
+ * The parts of an invite link, checked: the control URL (https, an origin), the server's name on the network (host:port)
  * and the one-time key. Throws with a sentence for the person when the code is not one.
  */
 function parseJoin(text) {
   const raw = String(text || '').trim();
-  if (!looksLikeJoin(raw)) throw new Error('This is not a join code. It starts with taskdesk://join.');
+  if (!looksLikeJoin(raw)) throw new Error('This is not an invite link. It starts with taskdesk://join.');
   let q;
   try {
     q = new URL(raw).searchParams;
   } catch {
-    throw new Error('The join code is cut off. Copy it again from Settings › Taskdesk network.');
+    throw new Error('The invite link is cut off. Copy it again from Settings › Taskdesk network.');
   }
   const control = q.get('control') || '';
   const target = q.get('target') || '';
@@ -59,11 +59,11 @@ function parseJoin(text) {
   // http only for a control on this computer (tests); a real server's network always has https.
   const loop = c && c.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(c.hostname);
   if (!c || !(c.protocol === 'https:' || loop) || c.username || c.password || c.pathname !== '/' || c.search || c.hash) {
-    throw new Error('The join code has no valid server address. Copy it again from Settings › Taskdesk network.');
+    throw new Error('The invite link has no valid server address. Copy it again from Settings › Taskdesk network.');
   }
   const m = /^([a-z0-9][a-z0-9.-]*):(\d{1,5})$/i.exec(target);
-  if (!m || Number(m[2]) < 1 || Number(m[2]) > 65535) throw new Error('The join code names no server. Copy it again from Settings › Taskdesk network.');
-  if (!/^[\w-]{8,200}$/.test(key)) throw new Error('The join code has no valid key. Copy it again from Settings › Taskdesk network.');
+  if (!m || Number(m[2]) < 1 || Number(m[2]) > 65535) throw new Error('The invite link names no server. Copy it again from Settings › Taskdesk network.');
+  if (!/^[\w-]{8,200}$/.test(key)) throw new Error('The invite link has no valid key. Copy it again from Settings › Taskdesk network.');
   return { control: c.origin, target: target.toLowerCase(), key };
 }
 
@@ -87,8 +87,8 @@ function stateDir(userData, control) {
 }
 
 /**
- * Where a join code's new node comes up: a fresh folder next to the server's own, never the old node's keys. tsnet
- * ignores a join key while its folder holds a node, so a join as another person (File › Change Server…) kept the old
+ * Where an invite link's new node comes up: a fresh folder next to the server's own, never the old node's keys. tsnet
+ * ignores a join key while its folder holds a node, so a join as another person (File › Server › Add Server…) kept the old
  * node and Headscale got two nodes of one machine key, the new one never online (#1112). Only a join that worked
  * replaces the server's folder (replaceState); a failed one leaves the old node as it was.
  */
@@ -245,7 +245,7 @@ function errorText(stderr, code) {
     .map((l) => l.replace(/^\d{4}\/\d\d\/\d\d \d\d:\d\d:\d\d /, '').trim())
     .filter(Boolean);
   const last = lines.pop() || `The Taskdesk network stopped (exit ${code}).`;
-  if (/invalid key|authkey|auth key|expired|not valid|key.*(used|unknown)/i.test(last)) return 'The join code is used up or expired (they hold 30 minutes). Make a new one in Settings › Taskdesk network.';
+  if (/invalid key|authkey|auth key|expired|not valid|key.*(used|unknown)/i.test(last)) return 'The invite link is used up or expired (they hold 30 minutes). Make a new one in Settings › Taskdesk network.';
   if (/address already in use|bind/i.test(last)) return 'The port of the Taskdesk network is taken on this computer.';
   return last.length > 300 ? `${last.slice(0, 300)}…` : last;
 }

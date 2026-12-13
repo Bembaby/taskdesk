@@ -196,6 +196,11 @@ test('adoptGithubConnector: one github connector, old ones and their own keys go
   const again = adoptGithubConnector(io)
   assert.deepEqual(again, { added: false, updated: false, removed: [], keys: [] })
   assert.equal(regs.length, 1)
+  // Its level is the person's: a refresh keeps "Asks you" (and "Never for agents").
+  all.github.level = 'approval'
+  assert.deepEqual(adoptGithubConnector(io), { added: false, updated: false, removed: [], keys: [] })
+  assert.equal(all.github.level, 'approval')
+  assert.equal(regs.length, 1)
 })
 
 test('isGithubMcp matches only GitHub\'s MCP host', () => {

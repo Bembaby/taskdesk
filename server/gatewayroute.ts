@@ -46,7 +46,9 @@ const HOP = new Set(['host', 'connection', 'keep-alive', 'transfer-encoding', 'u
 /** Forwards the request to the gateway on 127.0.0.1 and streams the answer back (MCP answers may be server-sent events). */
 export function proxyGateway(req: http.IncomingMessage, res: http.ServerResponse, target: { port: number; path: string }) {
   const headers: http.OutgoingHttpHeaders = {};
-  for (const [k, v] of Object.entries(req.headers)) if (v !== undefined && !HOP.has(k) && !k.startsWith('tailscale-')) headers[k] = v;
+  // x-taskdesk-grant*: an approval's headers come only from Taskdesk itself (vaultmcp.ts, straight to 127.0.0.1), never
+  // from a client through here, so a client with the gateway key cannot pass off its own as an approval.
+  for (const [k, v] of Object.entries(req.headers)) if (v !== undefined && !HOP.has(k) && !k.startsWith('tailscale-') && !k.startsWith('x-taskdesk-grant')) headers[k] = v;
   headers.host = `127.0.0.1:${target.port}`;
   const up = http.request({ host: '127.0.0.1', port: target.port, method: req.method, path: target.path, headers }, (r) => {
     res.writeHead(r.statusCode ?? 502, r.headers);

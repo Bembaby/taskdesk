@@ -9,11 +9,11 @@ const m = require('./mesh.cjs');
 
 const CODE = 'taskdesk://join?control=https%3A%2F%2Fmesh.example.com&target=taskdesk.mesh.internal%3A80&key=hskey-auth-0123456789abcdef';
 
-test('a join code: control, target and key, checked', () => {
+test('an invite link: control, target and key, checked', () => {
   assert.equal(m.looksLikeJoin(`  ${CODE}\n`), true);
   assert.equal(m.looksLikeJoin('https://taskdesk.example.com'), false);
   assert.deepEqual(m.parseJoin(` ${CODE} `), { control: 'https://mesh.example.com', target: 'taskdesk.mesh.internal:80', key: 'hskey-auth-0123456789abcdef' });
-  assert.throws(() => m.parseJoin('https://x'), /not a join code/);
+  assert.throws(() => m.parseJoin('https://x'), /not an invite link/);
   assert.throws(() => m.parseJoin(CODE.replace('https%3A', 'http%3A')), /server address/);
   assert.throws(() => m.parseJoin(CODE.replace('mesh.example.com', 'mesh.example.com%2Fpath')), /server address/);
   assert.throws(() => m.parseJoin(CODE.replace('%3A80', '')), /names no server/);

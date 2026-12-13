@@ -38,6 +38,13 @@ struct SSEParser {
     /// The task id of an `event: task` (`{"id":"…"}`).
     static func taskId(_ data: String) -> String? { object(data)?["id"] as? String }
 
+    /// An `event: delta` (`{"id":…,"at":n,"text":…}`): the open chat's agent text, `text` at UTF-16 offset `at`.
+    static func delta(_ data: String) -> (id: String, at: Int, text: String)? {
+        guard let o = object(data), let id = o["id"] as? String, let at = (o["at"] as? NSNumber)?.intValue, at >= 0,
+              let text = o["text"] as? String else { return nil }
+        return (id, at, text)
+    }
+
     /// The server's heartbeat in seconds from its `hello` (`{"hb":<ms>}`).
     static func heartbeat(_ data: String) -> TimeInterval? {
         guard let ms = (object(data)?["hb"] as? NSNumber)?.doubleValue, ms > 0 else { return nil }
@@ -58,6 +65,8 @@ struct SSEParser {
 /// Pauses (`paused`, the polls run meanwhile): an older server without the route (404) or a token it refuses (401) for
 /// an hour, `replaced` (a newer stream of the same person took its place) for 5 minutes; coming back to the front
 /// ends a pause. It runs only while the app is in front (`Store.start` / `stop`).
+/// The open chat's task goes along as `?task=` (`watch`): the server then sends that chat's agent text as it writes it
+/// (`delta`, `delta-end`, into `AgentText`). Another chat opening starts a new stream for it.
 @MainActor
 final class LiveStream {
     /// An `event: task`: the task's chat changed (object: its id), or the stream (re)connected (object: nil, every open
@@ -76,6 +85,8 @@ final class LiveStream {
     private var paused: (pairing: Pairing, until: Date)?
     /// The server's heartbeat (its `hello`), for the next connection's idle wait.
     private var heartbeat: TimeInterval = 20
+    /// The open chat (`?task=`): its agent's text comes on this stream.
+    private(set) var watching: String?
 
     /// Waits before the next try after a break: 1, 2, 5, then every 10 s.
     nonisolated static let backoff: [Double] = [1, 2, 5, 10]
@@ -114,6 +125,14 @@ final class LiveStream {
         task?.cancel()
         task = nil
         if connected { connected = false }
+    }
+
+    /// A chat opened: a running stream starts again for it (a stopped or paused one takes it along when it starts).
+    /// The same chat again, or going back to the list, changes nothing (no new connection for that).
+    func watch(_ taskId: String, api: API?) {
+        guard taskId != watching else { return }
+        watching = taskId
+        if task != nil { restart(api) }
     }
 
     /// A new network (MeshNet.changed) or a new pairing: the old connection may be dead; a new one at once.
@@ -155,7 +174,8 @@ final class LiveStream {
         var said = false
         do {
             try await api.ready()
-            guard var r = api.request("/api/stream") else { return .failed }
+            let path = watching.flatMap { $0.addingPercentEncoding(withAllowedCharacters: .alphanumerics) }.map { "/api/stream?task=\($0)" } ?? "/api/stream"
+            guard var r = api.request(path) else { return .failed }
             r = api.fresh(r)
             r.timeoutInterval = LiveStream.idleWait(heartbeat: heartbeat)
             r.setValue("text/event-stream", forHTTPHeaderField: "Accept")
@@ -186,15 +206,20 @@ final class LiveStream {
                     connected = true
                     if let hb = SSEParser.heartbeat(ev.data) { heartbeat = hb }
                     onList()
+                    AgentText.staleAll()
                     NotificationCenter.default.post(name: LiveStream.taskChanged, object: nil)
                 case "tasks":
                     onList()
                 case "task":
                     if let id = SSEParser.taskId(ev.data) { NotificationCenter.default.post(name: LiveStream.taskChanged, object: id) }
+                case "delta":
+                    if let d = SSEParser.delta(ev.data) { AgentText.apply(d.id, at: d.at, piece: d.text) }
+                case "delta-end":
+                    if let id = SSEParser.taskId(ev.data) { AgentText.end(id) }
                 case "replaced":
                     return .replaced
                 default:
-                    break // newer kinds (the agent's text, later) are for a newer app
+                    break // newer kinds are for a newer app
                 }
             }
         } catch {

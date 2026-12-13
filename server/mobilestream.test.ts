@@ -26,9 +26,9 @@ const orig = console.error;
 console.error = () => {};
 reloadPeople();
 console.error = orig;
-const { addEvent, createTask, deleteTask, updateTask } = await import('./store.ts');
+const { addEvent, broadcast, createTask, deleteTask, updateTask } = await import('./store.ts');
 const { mobileHandler, mobileTokenFor } = await import('./mobile.ts');
-const { streamCount, MAX_PER_PERSON } = await import('./mobilestream.ts');
+const { streamCount, MAX_PER_PERSON, MAX_CHUNK } = await import('./mobilestream.ts');
 
 const whois = async (ip: string) => (ip === '127.0.0.1' ? undefined : null);
 const server = http.createServer(mobileHandler(async () => {}, () => {}, whois));
@@ -146,4 +146,92 @@ test(`at most ${MAX_PER_PERSON} streams per person: a new one ends the oldest, w
   assert.ok(!list[1].ended() && !other.ended());
   for (const s of [...list, other, extra]) s.end();
   await until('all let go', () => streamCount() === 0, 3000);
+});
+
+// The agent's text of the open chat (`?task=`), as the web shows it while the agent writes (runner.ts `delta`).
+type Delta = { id: string; at: number; text: string };
+const deltas = (s: Open, id?: string) =>
+  s
+    .events()
+    .filter((e) => e.event === 'delta')
+    .map((e) => JSON.parse(e.data) as Delta)
+    .filter((d) => !id || d.id === id);
+/** The text as the app puts it together (at 0 starts a new one). */
+const joined = (s: Open, id: string) => deltas(s, id).reduce((t, d) => (d.at === 0 ? d.text : d.at === t.length ? t + d.text : t), '');
+const say = (taskId: string, text: string) => broadcast({ type: 'delta', taskId, text });
+
+test("the open chat's agent text streams to a stream that watches it and may read it, batched, with an end", async () => {
+  const task = createTask({ prompt: 'p', cwd: work, model: 'sonnet', owner: 'ann' });
+  const other = createTask({ prompt: 'other', cwd: work, model: 'sonnet', owner: 'ann' });
+  const chat = createTask({ prompt: 'chat', cwd: work, model: 'sonnet', owner: 'ann', channel: 'whatsapp' });
+  const ann = await open(mobileTokenFor('ann'), `?task=${task.id}`);
+  const plain = await open(mobileTokenFor('ann'));
+  const bobChat = await open(mobileTokenFor('bob'), `?task=${chat.id}`);
+  await until('hello', () => [ann, plain, bobChat].every((s) => has(s, 'hello')), 3000);
+
+  // Many small pieces in one go: one event with all of them (at most one write per DELTA_GAP_MS).
+  const words = Array.from({ length: 30 }, (_, i) => `w${i} `);
+  for (const w of words) say(task.id, w);
+  say(other.id, 'not watched');
+  say(chat.id, 'secret');
+  await until('ann gets the text', () => joined(ann, task.id) === words.join(''), 3000, { detail: () => ann.text() });
+  assert.equal(deltas(ann).length, 1, 'batched into one event');
+  assert.deepEqual(deltas(ann)[0], { id: task.id, at: 0, text: words.join('') });
+  // More: only the new part, at the end of what went out.
+  say(task.id, 'more');
+  await until('the rest', () => joined(ann, task.id) === `${words.join('')}more`, 3000);
+  assert.equal(deltas(ann).at(-1)?.at, words.join('').length);
+
+  // The text became a message: the part not sent yet and the end come at once; a new text starts at 0.
+  say(task.id, ' tail');
+  broadcast({ type: 'delta-clear', taskId: task.id });
+  await until('the end', () => has(ann, 'delta-end', { id: task.id }), 3000);
+  assert.equal(joined(ann, task.id), `${words.join('')}more tail`);
+  say(task.id, 'second');
+  await until('a new text', () => deltas(ann).at(-1)?.text === 'second', 3000);
+  assert.equal(deltas(ann).at(-1)?.at, 0);
+
+  // A stream opened while the agent writes gets what it wrote so far at once (a reconnect misses nothing).
+  const late = await open(mobileTokenFor('bob'), `?task=${task.id}`);
+  await until('the late stream gets the text so far', () => joined(late, task.id) === 'second', 3000, { detail: () => late.text() });
+
+  // Never another task's text, nor a task the person may not read, nor to a stream that watches nothing.
+  assert.ok(!ann.text().includes('not watched') && !ann.text().includes('secret'));
+  assert.equal(deltas(plain).length, 0);
+  assert.equal(deltas(bobChat).length, 0);
+  assert.ok(!bobChat.text().includes('secret'));
+  broadcast({ type: 'delta-clear', taskId: task.id });
+  broadcast({ type: 'delta-clear', taskId: other.id });
+  broadcast({ type: 'delta-clear', taskId: chat.id });
+  await until('the late stream hears the end', () => has(late, 'delta-end'), 3000);
+  assert.ok(!has(plain, 'delta-end') && !has(bobChat, 'delta-end'));
+  for (const s of [ann, plain, bobChat, late]) s.end();
+  await until('let go', () => streamCount() === 0, 3000);
+});
+
+test('a long text goes out in pieces of at most MAX_CHUNK; a task the person can no longer read stops it', async () => {
+  const chat = createTask({ prompt: 'chat', cwd: work, model: 'sonnet', owner: 'ann', channel: 'whatsapp' });
+  const ann = await open(mobileTokenFor('ann'), `?task=${chat.id}`);
+  await until('hello', () => has(ann, 'hello'), 3000);
+  // Emoji (surrogate pairs) across the piece boundaries: no piece ends inside one.
+  const long = 'a' + '\u{1F600}'.repeat(MAX_CHUNK);
+  say(chat.id, long);
+  await until('the whole text', () => joined(ann, chat.id) === long, 5000, { detail: () => `${deltas(ann).length} pieces` });
+  assert.ok(deltas(ann).length >= 2);
+  for (const d of deltas(ann)) {
+    assert.ok(d.text.length <= MAX_CHUNK);
+    assert.ok(!/[\ud800-\udbff]$/.test(d.text), 'no piece ends in half a pair');
+  }
+  // The WhatsApp chat is now bob's: ann's stream gets nothing more of it.
+  const before = deltas(ann).length;
+  updateTask(chat.id, { owner: 'bob' });
+  say(chat.id, 'for bob only');
+  broadcast({ type: 'delta-clear', taskId: chat.id });
+  say(chat.id, 'and more');
+  await new Promise((r) => setTimeout(r, 300)); // allow: proving nothing more arrives (three write rounds)
+  assert.equal(deltas(ann).length, before);
+  assert.ok(!ann.text().includes('for bob only') && !ann.text().includes('and more') && !has(ann, 'delta-end'));
+  assert.ok(!ann.ended());
+  ann.end();
+  await until('let go', () => streamCount() === 0, 3000);
 });

@@ -1,7 +1,7 @@
 // Settings › People (admins of a shared server): who is on this server, and adding a person. The service cannot create
 // Linux users (it never gets root), so the click leaves a request that a root unit carries out (server/addperson.ts,
 // scripts/server/people-request.sh): the Linux user, the connector gateway, then the service restarts once. On a
-// Taskdesk network server the page then shows the new person's first join code (valid 30 minutes), which you send them.
+// Taskdesk network server the page then shows the new person's first invite link (valid 30 minutes), which you send them.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type PeopleAdmin } from "./api.ts";
 import { SetGroup, SetRow, SetSwitch, SetTitle } from "./Settings.tsx";
@@ -18,7 +18,7 @@ export function PeoplePage({ flash }: { flash: (text: string) => void }) {
   const [login, setLogin] = useState("");
   const [admin, setAdmin] = useState(false);
   const [busy, setBusy] = useState(false);
-  // The person added in this session: its join code stays on the page until it is closed.
+  // The person added in this session: its invite link stays on the page until it is closed.
   const [shown, setShown] = useState<{ id: string; name: string; code?: string } | null>(null);
   const waiting = useRef<string | null>(null);
 
@@ -89,7 +89,7 @@ export function PeoplePage({ flash }: { flash: (text: string) => void }) {
           {shown.code ? (
             <>
             <div className="mrow set-row muted">
-              {tr("Send this code to {name} (valid once, for 30 minutes). They paste it into the Taskdesk desktop app on their computer. Keep it private: whoever uses it acts as {name}.", { name: shown.name })}
+              {tr("Send this invite link to {name} (valid once, for 30 minutes). They paste it into the Taskdesk desktop app on their computer. Keep it private: whoever uses it acts as {name}.", { name: shown.name })}
             </div>
             <div className="mrow join-code one-line">
               <code className="mono" title={shown.code}>{shown.code}</code>
@@ -112,14 +112,14 @@ export function PeoplePage({ flash }: { flash: (text: string) => void }) {
       <SetGroup title={tr("People on this server")}>
         {data === null && <SkeletonRows rows={2} label={tr("Loading…")} className="set-skel" />}
         {data?.people.map((p) => (
-          <SetRow key={p.id} label={<span className="row-person"><Avatar person={p.id} size={20} /> {p.name}</span>} sub={data.mesh ? undefined : p.login}>
+          <SetRow key={p.id} label={<span className="row-person"><Avatar person={p.id} size={20} /> {p.name}</span>} status={data.mesh ? undefined : p.login}>
             {p.admin && <span className="muted">{tr("admin")}</span>}
           </SetRow>
         ))}
       </SetGroup>
       <SetGroup
         title={tr("Add a person")}
-        note={data?.mesh ? tr("They join with a one-time code. No account of theirs is needed.") : tr("They sign in with their own Tailscale login.")}
+        note={data?.mesh ? tr("They connect with a one-time invite link. No account of theirs is needed.") : tr("They sign in with their own Tailscale login.")}
       >
         <SetRow label={tr("Name")}>
           <Input className="set-input" value={name} onChange={(e) => setName(e.target.value)} disabled={busy} spellCheck={false} maxLength={40} aria-label={tr("Name")} onKeyDown={(e) => e.key === "Enter" && canAdd && void add()} />

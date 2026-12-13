@@ -8,7 +8,7 @@ import { serverAccountsHere } from '../privatelogin.ts';
 import { DEMO, DEMO_CONNECTIONS, DEMO_LOGIN, allowedOrigin, json, readBody, route } from './router.ts';
 import { providerLimitedUntil, resumeLimited, resumeOnServerAccount } from '../runner.ts';
 import { agentSpec } from '../acpagents.ts';
-import { type Provider, type ProviderStatus, KINDS, accountOf as providerAccount, addProvider, allModels, demoPending, demoSignIn, getProvider, providerCatalog, providerModels, keyCommand, listProviders, providerEmail, providerStatus, refreshSignInModels, removeProvider, updateProvider } from '../providers.ts';
+import { type Provider, type ProviderStatus, KINDS, accountOf as providerAccount, addProvider, allModels, catalogExisting, demoPending, demoSignIn, getProvider, providerCatalog, providerModels, keyCommand, listProviders, providerEmail, providerStatus, refreshSignInModels, removeProvider, updateProvider } from '../providers.ts';
 import { forgetProbe, openAgent } from '../acpprobe.ts';
 import {
   reloginNow,
@@ -196,6 +196,30 @@ export function openAccountTerminal(ctx: Ctx, options: Parameters<typeof openTer
   return id;
 }
 
+/** OpenRouter's browser sign-in (PKCE, openrouterlogin.ts): the link to open, or why not. Also "Sign in on <computer>"
+ *  (signinoncomputer.ts, routes/computerimport.ts), which opens the same link in the paired computer's browser. */
+export function openRouterAuthorize(ctx: Ctx, req: http.IncomingMessage, providerId: string): { url: string; own: string | null } | { status: number; error: string } {
+  if (DEMO || ctx.via || (mp() && ctx.actor.kind !== 'person') || (!mp() && !caps.keychain)) {
+    return { status: 403, error: 'Browser sign-in is unavailable here. Use an OpenRouter API key.' };
+  }
+  // The server's own sign-in address (signinreturn.ts) works from every device, whatever page asked.
+  // Through its start link, which binds it to the browser that opens it (the callback there knows no person).
+  const own = signinReturnOrigin();
+  if (own) {
+    const authorize = openRouterLogin(ctx.person, providerId, own);
+    const state = new URL(new URL(authorize).searchParams.get('callback_url') ?? own).searchParams.get('state') ?? '';
+    const link = startLink(`or:${state}`, authorize, own);
+    return link ? { url: link, own } : { status: 503, error: "The server's own sign-in address stopped just now. Try again." };
+  }
+  const origin = req.headers.origin;
+  const host = forwardedHost(req)?.toLowerCase();
+  if (!origin || !host || !allowedOrigin(origin) || new URL(origin).host !== host
+    || (isServer() && !origin.startsWith('https://'))) {
+    return { status: 400, error: 'OpenRouter needs a browser address that can receive the sign-in. Use an API key from this connection.' };
+  }
+  return { url: openRouterLogin(ctx.person, providerId, origin), own: null };
+}
+
 export function register(router: Router) {
   router.add(async (ctx, req, res, url) => {
     const { parts, method } = route(req, url);
@@ -275,12 +299,7 @@ export function register(router: Router) {
         // Models page can lay out every section with skeleton cards at once and fill each vendor in as its status lands.
         if (url.searchParams.get('fast') === '1')
           return json(res, 200, {
-            providers: listProviders().map((p) => ({
-              id: p.id,
-              kind: p.kind,
-              name: p.name,
-              ...(p.agent ? { agent: p.agent } : {}),
-            })),
+            providers: catalogExisting(),
             use: shownUse(getSettings().use),
             routeMode: getSettings().routeMode ?? 'balanced',
             subscriptions: subscriptionsFor(ctx.person).map((p) => p.id),
@@ -330,6 +349,8 @@ export function register(router: Router) {
       const admin = isAdmin(ctx);
       return json(res, 200, {
         entries: providerCatalog().map((e) => (admin ? e : { ...e, install: undefined })),
+        // The providers already added, as ?fast=1 lists them: step 1 shows its Added badges without the live checks.
+        existing: catalogExisting(),
         admin,
         canEdit: editsProviders(ctx),
         server: isServer(),
@@ -386,25 +407,8 @@ export function register(router: Router) {
         return json(res, 200, { ok: true });
       }
       if (parts[3] === 'authorize' && parts.length === 4 && p.kind === 'openrouter') {
-        if (DEMO || ctx.via || (mp() && ctx.actor.kind !== 'person') || (!mp() && !caps.keychain)) {
-          return json(res, 403, { error: 'Browser sign-in is unavailable here. Use an OpenRouter API key.' });
-        }
-        // The server's own sign-in address (signinreturn.ts) works from every device, whatever page asked.
-        // Through its start link, which binds it to the browser that opens it (the callback there knows no person).
-        const own = signinReturnOrigin();
-        if (own) {
-          const authorize = openRouterLogin(ctx.person, p.id, own);
-          const state = new URL(new URL(authorize).searchParams.get('callback_url') ?? own).searchParams.get('state') ?? '';
-          const link = startLink(`or:${state}`, authorize, own);
-          return link ? json(res, 200, { url: link }) : json(res, 503, { error: "The server's own sign-in address stopped just now. Try again." });
-        }
-        const origin = req.headers.origin;
-        const host = forwardedHost(req)?.toLowerCase();
-        if (!origin || !host || !allowedOrigin(origin) || new URL(origin).host !== host
-          || (isServer() && !origin.startsWith('https://'))) {
-          return json(res, 400, { error: 'OpenRouter needs a browser address that can receive the sign-in. Use an API key from this connection.' });
-        }
-        return json(res, 200, { url: openRouterLogin(ctx.person, p.id, origin) });
+        const r = openRouterAuthorize(ctx, req, p.id);
+        return 'url' in r ? json(res, 200, { url: r.url }) : json(res, r.status, { error: r.error });
       }
       // Multiplayer: each person's own key, typed in the app and kept in the token store; never sent back.
       if (parts[3] === 'key' && mp()) {

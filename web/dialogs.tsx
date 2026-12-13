@@ -1,6 +1,6 @@
 import { ProviderEmailForm } from './ProviderEmail.tsx';
 import { useAntigravitySignIn } from './AntigravitySignIn.tsx';
-import { keyText, modKey } from './keys.ts';
+import { ariaKeys, keyText, modKey } from './keys.ts';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Logo } from './Logo.tsx';
 import { ProviderWizard } from './ProviderWizard.tsx';
@@ -58,6 +58,8 @@ export function Help({ onClose, server = false, caps: given, whatsapp = false }:
     ['⇧T', 'New to-do'], ['⇧J', 'To-dos beside the task (again: hide)'],
     ['G M', 'Inbox: mail and chats'],
     ['⌘K', 'All commands'],
+    ['G S', 'Switch server: your saved servers'],
+    ['⌥⌘1 – ⌥⌘9', 'Switch to your first to ninth saved server'],
     ['G I   or   ⌘1', 'Needs you'],
     ['G W   or   ⌘2', 'Working'],
     ['G A   or   ⌘3', 'Archive'],
@@ -102,6 +104,11 @@ export function Help({ onClose, server = false, caps: given, whatsapp = false }:
     ['P', 'Pause or resume'],
     ['S', 'Edit schedule'],
     ['⌫, then ⌫', 'Delete the schedule'],
+    ['#Project page', ''],
+    ['C', 'New task in the project'],
+    ['J / K, ↵', 'Move, open the chat'],
+    ['S', 'Project settings: folder, instructions, icon and color'],
+    ['⌘K', 'Open a project, start a task in one, fold or unfold them all'],
     ['#To-dos page', ''],
     ['C', 'New to-do: ↵ to the list (Mine: to me), ⇧↵ I do it, ⌘↵ an agent does it'],
     ['J / K, ↵', 'Move, open the details'],
@@ -170,8 +177,11 @@ export function Help({ onClose, server = false, caps: given, whatsapp = false }:
     ['⇧C', 'Compact the session: the agent summarizes and goes on from the summary'],
     ['⇧F', 'Workflow: run the next scheduled run now (without its gate)'],
     ['⇧Z', 'Workflow: pause or resume the scheduled runs'],
-    ['D', 'Side pane: Changes (the folder\'s uncommitted diff)'],
-    ['F', 'Side pane: Files of the task folder (markdown rendered, edit saves by itself)'],
+    ['+', 'Side panel: open a tool (preview, browser, changes, files, terminal, background jobs)'],
+    ['−', 'Side panel: close the tab on screen'],
+    ['← / →  (a tab focused)', 'Side panel: the tab before or after'],
+    ['D', 'Side panel: Changes (the folder\'s uncommitted diff)'],
+    ['F', 'Side panel: Files of the task folder (markdown rendered, edit saves by itself)'],
     ['T   or   ⌃`', 'Terminal'],
     ['L, then 1 – 9', tr('Open a link in {where}', { where: tr(linkTarget()) })],
     ...(isServerMode() ? [['L, then ⌥↵', 'Choose again where the link opens'] as [string, string]] : []),
@@ -185,7 +195,8 @@ export function Help({ onClose, server = false, caps: given, whatsapp = false }:
     ['⌘↑', 'Preview: back to the page the agent opened'],
     ['Click an image', 'Full size: ← / → move, + / − / 0 zoom'],
     ['⌘K → Model', 'Model of this task'],
-    ['⌘\\', 'Details panel'],
+    ['⌘\\', 'Details panel (closes the side panel)'],
+    ['⇧⌘\\', 'Side panel on or off (Details shows again when it closes)'],
     ['⌘B', 'Hide or show the sidebar'],
     ['⌘[ ⌘]', 'Back and forward between tasks and pages'],
     ['↵   ⌥↑ ⌥↓', 'Details panel, on a section heading: fold it, move it up or down'],
@@ -227,6 +238,8 @@ export function Help({ onClose, server = false, caps: given, whatsapp = false }:
     ['#Settings pages', ''],
     ['J / K   or   ↑ / ↓  (AI models)', 'Next or previous provider'],
     ['D  (Usage)', 'Last 7 / 14 / 30 days'],
+    ['D  (Load)', 'Last 1 / 7 / 30 days'],
+    ...(server ? ([['M  (Load, with a paired computer)', 'This server or your computer']] as [string, string][]) : []),
     ['M  (Usage)', 'One calendar month'],
     ['← / →  (Usage, month)', 'Month before / after'],
     ['T  (Usage, month)', 'Back to this month'],
@@ -243,8 +256,8 @@ export function Help({ onClose, server = false, caps: given, whatsapp = false }:
     ['I  (Passwords)', 'Import passwords from another password manager'],
     ['R  (Passwords, a vault open)', 'Rename the vault'],
     ['C  (Passwords)', 'Set up this computer for your vaults (or give the linked phone its vaults)'],
-    ['C  (Taskdesk network)', 'A join code for the desktop app on another computer'],
-    ['P  (Taskdesk network)', 'A join code for the iPhone app'],
+    ['C  (Taskdesk network)', 'An invite link for the desktop app on another computer'],
+    ['P  (Taskdesk network)', 'An invite link for the phone app'],
     ['esc', 'Leave a field, close dialogs'],
   ] as [string, string][]).filter(([k]) => helpRowShown(k, caps));
   const [q, setQ] = useState('');
@@ -744,6 +757,7 @@ export function AccountSwitch({
   if (adding)
     return (
       <ProviderWizard
+        existing={providers}
         onClose={(result) => {
           setAdding(false);
           if (result?.provider) {
@@ -1087,8 +1101,8 @@ export function AccountSwitch({
       {accounts && accounts.length > 1 && !server && (
         <div className="acct-opts">
           <span className="acct-opt">
-            <Checkbox id="acct-chrome" checked={chrome} onCheckedChange={(v) => setChrome(v === true)} />
-            <Label htmlFor="acct-chrome">{tr('Also switch Claude in Chrome (restarts Chrome)')}</Label> <Kbd>C</Kbd>
+            <Checkbox id="acct-chrome" aria-keyshortcuts={ariaKeys("C")} checked={chrome} onCheckedChange={(v) => setChrome(v === true)} />
+            <Label htmlFor="acct-chrome">{tr('Also switch Claude in Chrome (restarts Chrome)')}</Label> <Kbd hint>C</Kbd>
           </span>
         </div>
       )}
@@ -1175,7 +1189,7 @@ function score(cmd: PaletteCommand, q: string): number {
   return label.startsWith(words[0]) ? 3 : label.split(/\s+/).some((w) => w.startsWith(words[0])) ? 2 : 1;
 }
 
-export function CommandPalette({ commands, extra, onRun, onClose }: { commands: PaletteCommand[]; extra?: (q: string) => PaletteCommand[]; onRun: (id: string) => void; onClose: () => void }) {
+export function CommandPalette({ commands, extra, onRun, onClose, placeholder }: { commands: PaletteCommand[]; extra?: (q: string) => PaletteCommand[]; onRun: (id: string) => void; onClose: () => void; /** The field's hint (G S: "Switch to a server"); default "Search commands". */ placeholder?: string }) {
   const tr = useT();
   const [q, setQ] = useState('');
   const [active, setActive] = useState(0);
@@ -1221,7 +1235,7 @@ export function CommandPalette({ commands, extra, onRun, onClose }: { commands: 
   let lastGroup = '';
   return (
     <Surface className="palette" onClose={onClose} aria-label={tr('Command palette')}>
-        <Input bare autoFocus className="pal-input" value={q} onChange={(e) => setQ(e.target.value)} placeholder={tr('Search commands')} aria-label={tr('Search commands')} spellCheck={false} />
+        <Input bare autoFocus className="pal-input" value={q} onChange={(e) => setQ(e.target.value)} placeholder={placeholder ?? tr('Search commands')} aria-label={placeholder ?? tr('Search commands')} spellCheck={false} />
         <div className="pick-list pal-list" ref={listRef}>
           {shown.length === 0 && <Empty center>{tr('No command matches.')}</Empty>}
           {shown.map((c, i) => {
@@ -1231,16 +1245,16 @@ export function CommandPalette({ commands, extra, onRun, onClose }: { commands: 
             return (
               <div key={c.id}>
                 {head && <div className="pal-group">{head}</div>}
-                <button type="button" className={`pal-row ${i === active ? 'on' : ''}`} onMouseMove={() => setActive(i)} onClick={() => run(c)}>
+                <button type="button" className={`pal-row ${i === active ? 'on' : ''}`} onMouseMove={() => setActive(i)} onClick={() => run(c)} aria-keyshortcuts={ariaKeys(c.keys)}>
                   <span className="pal-label">{c.label}</span>
                   {c.hint && (i === active || c.id.startsWith('setting:')) && <span className="pal-hint">{keyText(c.hint)}</span>}
                   {c.keys && (
-                    <span className="pal-keys">
+                    <span className="pal-keys" aria-hidden="true">
                       {c.keys.split(', ').map((group, g) => (
                         <span key={g} className="pal-keygroup">
                           {g > 0 && <span className="pal-then">{tr('then')}</span>}
                           {group.split(' ').filter(Boolean).map((k, j) => (
-                            <Kbd key={j}>{k}</Kbd>
+                            <Kbd hint key={j}>{k}</Kbd>
                           ))}
                         </span>
                       ))}

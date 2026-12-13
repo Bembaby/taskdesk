@@ -616,11 +616,14 @@ struct PreviewPage: View {
     /// A page's <video> or <audio> with sound holds the app's audio session while it plays, so it is heard also with
     /// the silent switch on (the web view plays through the app's session; MediaAudio, #1271).
     private let sound: VideoSound
+    /// Which frames of the page play with sound, as their scripts tell it.
+    private let media: MediaMessages
 
     override init() {
         let c = WKWebViewConfiguration()
         c.allowsInlineMediaPlayback = true
         let media = MediaMessages()
+        self.media = media
         // In a world of its own: the page cannot see or fake the handler; the DOM and its events are shared.
         c.userContentController.addUserScript(WKUserScript(source: PreviewWeb.mediaScript, injectionTime: .atDocumentStart,
                                                            forMainFrameOnly: false, in: .defaultClient))
@@ -677,22 +680,36 @@ struct PreviewPage: View {
 
     func webView(_ w: WKWebView, didFail n: WKNavigation!, withError e: Error) { fail(e) }
     func webView(_ w: WKWebView, didFailProvisionalNavigation n: WKNavigation!, withError e: Error) { fail(e) }
-    func webView(_ w: WKWebView, didCommit n: WKNavigation!) { failed = nil; sound.set(false) } // a new page plays nothing yet
-    func webViewWebContentProcessDidTerminate(_ w: WKWebView) { sound.set(false) }
+    func webView(_ w: WKWebView, didCommit n: WKNavigation!) { failed = nil; silence() } // a new page plays nothing yet
+    func webViewWebContentProcessDidTerminate(_ w: WKWebView) { silence() }
 
-    /// Tells the app whether any <video>/<audio> of the page (or its frames) plays with sound: play, pause, end,
-    /// mute and volume changes (media events do not bubble, so on the document in the capture phase).
+    private func silence() {
+        media.reset()
+        sound.set(false)
+    }
+
+    /// Tells the app whether any <video>/<audio> of a frame plays with sound: play, pause, end, mute and volume changes
+    /// (media events do not bubble, so on the document in the capture phase). Every frame runs it and tells only its
+    /// own state, with an id of its own (`PlayingFrames`). Each element seen also gets listeners of its own: one taken
+    /// out of the page pauses, but that pause no longer passes the document.
     static let mediaScript = """
     (() => {
+      const frame = Math.random().toString(36).slice(2, 12);
+      const kinds = ['play', 'playing', 'pause', 'ended', 'volumechange', 'emptied'];
       const seen = new Set();
       let last = false;
       const tell = () => {
         let now = false;
         for (const m of seen) if (m.isConnected && !m.paused && !m.ended && !m.muted && m.volume > 0) now = true;
-        if (now !== last) { last = now; window.webkit.messageHandlers.taskdeskMedia.postMessage(now); }
+        if (now !== last) { last = now; window.webkit.messageHandlers.taskdeskMedia.postMessage({ frame, playing: now }); }
       };
-      const on = (e) => { if (e.target instanceof HTMLMediaElement) { seen.add(e.target); tell(); } };
-      for (const t of ['play', 'playing', 'pause', 'ended', 'volumechange', 'emptied']) document.addEventListener(t, on, true);
+      const on = (e) => {
+        const m = e.target;
+        if (!(m instanceof HTMLMediaElement)) return;
+        if (!seen.has(m)) { seen.add(m); for (const t of kinds) m.addEventListener(t, on); }
+        tell();
+      };
+      for (const t of kinds) document.addEventListener(t, on, true);
       window.addEventListener('pagehide', () => { seen.clear(); tell(); });
     })();
     """
@@ -715,10 +732,36 @@ struct PreviewPage: View {
 /// The page's media messages, without the web view's controller keeping PreviewWeb alive (it holds its handlers).
 private final class MediaMessages: NSObject, WKScriptMessageHandler {
     var onChange: ((Bool) -> Void)?
+    private var frames = PlayingFrames()
+
     func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
-        guard let playing = m.body as? Bool else { return }
-        MainActor.assumeIsolated { onChange?(playing) }
+        let body = m.body
+        MainActor.assumeIsolated {
+            guard frames.take(body) else { return }
+            onChange?(frames.any)
+        }
     }
+
+    /// A new page or a crashed web process: no frame plays any more.
+    func reset() { frames.reset() }
+}
+
+/// Which frames of the preview's page play a <video>/<audio> with sound. Each frame's script tells only its own state,
+/// so the page plays while any frame does: a frame that stops does not end the sound of another that still plays.
+/// Tested in PreviewMediaTests.
+struct PlayingFrames {
+    private(set) var frames: Set<String> = []
+    var any: Bool { !frames.isEmpty }
+
+    /// A frame's message, `{frame: <id>, playing: <bool>}`. false for a message of another shape (nothing changes).
+    mutating func take(_ body: Any) -> Bool {
+        guard let b = body as? [String: Any], let f = b["frame"] as? String, !f.isEmpty, f.count <= 16,
+              let on = b["playing"] as? Bool else { return false }
+        if on { frames.insert(f) } else { frames.remove(f) }
+        return true
+    }
+
+    mutating func reset() { frames = [] }
 }
 
 private struct PreviewWebView: UIViewRepresentable {

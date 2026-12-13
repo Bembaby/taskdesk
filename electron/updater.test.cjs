@@ -2,7 +2,27 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { uninstallCleanup, wantsUpdateNow, squirrelEvent, pickRelease, newer, downloadedBytes, updateExe, windowsIdentity, SQUIRREL_ID } = require('./updater.cjs');
+const { compileFunction } = require('node:vm');
+const { uninstallCleanup, windowsHomeFiles, wantsUpdateNow, squirrelEvent, pickRelease, newer, downloadedBytes, updateExe, loginItem, windowsIdentity, SQUIRREL_ID } = require('./updater.cjs');
+
+test('Windows installer hooks exit before loading normal desktop modules', () => {
+  const main = compileFunction(fs.readFileSync(path.join(__dirname, 'main.cjs'), 'utf8'), ['require', 'process']);
+  const app = {};
+  const argv = ['Taskdesk.exe', '--squirrel-install', '0.1.5'];
+  let handled = false;
+  main((id) => {
+    if (id === 'electron') return { app };
+    if (id === './updater.cjs') return {
+      handleSquirrelEvent(actualApp) {
+        assert.equal(actualApp, app);
+        handled = squirrelEvent(argv) === 'install';
+        return handled;
+      },
+    };
+    assert.fail(`Loaded ${id} during the installer hook`);
+  }, { platform: 'win32', argv });
+  assert.equal(handled, true);
+});
 
 test('squirrelEvent reads the installer’s start arguments', () => {
   assert.equal(squirrelEvent(['Taskdesk.exe', '--squirrel-install', '0.1.5']), 'install');
@@ -43,6 +63,30 @@ test('pickRelease takes the newest desktop release with a RELEASES file', () => 
 test('updateExe sits one folder above app-<version>', () => {
   const p = updateExe('/x/taskdesk/app-0.1.5/Taskdesk.exe');
   assert.ok(p.replace(/\\/g, '/').endsWith('/x/taskdesk/Update.exe'), p);
+});
+
+test('the sign-in entry: Update.exe gets the bare exe name, Electron quotes the args itself', () => {
+  const exe = path.join('/x', 'taskdesk', 'app-0.4.130', 'Taskdesk.exe');
+  const item = loginItem(true, exe);
+  assert.deepEqual(item, { openAtLogin: true, path: path.resolve('/x', 'taskdesk', 'Update.exe'), args: ['--processStart', 'Taskdesk.exe'] });
+  assert.equal(loginItem(false, exe).openAtLogin, false);
+  // Electron 45 writes each arg into the Run key quoted by its own rules (AddQuoteForArg in
+  // shell/common/command_line_util_win.cc, here for args without a backslash), and Update.exe reads them back by
+  // CommandLineToArgvW's.
+  const runKey = (args) => args.map((a) => (/[ "]/.test(a) ? `"${a.replace(/"/g, '\\"')}"` : a)).join(' ');
+  const argv = (line) => [...line.matchAll(/(?:\\"|"(?:\\"|[^"])*"|[^\s"])+/g)].map((m) => m[0].replace(/\\"|"/g, (q) => (q === '"' ? '' : '"')));
+  assert.deepEqual(argv(runKey(item.args)), ['--processStart', 'Taskdesk.exe']);
+  // Quoted by hand, as before: the Run key said --processStart "\"Taskdesk.exe\"", Update.exe got the name with its
+  // quotes and failed with "Illegal characters in path", so Taskdesk never started at sign-in.
+  const before = ['--processStart', '"Taskdesk.exe"'];
+  assert.equal(runKey(before), '--processStart "\\"Taskdesk.exe\\""');
+  assert.deepEqual(argv(runKey(before)), before);
+});
+
+test('main.cjs takes the sign-in entry from loginItem and builds no Update.exe args itself', () => {
+  const src = fs.readFileSync(path.join(__dirname, 'main.cjs'), 'utf8');
+  assert.match(src, /updater\.loginItem\(true\)/);
+  assert.doesNotMatch(src, /--processStart/);
 });
 
 test('the installed app claims the id Squirrel writes into its shortcuts', () => {
@@ -499,21 +543,47 @@ test('wantsUpdateNow: TaskdeskSetup.exe over an installed app passes --update-no
   assert.equal(wantsUpdateNow(undefined), false);
 });
 
-test('uninstallCleanup: removes only Squirrel\'s taskdesk folder, after its Update.exe ended; settings stay', () => {
+test('uninstallCleanup: the install folder goes after Update.exe ended; settings only when the person says so', () => {
   const exe = path.join('C:', 'Users', 'a', 'AppData', 'Local', 'taskdesk', 'app-1.0.0', 'Taskdesk.exe');
-  const c = uninstallCleanup(exe, () => true);
+  const settings = path.join('C:', 'Users', 'a', 'AppData', 'Roaming', 'Taskdesk');
+  const h = windowsHomeFiles(path.join('C:', 'Users', 'a'));
+  const c = uninstallCleanup({ execPath: exe, exists: () => true, settings, homeFiles: h.files, homeDir: h.dir, parentPid: 42 });
   assert.equal(c.root, path.dirname(updateExe(exe)));
   assert.equal(path.basename(c.root), 'taskdesk');
   assert.equal(c.file, 'powershell.exe');
-  const script = c.args.at(-1);
-  assert.match(script, /Get-Process -Name Update/);
-  assert.match(script, /Remove-Item -LiteralPath \$r -Recurse -Force/);
-  assert.ok(script.includes(`$r = '${c.root}'`));
-  assert.doesNotMatch(script, /Roaming|\$env:APPDATA/i); // the settings folder is never named
+  // a launcher (encoded, so the command line cannot break it) starts the script file through Start-Process
+  const launcher = Buffer.from(c.args.at(-1), 'base64').toString('utf16le');
+  assert.equal(launcher, c.launcher);
+  assert.match(launcher, /Start-Process -FilePath powershell\.exe -WindowStyle Hidden/);
+  // the launcher reads Update.exe's command line while it still runs; the script only reads the answer
+  assert.match(launcher, /ProcessId=42/);
+  assert.match(launcher, /TASKDESK_UNINSTALL_SILENT = '0'/);
+  assert.ok(launcher.indexOf('Get-CimInstance') < launcher.indexOf('Start-Process'));
+  const inner = Buffer.from(/'-EncodedCommand','([^']+)'/.exec(launcher)[1], 'base64').toString('utf16le');
+  assert.equal(inner, `& ([scriptblock]::Create([IO.File]::ReadAllText('${c.scriptPath}')))`);
+  assert.equal(path.basename(c.scriptPath), 'taskdesk-uninstall.ps1');
+  const s = c.script;
+  assert.ok(s.includes(`$r = '${c.root}'`));
+  assert.match(s, /Get-Process -Name Update/);
+  // it leaves the install folder before anything else (Windows keeps a process's working folder)
+  assert.ok(s.startsWith('Set-Location -LiteralPath $env:TEMP'));
+  // the question: keep is the default button; a silent uninstall (-s, winget) asks nothing
+  assert.match(s, /'YesNo', 'Question', 'Button2'/);
+  assert.match(s, /\$silent = \(\$env:TASKDESK_UNINSTALL_SILENT -ne '0'\)/);
+  assert.doesNotMatch(s, /Get-CimInstance/);
+  assert.match(s, /if \(-not \$silent\)/);
+  assert.match(s, /Sollen auch deine Einstellungen gelöscht werden\?/);
+  // the settings only inside if ($wipe), the install folder always
+  const wipe = s.slice(s.indexOf('if ($wipe)'));
+  assert.ok(wipe.includes(settings) && !s.slice(0, s.indexOf('if ($wipe)')).includes(settings));
+  for (const f of h.files) assert.ok(wipe.includes(f));
+  assert.ok(s.slice(0, s.indexOf('if ($wipe)')).includes('Remove-Item -LiteralPath $r'));
+  // without a settings folder: no question at all
+  assert.doesNotMatch(uninstallCleanup({ execPath: exe, exists: () => true }).script, /MessageBox|\$wipe = \(/);
   // not Squirrel's folder, or no Update.exe there: nothing
-  assert.equal(uninstallCleanup(path.join('C:', 'Program Files', 'Other', 'app-1.0.0', 'Taskdesk.exe'), () => true), null);
-  assert.equal(uninstallCleanup(exe, () => false), null);
-  // a quote in the path cannot end the PowerShell string
+  assert.equal(uninstallCleanup({ execPath: path.join('C:', 'Program Files', 'Other', 'app-1.0.0', 'Taskdesk.exe'), exists: () => true }), null);
+  assert.equal(uninstallCleanup({ execPath: exe, exists: () => false }), null);
+  // a quote in a path cannot end the PowerShell string
   const odd = path.join('C:', "O'Neil", 'taskdesk', 'app-1.0.0', 'Taskdesk.exe');
-  assert.ok(uninstallCleanup(odd, () => true).args.at(-1).includes("O''Neil"));
+  assert.ok(uninstallCleanup({ execPath: odd, exists: () => true }).script.includes("O''Neil"));
 });

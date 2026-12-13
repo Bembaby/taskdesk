@@ -761,7 +761,7 @@ export function ServerBrowser({
         <IconButton onClick={() => send({ t: 'back' })} tip={tr('Back · ⌘[')} label={tr('Back')}>
           ←
         </IconButton>
-        <IconButton className="hide-narrow" onClick={() => send({ t: 'forward' })} tip={tr('Forward · ⌘]')} label={tr('Forward')}>
+        <IconButton className="hide-narrow bp-fwd" onClick={() => send({ t: 'forward' })} tip={tr('Forward · ⌘]')} label={tr('Forward')}>
           →
         </IconButton>
         <IconButton onClick={() => send({ t: 'reload' })} tip={tr('Reload')} label={tr('Reload')}>
@@ -804,6 +804,8 @@ export function ServerBrowser({
             {tr('Keys')}
           </Button>
         )}
+        {/* The tools: on a narrow dock they give way before Full screen and Close (styles.css, #1822). */}
+        <div className="bp-tools">
         {myDownloads.length > 0 && (
           <Button
             variant={dlOpen ? 'primary' : 'outline'} size="sm" className="bp-dl-chip"
@@ -824,14 +826,14 @@ export function ServerBrowser({
           </Button>
         )}
         <Button
-          variant={picking ? 'primary' : 'outline'} size="sm"
+          variant={picking ? 'primary' : 'outline'} size="sm" className="bp-opt"
           onClick={() => togglePick()}
           tip={tr('Pick an element and tell the agent what to change · ⌘⇧C')}
         >
           {tr('Pick')}
         </Button>
         <Button
-          variant={fit ? 'primary' : 'outline'} size="sm"
+          variant={fit ? 'primary' : 'outline'} size="sm" className="bp-opt"
           onClick={() => {
             setFit(!fit);
             sendFit(!fit, true);
@@ -840,6 +842,7 @@ export function ServerBrowser({
         >
           {tr(coarse ? (fit ? 'Desktop site' : 'Mobile site') : 'Fit')}
         </Button>
+        </div>
         {onDock && (
           <IconButton onClick={() => onDock(!docked)} tip={tr(docked ? 'Full screen · ⇧V' : 'Dock right of the chat · ⇧V')} label={tr(docked ? 'Full screen' : 'Dock')}>
             {docked ? <I.expand /> : <I.dock />}

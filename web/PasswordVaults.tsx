@@ -6,7 +6,7 @@
 // / search the open vault, Esc closes the open item.
 import { keyAway } from "./surface.tsx";
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { api, type PwItem, type PwLevel, type PwPage, type PwPreview, type PwSecrets, type PwSplitSuggestion } from "./api.ts";
+import { api, type PwComputer, type PwToSetUp, type PwItem, type PwLevel, type PwPage, type PwPreview, type PwSecrets, type PwSplitSuggestion } from "./api.ts";
 import { SetGroup, SetRow } from "./Settings.tsx";
 import { Select, Notice, Segmented, Badge, Button, Kbd, SkeletonRows } from "./ui.tsx";
 import { Input } from "./components/ui/input.tsx";
@@ -95,7 +95,7 @@ export function OwnVaults({ flash }: { flash: (text: string) => void }) {
   const vaults = page.vaults.filter((v) => !keysOnly(v));
   const keys = page.vaults.filter(keysOnly).reduce((n, v) => n + (v.secrets ?? 0), 0);
   // A device holds the keys of the vaults that ask you or never fill: the phone, this computer, or both.
-  const devices = page.phone || !!page.computer;
+  const devices = page.phone || !!page.computers?.length;
   return (
     <>
       <SetGroup
@@ -103,16 +103,16 @@ export function OwnVaults({ flash }: { flash: (text: string) => void }) {
         note={tr("Stored on this server, every password, code and card sealed to the vault's own key. The level decides who can open a vault: agents at once, only after your approval, or never.")}
         actions={
           <>
-            <Button size="sm" disabled={!vaults.length} onClick={() => setImporting(true)} tip={tr("Import an export file of another password manager · I")}>
-              {tr("Import")} <Kbd>I</Kbd>
+            <Button size="sm" disabled={!vaults.length} onClick={() => setImporting(true)} tip={tr("Import an export file of another password manager · I")} kbd="I">
+              {tr("Import")}
             </Button>
-            <Button variant="primary" size="sm" onClick={() => setCreating(true)} tip={tr("A new vault · N")}>
-              {tr("New vault")} <Kbd>N</Kbd>
+            <Button variant="primary" size="sm" onClick={() => setCreating(true)} tip={tr("A new vault · N")} kbd="N">
+              {tr("New vault")}
             </Button>
           </>
         }
       >
-        {vaults.length === 0 && !creating && <SetRow label={tr("No vault yet")} sub={tr("Make one, then import your passwords")} />}
+        {vaults.length === 0 && !creating && <SetRow label={tr("No vault yet")} />}
         {vaults.map((v) => (
           <div key={v.slug}>
             <SetRow
@@ -148,13 +148,53 @@ export function OwnVaults({ flash }: { flash: (text: string) => void }) {
   );
 }
 
-/** Your devices: the phone and this computer each hold the keys of the vaults that ask you, and each works alone.
- *  Linked (the pairing, Settings › Your computer on the phone), both show the same vaults and both approve. */
+type Tr = ReturnType<typeof useT>;
+type Platform = "mac" | "windows" | "linux";
+/** How a computer keeps its key and asks, in its own words: a Mac (Secure Enclave, Touch ID), Windows (Windows' data
+ *  protection, Windows Hello or the app's dialog) or Linux (the keyring or a file only that user reads, the app's
+ *  dialog: Linux has no Touch ID equivalent). electron/devicekey.cjs, docs/passwords.md "Devices". */
+function computerSub(tr: Tr, c: PwComputer): string {
+  const platform = c.platform ?? "mac";
+  const kind = platform === "windows" ? tr("Windows PC") : platform === "linux" ? tr("Linux computer") : tr("Mac");
+  const link = c.linked ? tr("{kind}, linked with your phone", { kind }) : tr("{kind}, on its own (link it on the phone: Settings › Your computer › Pair)", { kind });
+  const away = c.online ? [] : [tr("offline now")];
+  if (platform === "windows" || platform === "linux") {
+    const store = c.store === "dpapi" ? tr("Key kept by Windows' data protection") : c.store === "keyring" ? tr("Key kept in your keyring") : tr("Key in a file only you can read (no keyring found)");
+    const how = c.presence === "hello" ? tr("approves with Windows Hello") : platform === "windows" ? tr("approves with a confirmation (Windows Hello is not set up)") : tr("approves with a confirmation (Linux has no Touch ID)");
+    // The app there keeps the line itself: while it holds the key, every task's commands ask there first.
+    return [link, ...away, `${store}; ${how}`, tr("Commands there ask you once per task, also with “Run on my computer without asking” on")].join(" · ");
+  }
+  return [
+    link,
+    ...away,
+    c.bound
+      ? tr("Key bound to Taskdesk's signed helper: its Touch ID approvals count on their own")
+      : c.canBind
+        ? c.onlyHere
+          ? tr("Give your phone the vaults only this computer holds first, then bind the key")
+          : tr("Bind the key to Taskdesk's signed helper, so its Touch ID approvals count on their own")
+        : tr("Its Touch ID approvals count only with the Computer guard on (update Taskdesk there for the signed helper)"),
+  ].join(" · ");
+}
+const setUpSub = (tr: Tr, platform: Platform) =>
+  platform === "windows"
+    ? tr("Keeps the key with Windows' data protection; approves with Windows Hello, or a confirmation where Hello is not set up")
+    : platform === "linux"
+      ? tr("Keeps the key in your keyring (or a file only you can read); approves with a confirmation, as Linux has no Touch ID")
+      : tr("Keeps the key in its Secure Enclave; approves with Touch ID");
+const setUpTip = (tr: Tr, platform: Platform) =>
+  platform === "windows" ? tr("Make this computer's key for your vaults (kept by Windows) · C") : platform === "linux" ? tr("Make this computer's key for your vaults (kept in your keyring) · C") : tr("Make this computer's key for your vaults (Secure Enclave) · C");
+
+/** Your devices: the phone and each of the person's computers (any number: Mac, Windows, Linux) hold their own keys of
+ *  the vaults that ask you, and each works alone. Linked (the pairing, Settings › Your computer on the phone), they
+ *  show the same vaults; a request goes to every device and any one decides. Each computer is removed on its own. */
 function Devices({ page, flash, reload }: { page: Extract<PwPage, { available: true }>; flash: (t: string) => void; reload: () => void }) {
   const tr = useT();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const c = page.computer ?? null;
+  const [removing, setRemoving] = useState<string | null>(null);
+  const computers = page.computers ?? [];
+  const toSetUp = page.toSetUp ?? [];
   const run = (p: Promise<unknown>, done: string) => {
     setBusy(true);
     setError("");
@@ -162,15 +202,28 @@ function Devices({ page, flash, reload }: { page: Extract<PwPage, { available: t
       .catch((e) => setError((e as Error).message))
       .finally(() => setBusy(false));
   };
-  const setUp = () => run(api.computerSetUp(), tr("This computer is set up for your vaults."));
-  const share = () => run(api.computerShare(), tr("Your phone has this computer's vaults now."));
-  // A key of before (in the key file) swapped for one bound to the signed helper: only when no vault lives only here
+  const setUp = (t: PwToSetUp) => run(api.computerSetUp(false, t.mac), tr("{host} is set up for your vaults.", { host: t.name }));
+  const share = (c: PwComputer) => run(api.computerShare(c.mac), tr("Your phone has the vaults of {host} now.", { host: c.host }));
+  // A key of before (in the key file) swapped for one bound to the signed helper: only when no vault lives only there
   // (the new key cannot open the old key's copies; the phone gives its own again after a new pairing).
-  const canBind = !!c && !c.bound && !!page.computerCanBind && !c.onlyHere;
-  const bind = () => run(api.computerSetUp(true), tr("This computer's key is bound to Taskdesk's signed helper now."));
-  // C: set up this computer, give the linked phone its vaults, or bind the key (also ⌘K "Set up this computer for passwords").
+  const canBind = (c: PwComputer) => !c.bound && !!c.canBind && !c.onlyHere;
+  const bind = (c: PwComputer) => run(api.computerSetUp(true, c.mac), tr("The key of {host} is bound to Taskdesk's signed helper now.", { host: c.host }));
+  // Removing asks a second click on the same row: its copies go, the other devices keep theirs.
+  const remove = (c: PwComputer) => {
+    if (removing !== c.publicKey) return setRemoving(c.publicKey);
+    setRemoving(null);
+    run(api.siteLoginsRemoveMac(c.publicKey), tr("{host} removed: its copies are gone, your other devices keep approving.", { host: c.host }));
+  };
+  // C: set up a computer, give the linked phone a computer's vaults, or bind a key (also ⌘K "Set up this computer for passwords").
   const act = useRef<() => void>(() => {});
-  act.current = () => (busy ? undefined : !c ? (page.computerCan ? setUp() : undefined) : c.linked && c.toShare > 0 ? share() : canBind ? bind() : undefined);
+  act.current = () => {
+    if (busy) return;
+    if (toSetUp[0]) return setUp(toSetUp[0]);
+    const giving = computers.find((c) => c.linked && c.toShare > 0 && c.online);
+    if (giving) return share(giving);
+    const binding = computers.find((c) => canBind(c) && c.online);
+    if (binding) return bind(binding);
+  };
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
       if (keyAway() || typing(e) || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -187,49 +240,38 @@ function Devices({ page, flash, reload }: { page: Extract<PwPage, { available: t
     return () => (window.removeEventListener("keydown", k), window.removeEventListener(VAULT_ACTION, take));
   }, []);
   return (
-    <SetGroup title={tr("Your devices")} note={tr("Each device keeps its own key for the vaults that ask you, and works on its own. Link your phone with this computer and both show the same vaults and both approve.")}>
-      <SetRow label={tr("Phone")} sub={page.phone ? tr("Set up: opens your vaults with Face ID and approves") : tr("Not set up: phone app › Settings › Protected › Website logins")}>
+    <SetGroup title={tr("Your devices")} note={tr("Each device keeps its own key for the vaults that ask you, and works on its own. Set up as many computers as you like; link your phone with each and they show the same vaults. A request goes to all of them, and any one decides.")}>
+      <SetRow label={tr("Phone")} status={page.phone ? tr("Set up: opens your vaults with Face ID and approves") : tr("Not set up: open Passwords in the phone app")}>
         <Badge tone={page.phone ? "neutral" : "outline"}>{tr(page.phone ? "Ready" : "Not set up")}</Badge>
       </SetRow>
-      <SetRow
-        label={tr("This computer")}
-        sub={
-          c
-            ? [
-                c.linked
-                  ? tr("{host}, linked with your phone", { host: c.host })
-                  : tr("{host}, on its own (link it on the phone: Settings › Your computer › Pair)", { host: c.host }),
-                c.bound
-                  ? tr("Key bound to Taskdesk's signed helper: its Touch ID approvals count on their own")
-                  : page.computerCanBind
-                    ? c.onlyHere
-                      ? tr("Give your phone the vaults only this computer holds first, then bind the key")
-                      : tr("Bind the key to Taskdesk's signed helper, so its Touch ID approvals count on their own")
-                    : tr("Its Touch ID approvals count only with the Computer guard on (update Taskdesk there for the signed helper)"),
-              ].join(" · ")
-            : page.computerCan
-              ? tr("Keeps the key in its Secure Enclave; approves with Touch ID")
-              : tr("Connect this computer to Taskdesk first (⇧D), with Taskdesk up to date there")
-        }
-      >
-        {c && c.linked && c.toShare > 0 && (
-          <Button size="sm" kbd="C" disabled={busy} onClick={share} tip={tr("Give your phone the vaults only this computer holds (Touch ID there) · C")}>
-            {tr("Give phone {n} vaults", { n: c.toShare })}
+      {computers.map((c) => (
+        <SetRow key={c.publicKey} label={c.host} status={computerSub(tr, c)}>
+          {c.linked && c.toShare > 0 && (
+            <Button size="sm" disabled={busy || !c.online} onClick={() => share(c)} tip={tr("Give your phone the vaults only this computer holds (you approve there) · C")}>
+              {tr("Give phone {n} vaults", { n: c.toShare })}
+            </Button>
+          )}
+          {canBind(c) && !(c.linked && c.toShare > 0) && (
+            <Button size="sm" disabled={busy || !c.online} onClick={() => bind(c)} tip={tr("Make a new key bound to Taskdesk's signed helper (Touch ID); pair the phone again afterwards to link it · C")}>
+              {tr("Bind key")}
+            </Button>
+          )}
+          <Button size="sm" variant={removing === c.publicKey ? "danger" : "ghost"} disabled={busy} onClick={() => remove(c)} onBlur={() => setRemoving(null)} tip={tr("Remove this computer: its copies of your vaults go, your other devices keep theirs")}>
+            {tr(removing === c.publicKey ? "Click again to remove" : "Remove")}
           </Button>
-        )}
-        {c && canBind && !(c.linked && c.toShare > 0) && (
-          <Button size="sm" kbd="C" disabled={busy} onClick={bind} tip={tr("Make a new key bound to Taskdesk's signed helper (Touch ID); pair the phone again afterwards to link it · C")}>
-            {tr("Bind key")}
-          </Button>
-        )}
-        {c ? (
           <Badge>{tr("Ready")}</Badge>
-        ) : (
-          <Button variant="primary" size="sm" kbd="C" disabled={busy || !page.computerCan} onClick={setUp} tip={tr("Make this computer's key for your vaults (Secure Enclave) · C")}>
+        </SetRow>
+      ))}
+      {toSetUp.map((t, i) => (
+        <SetRow key={t.mac} label={t.name} status={setUpSub(tr, t.platform)}>
+          <Button variant="primary" size="sm" kbd={i === 0 ? "C" : undefined} disabled={busy} onClick={() => setUp(t)} tip={setUpTip(tr, t.platform)}>
             {tr("Set up")}
           </Button>
-        )}
-      </SetRow>
+        </SetRow>
+      ))}
+      {!computers.length && !toSetUp.length && (
+        <SetRow label={tr("Computers")} sub={page.anyComputer ? tr("Open Taskdesk on your computer, with Taskdesk up to date there, to set it up here") : tr("Connect a computer to Taskdesk first (⇧D), with Taskdesk up to date there")} />
+      )}
       {error && <Notice tone="danger" inline>{error}</Notice>}
     </SetGroup>
   );
@@ -249,13 +291,13 @@ function NewVault({ phone, onDone, flash }: { phone: boolean; onDone: (slug?: st
     <div className="pw-form">
       <Input autoFocus className="plain" placeholder={tr("Vault name, e.g. Work")} value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => (e.key === "Enter" ? make() : e.key === "Escape" ? onDone() : undefined)} aria-label={tr("Vault name")} />
       <LevelPick value={level} onChange={setLevel} phone={phone} />
-      {!phone && <div className="muted small">{tr("“Asks you” and “Never for agents” need a device that holds their key: set up this computer above, or the phone app (Settings › Protected).")}</div>}
+      {!phone && <div className="muted small">{tr("“Asks you” and “Never for agents” need a device that holds their key: set up a computer above, or the phone app.")}</div>}
       <div className="pw-actions">
-        <Button variant="ghost" size="sm" onClick={() => onDone()}>
-          {tr("Cancel")} <Kbd>Esc</Kbd>
+        <Button variant="ghost" size="sm" onClick={() => onDone()} kbd="Esc">
+          {tr("Cancel")}
         </Button>
-        <Button variant="primary" size="sm" disabled={!name.trim()} onClick={make}>
-          {tr("Make vault")} <Kbd>↵</Kbd>
+        <Button variant="primary" size="sm" disabled={!name.trim()} onClick={make} kbd="↵">
+          {tr("Make vault")}
         </Button>
       </div>
       {error && <Notice tone="danger" inline>{error}</Notice>}
@@ -282,11 +324,11 @@ function RenameVault({ vault, onDone }: { vault: { slug: string; name: string };
       <div className="pw-actions">
         <span className="muted small">{tr("Agents and your phone keep using it under its id {id}.", { id: vault.slug })}</span>
         <span className="mrow-fill" />
-        <Button variant="ghost" size="sm" onClick={() => onDone()}>
-          {tr("Cancel")} <Kbd>Esc</Kbd>
+        <Button variant="ghost" size="sm" onClick={() => onDone()} kbd="Esc">
+          {tr("Cancel")}
         </Button>
-        <Button variant="primary" size="sm" disabled={!name.trim() || name.trim() === vault.name} onClick={save}>
-          {tr("Rename")} <Kbd>↵</Kbd>
+        <Button variant="primary" size="sm" disabled={!name.trim() || name.trim() === vault.name} onClick={save} kbd="↵">
+          {tr("Rename")}
         </Button>
       </div>
       {error && <Notice tone="danger" inline>{error}</Notice>}
@@ -366,8 +408,8 @@ function VaultView({ vault, all, flash, reload, onGone, phone }: { vault: Vault;
       <div className="pw-actions">
         <LevelPick value={vault.level} onChange={level} phone={phone} min={vault.level} />
         <span className="mrow-fill" />
-        <Button variant="ghost" size="sm" onClick={() => setRenaming(true)} tip={tr("A new name; agents, login_fill and your phone keep using the vault · R")}>
-          {tr("Rename")} <Kbd>R</Kbd>
+        <Button variant="ghost" size="sm" onClick={() => setRenaming(true)} tip={tr("A new name; agents, login_fill and your phone keep using the vault · R")} kbd="R">
+          {tr("Rename")}
         </Button>
         <Button variant={drop ? "danger" : "ghost"} size="sm" onClick={del} onBlur={() => setDrop(false)}>
           {tr(drop ? "Click again: delete the vault and every item" : "Delete vault")}
@@ -640,11 +682,11 @@ function ItemEditor({ vault, item, all, onClose, flash }: { vault: Vault; item: 
         )}
         {item && item.versions > 0 && <span className="muted small">{tr("{n} older versions kept", { n: item.versions })}</span>}
         <span className="mrow-fill" />
-        <Button variant="ghost" size="sm" onClick={() => onClose(false)}>
-          {tr("Cancel")} <Kbd>Esc</Kbd>
+        <Button variant="ghost" size="sm" onClick={() => onClose(false)} kbd="Esc">
+          {tr("Cancel")}
         </Button>
-        <Button variant="primary" size="sm" onClick={save}>
-          {tr("Save")} <Kbd>⌘↵</Kbd>
+        <Button variant="primary" size="sm" onClick={save} kbd="⌘↵">
+          {tr("Save")}
         </Button>
       </div>
       {error && <Notice tone="danger" inline>{error}</Notice>}
@@ -753,7 +795,7 @@ function ImportFile({ page, onClose, flash, reload }: { page: Extract<PwPage, { 
         fromName={split.name}
         suggestions={split.suggestions}
         vaults={page.vaults}
-        phone={page.phone || !!page.computer}
+        phone={page.phone || !!page.computers?.length}
         flash={flash}
         onDone={(moved) => {
           if (moved) reload();
@@ -983,7 +1025,7 @@ function GuidedSplit({
       </div>
       {creating && !phone && (
         <div className="muted small">
-          {tr("“Asks you” and “Never for agents” need a device that holds their key: set up this computer above, or the phone app (Settings › Protected).")}
+          {tr("“Asks you” and “Never for agents” need a device that holds their key: set up a computer above, or the phone app.")}
         </div>
       )}
       {error && <Notice tone="danger" inline>{error}</Notice>}

@@ -125,6 +125,10 @@ export const UNDO_TABLE: Record<string, Entry> = {
   // Claude accounts
   loginAccount: { what: () => t("Signed in to Claude"), why: SECRET },
   addAccount: { what: () => t("Added a Claude account"), why: SECRET },
+  claudeFromComputerStart: { what: () => t("Started a Claude key on your computer"), why: SECRET },
+  claudeFromComputerCode: { what: () => t("Sent the sign-in code"), why: SECRET },
+  claudeFromComputerCancel: { what: () => t("Cancelled the Claude key on your computer"), why: () => t("Start it again on the AI account screen.") },
+  signInOnComputer: { what: () => t("Opened a sign-in page on your computer"), why: () => t("Close the page there; nothing was signed in yet.") },
   accountRemove: { what: () => t("Removed a Claude account"), why: () => t("Add it again with ⇧A.") },
   providerAccountOrder: { what: () => t("Changed the account order"), why: () => t("Change it again in Models.") },
   providerAccountSharing: { what: () => t("Changed who may use an account"), why: () => t("Change it again on the account.") },
@@ -174,7 +178,7 @@ export const UNDO_TABLE: Record<string, Entry> = {
   macGuard: { what: () => t("Changed the Mac guard"), why: SECURITY },
   macGuardForget: { what: () => t("Forgot the phone"), why: SECURITY },
   cuaGrant: { what: () => t("Gave Cua Driver a permission"), why: SECURITY },
-  meshJoin: { what: () => t("Made a join code"), why: SECURITY },
+  meshJoin: { what: () => t("Made an invite link"), why: SECURITY },
   meshRemove: { what: () => t("Removed a device"), why: SECURITY },
   deleteMeshShare: { what: () => t("Stopped a shared link"), why: () => t("Its link is gone; share the port again for a new link.") },
   // Published pages: public at once, so no Undo (Unpublish is the way back; a page unpublished needs Publish again).
@@ -190,7 +194,7 @@ export const UNDO_TABLE: Record<string, Entry> = {
   deleteKey: { what: () => t("Deleted a key"), why: SECRET },
   replaceSecret: { what: () => t("Replaced a key"), why: SECRET },
   loginAgain: { what: () => t("Signed in again"), why: SECRET },
-  setVaultClient: { what: (a) => (a[1] ? t("Saved the server's Google client") : t("Removed the server's Google client")), why: SECURITY },
+  loginDevice: { what: () => t("Signed in again"), why: SECRET },
   setConnectorLevel: { what: () => t("Changed a connector's level"), why: () => t("Set it again in Connectors.") },
   // The GitHub App of the sign-in: a change drops the old app's token, so going back needs a new sign-in too.
   setGithubApp: { what: () => t("Changed the GitHub App"), why: () => t("Set the other app again in Settings › Connectors › GitHub and sign in again.") },

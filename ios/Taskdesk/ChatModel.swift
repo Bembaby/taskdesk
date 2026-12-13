@@ -96,6 +96,9 @@ final class ChatModel: ObservableObject {
     /// The recording and dictation of the reply box (held by the screen, observed only by the composer's parts).
     let dictation: Dictation
     let voice: VoiceNote
+    /// The agent's text while it writes (the push stream's `delta`, AgentText.swift): observed by the StreamingBubble
+    /// only. It goes in the same update in which a load brings its message (`live.settle`).
+    let live: AgentText
 
     /// The ETag of the chat the model has (the poll mostly gets a 304 with it).
     private var etag: String?
@@ -142,7 +145,11 @@ final class ChatModel: ObservableObject {
         let box = LinkBox()
         links = box
         linkAction = OpenURLAction { url in box.handler?(url) ?? .systemAction }
+        live = AgentText.of(taskId)
         quote = QuoteDrafts.get(taskId)
+        #if DEBUG
+        if let t = UserDefaults.standard.string(forKey: "demoStreaming"), !t.isEmpty { AgentText.demo(taskId, t) }
+        #endif
         seen = snapshot()
         deriveKey = key()
         d = compute()
@@ -157,6 +164,11 @@ final class ChatModel: ObservableObject {
             if let id = n.object as? String, id != self.taskId { return }
             self.pushed()
         }.store(in: &subs)
+        // The text's end can come after the load that brought its message: it goes at once then.
+        live.onEnd = { [weak self] in
+            guard let self else { return }
+            self.live.settle(self.events)
+        }
     }
 
     /// The chat's link handling (OpenURLAction), the same object on every build.
@@ -178,6 +190,8 @@ final class ChatModel: ObservableObject {
             let s = self.snapshot()
             let k = self.key()
             guard s != self.seen || k != self.deriveKey else { return }
+            // The task on screen needs the person or finished: one tap (never for the first load, never off screen).
+            if self.loaded, self.pollTask != nil, Haptics.turnEnded(before: self.seen.task, after: s.task) { Haptics.success() }
             // The Store's own changes come animated (its publish); the chat follows them the same way.
             withAnimation(.snappy) {
                 if s != self.seen { self.seen = s }
@@ -235,6 +249,8 @@ final class ChatModel: ObservableObject {
     /// is replaced, so there is never more than one (#1322).
     func startPoll() {
         draftBox.live = true
+        // The push stream brings this chat's agent text as it writes it.
+        store.watchChat(taskId)
         pollTask?.cancel()
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -278,6 +294,7 @@ final class ChatModel: ObservableObject {
         let gen = generation
         inFlight += 1
         loadedAt = Date()
+        let started = loadedAt
         defer {
             inFlight -= 1
             if inFlight == 0, pushedAgain {
@@ -295,6 +312,7 @@ final class ChatModel: ObservableObject {
                 // Unchanged (304): nothing to decode or build again. A reply or voice message sent meanwhile may already be in it.
                 settleOutbox()
                 VoiceOutbox.shared.settle(taskId: taskId, events: events)
+                live.settle(events, loadStarted: started)
                 if error != nil { error = nil }
                 if loadError != nil { loadError = nil }
                 return
@@ -311,6 +329,8 @@ final class ChatModel: ObservableObject {
                 if !loaded { loaded = true }
                 settleOutbox()
                 if changed { derive() }
+                // The text on its way gives its place to its message in this same update (no flash, no jump).
+                live.settle(list, loadStarted: started)
             }
             VoiceOutbox.shared.settle(taskId: taskId, events: list)
             ChatCache.set(taskId, list, updatedAt: store.task(taskId)?.updatedAt)
@@ -376,14 +396,12 @@ final class ChatModel: ObservableObject {
         out.focusedAsk = dockAsks.last
         out.dockProposal = openAsks.last { $0.proposal != nil && $0.closed == nil && $0.deciding != true }
         // The open done card: the newest done card that no person message came after (other than a question only,
-        // mode "wait", an Explain, or a question the agent only answered: `asks`) and whose next step was not chosen
-        // (web/dock.ts `openDoneOf`).
+        // mode "wait", an Explain, a question the agent only answered: `asks`, or a voice message in which nothing
+        // was said: `DockRules.movesOn`) and whose next step was not chosen (web/dock.ts `openDoneOf`).
         if let i = events.lastIndex(where: { $0.kind == "done" }) {
             let d = events[i]
             if d.chosen == nil, !replied.contains(d.id) {
-                let after = events[(i + 1)...].contains { e in
-                    e.kind == "user" && (e.handover == true || (e.by != "system" && e.by != "orchestrator")) && e.explain != true && e.asks != true && e.mode != "wait"
-                }
+                let after = events[(i + 1)...].contains { DockRules.movesOn($0) }
                 if !after { out.dockDone = d }
             }
         }
@@ -398,7 +416,7 @@ final class ChatModel: ObservableObject {
         var asked: [String: PastAnswer] = [:]
         var open: [ChatEvent] = []
         for e in events {
-            if e.kind == "ask", e.answered == true, e.closed == nil, e.proposal == nil { open.append(e) }
+            if e.kind == "ask", e.answered == true, e.byOrchestrator != true, e.closed == nil, e.proposal == nil { open.append(e) }
             else if e.kind == "user", e.by != "system", e.by != "orchestrator", e.explain != true, !open.isEmpty {
                 let t = Attachments.split(e.text ?? "").body
                 // A side question the card stayed open for (stamped `asks`) answers no card: the pick after it does.
@@ -487,7 +505,7 @@ final class ChatModel: ObservableObject {
             var by: [String: String] = [:]
             var waitingIds: [String] = []
             for e in events {
-                if e.kind == "ask", e.answered == true { waitingIds.append(e.id) }
+                if e.kind == "ask", e.answered == true, e.byOrchestrator != true { waitingIds.append(e.id) }
                 else if e.kind == "user", e.by == "person", !waitingIds.isEmpty {
                     if let p = e.person, p != me, let n = store.personName(p) { for id in waitingIds { by[id] = n } }
                     waitingIds = []

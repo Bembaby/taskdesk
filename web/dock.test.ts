@@ -165,6 +165,11 @@ test('an answered card shows what the person picked and their note, or what they
   assert.deepEqual(a.q, { evId: 'u', text: 'Send', picked: [0], note: '' });
   assert.equal(a.q2, undefined, 'a closed card has no answer');
   assert.deepEqual(a.q3, { evId: 'u3', text: 'Wait for Bob', picked: [], note: '' }, 'an Explain click is no answer');
+  const byTd = cardAnswers([
+    { id: 'o', at: 1, kind: 'ask', question: 'Name it?', options: opts, links: [], commands: [], answered: true, byOrchestrator: true },
+    { id: 'u', at: 2, kind: 'user', text: 'Send', by: 'person', mode: 'continue' },
+  ] as ChatEvent[]);
+  assert.equal(byTd.o, undefined, 'a card the orchestrator answered: no later message of the person is its answer');
 });
 
 test('a past done card knows the message that picked its step and the note with it', () => {
@@ -195,6 +200,14 @@ test('a voice message on its way answers the card before it at once: it leaves t
   assert.equal(dockOf([user('a'), a, pending, later], true).asks[0].id, later.id);
   assert.deepEqual([...answeredBelow([ask('Merge?', { proposal: { kind: 'merge' } }), pending])], []);
   assert.deepEqual([...answeredBelow([a, user('', { explain: true, voice: { id: 'w', seconds: 1, state: 'pending' } })])], []);
+});
+
+test('a voice message in which nothing was said does not close the done card', () => {
+  const d = done();
+  assert.equal(dockOf([user('a'), d, user('', { voice: { id: 'v', seconds: 1, state: 'empty' } })], true).done?.id, d.id);
+  // A voice message on its way moves on, as it answers a question card before it.
+  assert.equal(dockOf([user('a'), d, user('', { voice: { id: 'v', seconds: 1, state: 'pending' } })], true).done, null);
+  assert.equal(dockOf([user('a'), d, user('more')], true).done, null);
 });
 
 test('any message of the person below an open card takes the card off the screen at once (also Q and side questions)', () => {
@@ -255,4 +268,10 @@ test('the answers of a card with several questions close it, though they repeat 
   assert.equal(sideQuestion(card, text), false);
   // A typed question on the same card still keeps it open.
   assert.equal(sideQuestion(card, 'What does the cap cost?'), true);
+});
+
+test('done steps: a reminder that is already set is not offered again', () => {
+  const steps = [{ label: 'Later', kind: 'remind' as const, at: '+1d' }, { label: 'Soon', kind: 'remind' as const, at: '+1h' }];
+  assert.deepEqual(doneSteps(steps, [0]).remind, [1]);
+  assert.equal(doneSteps(steps, [0, 1]).main, 'archive');
 });

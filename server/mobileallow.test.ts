@@ -99,6 +99,8 @@ test('the phone reads the models and sets the model of a task, nothing more', ()
   assert.equal(ok('POST', '/api/models'), false);
   assert.equal(ok('GET', '/api/models/x'), false);
   assert.equal(ok('POST', '/api/tasks/t1/model'), true);
+  assert.equal(ok('POST', '/api/tasks/t1/traits'), true);
+  assert.equal(ok('GET', '/api/tasks/t1/traits'), false);
   assert.equal(ok('POST', '/api/tasks/t1/context'), false);
 });
 

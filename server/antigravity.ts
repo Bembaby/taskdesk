@@ -278,6 +278,28 @@ export function toolEvent(u: Record<string, unknown>, servers: string[] = []): T
   const json = (v: unknown, max = 4000) => JSON.stringify(v, null, 2).slice(0, max);
   const finish = (ev: ToolEv): ToolEv => (done ? { ...ev, result: resultText(u).slice(-4000), isError: failed } : ev);
   if (/^mcp_taskdesk_/.test(name)) return null;
+  const grok = str(((u._meta as Record<string, unknown> | undefined)?.['x.ai/tool'] as { namespace?: unknown } | undefined)?.namespace) === 'grok_build';
+  // Grok Build sends every todo_write again as an ACP plan update, which already is the step list.
+  if (grok && name === 'todo_write') return null;
+  // Grok Build finds MCP tools with search_tool and calls them with use_tool.
+  if (grok && name === 'search_tool') {
+    const found = done ? [...resultText(u).matchAll(/"tool_name"\s*:\s*"([^"]+)"/g)].map((m) => m[1]) : [];
+    const ev: ToolEv = { kind: 'tool', name: 'ToolSearch', summary: oneLine(str(input.query)), input: json({ query: str(input.query) }) };
+    return done ? { ...ev, result: found.join('\n') || 'No tools found', isError: failed } : ev;
+  }
+  if (grok && name === 'read_file') {
+    const file = str(input.target_file) || str(input.file_path) || str(input.path);
+    return finish({ kind: 'tool', name: 'Read', summary: file, input: json(input), ...(file ? { file } : {}) });
+  }
+  if (grok && name === 'grep') return finish({ kind: 'tool', name: 'Grep', summary: oneLine(str(input.pattern)), input: json(input) });
+  if (grok && name === 'use_tool') {
+    const tool = str(input.tool_name);
+    if (!tool || tool.startsWith('taskdesk__')) return null;
+    const args = (input.tool_input ?? {}) as Record<string, unknown>;
+    const cut = tool.indexOf('__');
+    const full = cut > 0 ? `mcp__${tool.slice(0, cut)}__${tool.slice(cut + 2)}` : tool;
+    return finish({ kind: 'tool', name: full, summary: oneLine(JSON.stringify(args).slice(0, 160)), input: json(args) });
+  }
   if (name === 'update_steps') return { kind: 'tool', name: 'TodoWrite', summary: `${todos(input).filter((t) => t.status === 'completed').length}/${todos(input).length} done`, input: json({ todos: todos(input) }, 20000) };
   if (kind === 'execute' || name === 'run_command') {
     const command = str(input.CommandLine) || str(input.command) || str(u.title);
@@ -341,7 +363,15 @@ export class Updates {
         const id = str(u.toolCallId);
         if (id) {
           const merged = { ...(this.calls.get(id) ?? {}) };
-          for (const [k, v] of Object.entries(u)) if (v !== undefined && v !== null) merged[k] = v;
+          for (const [k, v] of Object.entries(u)) {
+            if (v === undefined || v === null) continue;
+            // A later update never wipes what is known: an empty input or title (Grok sends `{}` when it moves a
+            // command to the background) and a vaguer kind keep the earlier ones.
+            const empty = v === '' || (typeof v === 'object' && !Array.isArray(v) && !Object.keys(v as object).length);
+            if (k in merged && (empty || (k === 'kind' && v === 'other'))) continue;
+            // `_meta` holds the tool's name (Grok: `x.ai/tool`): a later update's `_meta` adds to it.
+            merged[k] = k === '_meta' && typeof v === 'object' && typeof merged[k] === 'object' ? { ...(merged[k] as object), ...(v as object) } : v;
+          }
           u = merged;
           if (str(u.status) === 'completed' || str(u.status) === 'failed') this.calls.delete(id);
           else this.calls.set(id, u);

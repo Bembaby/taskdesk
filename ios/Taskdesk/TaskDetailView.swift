@@ -118,6 +118,9 @@ struct TaskChat: View {
     @State private var showAccounts = false
     /// A Bot's page (BotSheet.swift): a tap on its stat tiles.
     @State private var showBot = false
+    /// The setup session's chat: the checklist's open items (nil for every other chat), and its sheet.
+    @State private var setupOpen: Int?
+    @State private var showSetup = false
     /// The bug report sheet (BugReport.swift): from the menu (…), or an offer card's "See it first".
     @State private var bugReport: BugReportRequest?
     // Held, not observed: their changes (mic level, finger, live text) must not redraw the chat. The composer row
@@ -309,6 +312,11 @@ struct TaskChat: View {
                         case let .tools(list): ToolGroup(tools: list)
                         }
                     }
+                    // The agent's text while it writes (the push stream's `delta`): where its message will be. Only the
+                    // bubble observes it; it follows the text to the end while the person is at the newest part.
+                    StreamingBubble(live: model.live) {
+                        if layout.atNewest(card: !dockIds.isEmpty) { scrollToNewest(proxy) }
+                    }
                     if isWorking { workingLine }
                     if let t = task, t.pending == "limit", t.status == "input" { limitRow(login: t.limitLogin == true, noModel: t.limitNoModel == true) }
                     if let t = task, !t.busy, t.status == "input", t.pending == "error" || t.pending == "stopped" { resumeLine(error: t.pending == "error") }
@@ -317,7 +325,7 @@ struct TaskChat: View {
                     // line once the person sent something while it stays open, so their message and the answer show.
                     if !dockIds.isEmpty, dockFolded, let id = openCardId {
                         DockLine(text: dockLineText, icon: "chevron.up") {
-                            cardFold = nil; cardOpened = id; cardOpenedAt = sentAfterCard
+                            withAnimation(Motion.tap) { cardFold = nil; cardOpened = id; cardOpenedAt = sentAfterCard }
                             cardJump += 1
                         }
                         .accessibilityHint(tr("Shows the whole card"))
@@ -495,6 +503,12 @@ struct TaskChat: View {
                     Button { if let browserBeside { browserBeside(nil) } else { showBrowser = true } } label: { Label(tr("Server browser"), systemImage: "globe") }
                 }
             }
+            // The setup session (docs/phone-setup.md): its checklist as a sheet.
+            if let n = setupOpen {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showSetup = true } label: { Text(n > 0 ? tr("Setup · {n} open", ["n": n]) : tr("Setup")) }
+                }
+            }
             // The ⋯ menu is the system's own overflow (secondaryAction), not a Menu of ours: where the bar has no room
             // (the closed Duo's side strip) the other buttons join that same menu, so each action stays one tap away
             // instead of sitting in a nested, folded "⋯" row.
@@ -502,6 +516,10 @@ struct TaskChat: View {
         }
         .sheet(isPresented: $showAccounts) { AccountSwitchView(login: task?.limitLogin == true) }
         .sheet(isPresented: $showBot) { BotSheet(taskId: taskId).environmentObject(store) }
+        .sheet(isPresented: $showSetup, onDismiss: { Task { setupOpen = await SetupChecklist.openCount(store.api, taskId: taskId) } }) {
+            if let api = store.api { SetupChecklistSheet(api: api) }
+        }
+        .task(id: taskId) { setupOpen = await SetupChecklist.openCount(store.api, taskId: taskId) }
         #if DEBUG
         // Simulator shots: `-demoBotSheet 1` opens the Bot's page.
         .task { if UserDefaults.standard.bool(forKey: "demoBotSheet") { try? await Task.sleep(for: .seconds(1)); showBot = true } }
@@ -511,7 +529,8 @@ struct TaskChat: View {
         .sheet(item: $bugReport, onDismiss: { Task { await load() } }) { r in BugReportSheet(request: r).environmentObject(store) }
         .sheet(isPresented: $showModels) {
             if let t = task, let api = store.api {
-                ModelPicker(task: t, api: api, startTab: UserDefaults.standard.string(forKey: "demoModelTab").map { $0 == "fav" ? ModelRows.fav : $0 }) { provider, model in
+                ModelPicker(current: ModelPicker.current(of: t), picked: t.traits, api: api, startTab: UserDefaults.standard.string(forKey: "demoModelTab").map { $0 == "fav" ? ModelRows.fav : $0 },
+                            onTraits: setTraits) { provider, model in
                     showModels = false
                     setModel(provider, model)
                 }
@@ -703,7 +722,7 @@ struct TaskChat: View {
                         .overlay(Capsule().strokeBorder(Palette.line, lineWidth: 1))
                         .foregroundStyle(Palette.ink)
                 }
-                .buttonStyle(PressStyle())
+                .buttonStyle(PressableStyle())
                 .accessibilityHint(tr("Starts the task on the server now"))
             } else if task?.busy == true {
                 Button { Task { await store.run(taskId, "stop") } } label: {
@@ -712,7 +731,7 @@ struct TaskChat: View {
                         .overlay(Capsule().strokeBorder(Palette.line, lineWidth: 1))
                         .foregroundStyle(Palette.ink)
                 }
-                .buttonStyle(PressStyle())
+                .buttonStyle(PressableStyle())
                 .accessibilityHint(tr("Stops the agent"))
             }
         }
@@ -730,7 +749,7 @@ struct TaskChat: View {
                     .overlay(Capsule().strokeBorder(Palette.line, lineWidth: 1))
                     .foregroundStyle(Palette.ink)
             }
-            .buttonStyle(PressStyle())
+            .buttonStyle(PressableStyle())
             .accessibilityHint(tr("Lets the agent go on where it stopped"))
         }
     }
@@ -749,7 +768,7 @@ struct TaskChat: View {
                     .background(Palette.ink, in: Capsule())
                     .foregroundStyle(Palette.onInk)
             }
-            .buttonStyle(PressStyle())
+            .buttonStyle(PressableStyle())
         } }
     }
 
@@ -761,7 +780,7 @@ struct TaskChat: View {
                 .overlay(Capsule().strokeBorder(Palette.line, lineWidth: 1))
                 .foregroundStyle(Palette.inkMuted)
         }
-        .buttonStyle(PressStyle())
+        .buttonStyle(PressableStyle())
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -900,12 +919,14 @@ struct TaskChat: View {
         guard let api = st.api else { return }
         if st.offline { error = APIError.viewOnly.errorDescription; return }
         repliedCards.insert(p.id)
+        Haptics.decide()
         Task {
             do {
                 try await st.mutate(id, nil) { try await api.reply(id, text: o.reply ?? o.label, mode: "continue", askId: p.id) }
                 await load()
                 await st.refresh()
             } catch {
+                Haptics.error()
                 repliedCards.remove(p.id)
                 self.error = error.localizedDescription
                 if moved { st.notice = error.localizedDescription }
@@ -948,6 +969,7 @@ struct TaskChat: View {
         }
         if choice == "bug-send" { body["client"] = BugReport.client() }
         repliedCards.insert(p.id)
+        Haptics.decide()
         Task {
             do {
                 let data = try await api.send("/api/tasks/\(id)/reply", method: "POST", body: body, timeout: 40)
@@ -966,6 +988,7 @@ struct TaskChat: View {
                 await load()
                 await st.refresh()
             } catch {
+                Haptics.error()
                 repliedCards.remove(p.id)
                 self.error = error.localizedDescription
                 if moved { st.notice = error.localizedDescription }
@@ -1147,7 +1170,7 @@ struct TaskChat: View {
                     .accessibilityLabel(tr("Send"))
                 }
             }
-            .animation(.easeOut(duration: 0.18), value: voice.phase)
+            .animation(Motion.tap, value: voice.phase)
         }
         .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 6)
     }
@@ -1257,6 +1280,14 @@ struct TaskChat: View {
         }
     }
 
+    /// The model's options (reasoning, speed, …): the whole set of picks, {} = the model's defaults. From the next turn.
+    private func setTraits(_ traits: ModelOptions.Traits) {
+        let id = taskId
+        let st = store
+        let body: [String: Any] = ["traits": traits.mapValues { v -> Any in v.string ?? v.isOn }]
+        Task { if await st.run(id, "traits", body: body) { await load() } }
+    }
+
     /// A new title (the list shows it at once, Optimistic.swift); an empty one changes nothing.
     private func rename(_ title: String) {
         let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1271,6 +1302,7 @@ struct TaskChat: View {
         let st = store
         var body: [String: Any] = ["on": minutes != nil]
         if let minutes, minutes > 0 { body["minutes"] = minutes }
+        Haptics.selection()
         Task {
             if await st.run(id, "priority", body: body) {
                 st.show(minutes == nil ? tr("Priority off") : tr("Priority on"), undo: nil, reopen: nil, icon: minutes == nil ? "bolt.slash" : "bolt.fill")
@@ -1302,7 +1334,8 @@ struct TaskChat: View {
     private func setReminder(_ until: Double?) {
         let id = taskId
         let st = store
-        guard let until else { Task { await st.run(id, "unremind") }; return }
+        guard let until else { Haptics.selection(); Task { await st.run(id, "unremind") }; return }
+        Haptics.decide()
         Task { await st.run(id, "remind", body: ["until": until]) }
         if next != nil {
             decided(tr("Reminder set · back {when}", ["when": RemindTime.text(until)])) { Task { await st.run(id, "unremind") } }
@@ -1319,6 +1352,7 @@ struct TaskChat: View {
         var body = from
         let until = at.flatMap { RemindTime.of($0) }
         body["until"] = until ?? 0
+        Haptics.decide()
         if next != nil {
             Task { await st.run(id, "remind", body: body, patch: until.map { TaskPatch.remind($0, archived: false) } ?? TaskPatch()) }
             decided(until.map { tr("Reminder set · back {when}", ["when": RemindTime.text($0)]) } ?? tr("Reminder set")) { Task { await st.run(id, "unremind") } }
@@ -1346,10 +1380,12 @@ struct TaskChat: View {
         let box = draft
         if let n = noteText { body["note"] = n; draft = "" }
         repliedCards.insert(done.id)
+        Haptics.decide()
         Task {
             if await st.run(id, "next", body: body, patch: s.kind == "new" ? .archive : .reply("continue")) {
                 if body["note"] != nil { files.clear() }
             } else {
+                Haptics.error()
                 repliedCards.remove(done.id)
                 if body["note"] != nil { Drafts.restore(id, box); draft = draft.isEmpty ? box : draft.contains(box) ? draft : box + "\n\n" + draft }
             }
@@ -1371,10 +1407,12 @@ struct TaskChat: View {
         let box = draft
         if let n = noteText { body["note"] = n; draft = "" }
         repliedCards.insert(done.id)
+        Haptics.decide()
         Task {
             if await st.run(id, "next", body: body, patch: allNew ? .archive : .reply("continue")) {
                 if body["note"] != nil { files.clear() }
             } else {
+                Haptics.error()
                 repliedCards.remove(done.id)
                 if body["note"] != nil { Drafts.restore(id, box); draft = draft.isEmpty ? box : draft.contains(box) ? draft : box + "\n\n" + draft }
             }
@@ -1398,6 +1436,7 @@ struct TaskChat: View {
         let id = taskId
         let s = store
         let note = task?.isWorkflow == true ? tr("Back in Workflows") : tr("Archived")
+        Haptics.decide()
         Task { await s.run(id, "archive") }
         if next != nil {
             decided(note) { Task { await s.run(id, "unarchive") } }
@@ -1414,7 +1453,7 @@ struct TaskChat: View {
 
     /// Send now / Cancel on a queued reply. Cancel hides it at once; a failed call shows the error and the next load brings it back.
     private func queuedAction(_ name: String, _ e: ChatEvent) {
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        Haptics.decide()
         // Hidden here at once: the next load must bring the server's whole chat (not a 304), so a failed Cancel shows it again.
         if name == "cancel-queued" { model.hide(e.id) }
         else { withAnimation { _ = sendingNow.insert(e.id) } }
@@ -1431,7 +1470,7 @@ struct TaskChat: View {
     /// Transcribe again (it failed, was cancelled or heard nothing): POST voice-cancel / voice-retry {event}, as on the web.
     private func voiceAction(_ name: String, _ e: ChatEvent) {
         guard !voiceBusy.contains(e.id) else { return }
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        Haptics.decide()
         voiceBusy.insert(e.id)
         Task {
             do { try await store.api?.action(taskId, name, body: ["event": e.id]) } catch { self.error = error.localizedDescription }
@@ -1536,6 +1575,8 @@ struct TaskChat: View {
         repliedCards.formUnion(answers)
         // The chat goes to it, also when the person was reading older messages.
         model.didSend()
+        // A card's answer is a decision (medium); a plain message a light tap.
+        if askId != nil || note != nil { Haptics.decide() } else { Haptics.send() }
         if fromBox { draft = "" }
         if sentQuote != nil { quote = nil }
         error = nil
@@ -1559,6 +1600,7 @@ struct TaskChat: View {
                 if fromBox { Drafts.restore(id, boxText); draft = draft.isEmpty ? boxText : draft.contains(boxText) ? draft : boxText + "\n\n" + draft }
                 // Its quote comes back above the box too, unless another one is there by now.
                 if let sentQuote, quote == nil { quote = sentQuote; QuoteDrafts.set(id, sentQuote) }
+                Haptics.error()
                 self.error = error.localizedDescription
                 if st.task(id) != nil, moved { st.notice = tr("Not sent: {error}", ["error": error.localizedDescription]) }
             }
@@ -2492,7 +2534,7 @@ struct QueuedBar: View {
                     .accessibilityHint(tr("Takes this message back before the agent reads it"))
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableStyle())
     }
 }
 

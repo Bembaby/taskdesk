@@ -19,7 +19,7 @@ import { getSettings } from './settings.ts';
 import fs from 'node:fs';
 import http2 from 'node:http2';
 import path from 'node:path';
-import { createPrivateKey, sign, type KeyObject } from 'node:crypto';
+import { createHash, createPrivateKey, sign, type KeyObject } from 'node:crypto';
 import { DATA_DIR, getEvents, getTask, listTasks, isTakeover, onChange, type Task } from './store.ts';
 import { chatLive } from './channels.ts';
 import { FCM_TOKEN_RE, fcmConfig, fcmData, fcmSend, type FcmConfig } from './fcm.ts';
@@ -39,8 +39,55 @@ export type NotifyKind = (typeof NOTIFY_KINDS)[number];
 /** platform: where the token is from (no field: an iPhone, APNs; `fcm`: an Android phone).
  *  bundle: the app's bundle id (Android: its application id; newer builds send it). project: an Android app's Firebase
  *  project. key: the phone's AES key for sealed notifications (base64).
- *  relay: the phone is reached through the push relay (pushrelay.ts); `token` is then only the SHA-256 of its token. */
-export type Device = { token: string; env: ApnsEnv; person: string | null; name?: string; at: number; muted?: boolean; off?: NotifyKind[]; platform?: 'fcm'; bundle?: string; project?: string; key?: string; relay?: { url: string; handle: string; secret: string } };
+ *  relay: the phone is reached through the push relay (pushrelay.ts); `token` is then only the SHA-256 of its token.
+ *  sid: the phone's own id for this server (its saved server list: "phone://host:port" or "net:<control host>"); a
+ *  phone saves several servers and gets notifications from all of them, so every push says which server it is from
+ *  (docs/multi-server-push.md). badgeSum: the iPhone has more than one saved server and shows the sum of their counts
+ *  itself (its notification service extension and the app): it gets this server's count only inside the payload, never
+ *  as `aps.badge` (forDevice). */
+export type Device = { token: string; env: ApnsEnv; person: string | null; name?: string; at: number; muted?: boolean; off?: NotifyKind[]; platform?: 'fcm'; bundle?: string; project?: string; key?: string; relay?: { url: string; handle: string; secret: string }; sid?: string; badgeSum?: true };
+
+// ---------- several servers on one phone (docs/multi-server-push.md) ----------
+
+/** A phone's id for this server: optional, a string of at most 256 characters without control characters. '' and
+ *  undefined: none (an older app). Anything else is refused. */
+export function sidOf(raw: unknown): string | undefined {
+  if (raw === undefined || raw === null || raw === '') return undefined;
+  if (typeof raw !== 'string' || raw.length > 256 || /[\u0000-\u001f\u007f]/.test(raw)) throw new Error('Bad sid');
+  return raw;
+}
+
+/** The first 8 hex characters of the SHA-256 of the sid: the phones build the same (iOS, Android). */
+export const sid8 = (sid: string) => createHash('sha256').update(sid, 'utf8').digest('hex').slice(0, 8);
+
+/** The group of a notification on a phone with several servers: `<sid8>:<id>` (APNs collapse id and thread-id, FCM
+ *  thread and collapse key, the phones' notification ids). Without a sid: the id as it is. */
+export const groupId = (sid: string | undefined, id: string) => (sid ? `${sid8(sid)}:${id}` : id);
+
+/** A payload for one phone: `sid` as a plain top-level field (outside the sealed blob on a direct push; a relay push
+ *  seals the whole payload, sid included) and the thread-id grouped per server. */
+export function withSid<P extends { aps?: Record<string, unknown>; [k: string]: unknown }>(payload: P, sid: string | undefined): P {
+  if (!sid) return payload;
+  const thread = payload.aps?.['thread-id'];
+  return { ...payload, ...(typeof thread === 'string' ? { aps: { ...payload.aps, 'thread-id': groupId(sid, thread) } } : {}), sid };
+}
+
+type Payload = { aps?: Record<string, unknown>; [k: string]: unknown };
+/**
+ * The payload as one phone gets it: `sid` and the grouping (withSid), and for a phone that sums the counts of its
+ * servers (`badgeSum`) the count moved out of `aps` into a plain `badge` next to `sid`: an alert gets
+ * `mutable-content` so the notification service extension runs and sets the summed badge; a badge-only push becomes a
+ * silent background push with the count. Other phones: unchanged.
+ */
+export function forDevice(d: Pick<Device, 'sid' | 'badgeSum'>, payload: Payload, type: 'alert' | 'background'): { payload: Payload; type: 'alert' | 'background' } {
+  if (d.badgeSum && payload.aps && 'badge' in payload.aps) {
+    const { badge, ...aps } = payload.aps;
+    if (type === 'alert' && !aps.alert) payload = { ...payload, aps: { 'content-available': 1 }, badge };
+    else payload = { ...payload, aps: aps.alert ? { ...aps, 'mutable-content': 1 } : aps, badge: payload.badge ?? badge };
+    if (!aps.alert) type = 'background';
+  }
+  return { payload: withSid(payload, d.sid), type };
+}
 
 /** A token of its platform: APNs tokens are hex (lower case), FCM tokens keep their case. A relay phone's entry holds
  *  only the token's SHA-256 (hex) on either platform. */
@@ -131,14 +178,15 @@ function saveDevices(list: Device[]) {
 
 /** A phone tells us its device token (on every start: tokens can change) and whether its notifications are on (its
  *  own switch; `muted: true` = off). One entry per token. */
-export function registerDevice(input: { token?: unknown; env?: unknown; name?: unknown; muted?: unknown; off?: unknown; platform?: unknown }, person: string | null, more: Pick<Device, 'bundle' | 'project' | 'key' | 'relay'> = {}): Device {
+export function registerDevice(input: { token?: unknown; env?: unknown; name?: unknown; muted?: unknown; off?: unknown; platform?: unknown; sid?: unknown; badgeSum?: unknown }, person: string | null, more: Pick<Device, 'bundle' | 'project' | 'key' | 'relay'> = {}): Device {
   const fcm = input.platform === 'fcm';
   const token = fcm ? String(input.token ?? '') : String(input.token ?? '').toLowerCase();
   if (!validToken({ token, platform: fcm ? 'fcm' : undefined })) throw new Error('Bad device token');
   const env: ApnsEnv = input.env === 'production' ? 'production' : 'development';
   const name = typeof input.name === 'string' ? input.name.slice(0, 80) : undefined;
   const off = Array.isArray(input.off) ? NOTIFY_KINDS.filter((k) => (input.off as unknown[]).includes(k)) : [];
-  const d: Device = { token, env, person, ...(name ? { name } : {}), at: Date.now(), ...(input.muted === true ? { muted: true } : {}), ...(off.length ? { off } : {}), ...(fcm ? { platform: 'fcm' as const } : {}), ...(more.bundle ? { bundle: more.bundle } : {}), ...(more.project ? { project: more.project } : {}), ...(more.key ? { key: more.key } : {}), ...(more.relay ? { relay: more.relay } : {}) };
+  const sid = sidOf(input.sid);
+  const d: Device = { token, env, person, ...(name ? { name } : {}), at: Date.now(), ...(input.muted === true ? { muted: true } : {}), ...(off.length ? { off } : {}), ...(fcm ? { platform: 'fcm' as const } : {}), ...(more.bundle ? { bundle: more.bundle } : {}), ...(more.project ? { project: more.project } : {}), ...(more.key ? { key: more.key } : {}), ...(more.relay ? { relay: more.relay } : {}), ...(sid ? { sid } : {}), ...(input.badgeSum === true ? { badgeSum: true as const } : {}) };
   saveDevices([...readDevices().filter((x) => x.token !== token), d]);
   return d;
 }
@@ -165,6 +213,7 @@ export async function registerPhone(input: Parameters<typeof registerDevice>[0] 
   const project = typeof input.project === 'string' && /^[a-z0-9-]{1,64}$/.test(input.project) ? input.project : undefined;
   const key = keyOf(input.key) ? (input.key as string) : undefined;
   const android = input.platform === 'fcm';
+  sidOf(input.sid); // a bad sid fails before the relay is asked
   const url = relayUrl();
   // Only ask the relay when this server has no key of its own for the phone's app.
   const relayable = url && key && (android ? project && fcm()?.projectId !== project : bundle && config()?.topic !== bundle);
@@ -424,6 +473,10 @@ function post(c: Config, env: ApnsEnv, token: string, payload: object, collapseI
 
 /** Sends to one phone. A token from the other environment (a development build vs. TestFlight) is tried there once. */
 async function sendTo(d: Device, payload: object, collapseId: string, type: 'alert' | 'background' = 'alert'): Promise<boolean> {
+  // Every push says which server it is from, and groups per server (a phone with several servers).
+  // A phone that sums its servers' badges gets the count inside the payload (forDevice).
+  ({ payload, type } = forDevice(d, payload as Payload, type));
+  collapseId = groupId(d.sid, collapseId);
   if (d.relay) return sendViaRelay(d, d.relay, payload, collapseId, type);
   if (d.platform === 'fcm') {
     const f = fcm();
@@ -444,7 +497,7 @@ async function sendTo(d: Device, payload: object, collapseId: string, type: 'ale
     const again = await post(c, other, d.token, payload, collapseId, type);
     if (again.status === 200) {
       try {
-        registerDevice({ token: d.token, env: other, name: d.name, muted: d.muted, off: d.off }, d.person);
+        registerDevice({ token: d.token, env: other, name: d.name, muted: d.muted, off: d.off, sid: d.sid, badgeSum: d.badgeSum }, d.person, { bundle: d.bundle, project: d.project, key: d.key });
       } catch (e) {
         console.error(`[push] ${(e as Error).message}`);
       }
@@ -539,7 +592,8 @@ export async function retractTask(task: Task): Promise<number> {
   for (const d of devicesFor(task)) {
     const badge = badgeFor(d.person);
     if (await sendTo(d, { aps: { 'content-available': 1 }, clear: [task.id], badge }, `clear-${task.id}`, 'background')) sent++;
-    await sendTo(d, { aps: { badge } }, `badge-${task.id}`);
+    // A phone that sums its servers' badges has the count from the silent push above: no badge-only push to it.
+    if (!d.badgeSum) await sendTo(d, { aps: { badge } }, `badge-${task.id}`);
   }
   return sent;
 }

@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 
 const data = fs.mkdtempSync(path.join(os.tmpdir(), 'td-authz-'));
 process.env.TASKDESK_DATA = data;
-const { can, actorPerson, deniedMessage, visibleTo, mcpTokenFor, mcpTokenOk, mcpAllowed, dropMcpToken, issuedMcpToken, restoreMcpToken, insideHome, canAttachTerminal, trackTerminal } = await import('./authz.ts');
+const { can, actorPerson, deniedMessage, visibleTo, mcpTokenFor, mcpTokenOk, mcpAllowed, dropMcpToken, issuedMcpToken, restoreMcpToken, openTurnMcpToken, turnMcpTokenOk, insideHome, canAttachTerminal, trackTerminal } = await import('./authz.ts');
 const { LOCAL_CTX } = await import('./ctx.ts');
 const { reloadPeople } = await import('./people.ts');
 const { mobileCtxFor, mobileTokenFor, mobileToken, mobileHandler } = await import('./mobile.ts');
@@ -132,6 +132,26 @@ describe('authz rules', () => {
     assert.equal(mcpAllowed('task3', t), true);
     assert.equal(mcpTokenFor('task3'), t, 'a new config gets the same token');
     dropMcpToken('task3');
+  });
+
+  test('per-turn mcp tokens: fresh per turn, separate from task token, dropped on close', () => {
+    const taskTok = mcpTokenFor('task4');
+    const a = openTurnMcpToken('task4');
+    const b = openTurnMcpToken('task4');
+    assert.ok(a.token.length >= 40);
+    assert.notEqual(a.token, taskTok);
+    assert.notEqual(a.token, b.token);
+    assert.equal(turnMcpTokenOk('task4', a.token), true);
+    assert.equal(turnMcpTokenOk('task4', b.token), true);
+    assert.equal(turnMcpTokenOk('task4', taskTok), false, 'task token is not a turn token');
+    assert.equal(turnMcpTokenOk('other', a.token), false);
+    assert.equal(mcpTokenOk('task4', a.token), false, 'turn token never works on hub /mcp');
+    assert.equal(mcpAllowed('task4', a.token), false);
+    a.close();
+    assert.equal(turnMcpTokenOk('task4', a.token), false);
+    assert.equal(turnMcpTokenOk('task4', b.token), true, 'closing one turn keeps another open');
+    dropMcpToken('task4');
+    assert.equal(turnMcpTokenOk('task4', b.token), false);
   });
 
   test('home folders', () => {
@@ -461,7 +481,8 @@ describe('service: multiplayer', () => {
   test('/api/me', async () => {
     // incognito: whether this server can run incognito tasks (the test wrapper has no box).
     const { people, caps: annCaps, ...ann } = (await as('ann@example.com', 'GET', '/api/me')).json();
-    assert.deepEqual(ann, { person: 'ann', name: 'Ann', admin: true, multiplayer: true, addsAccounts: true, incognito: false, workingChip: false, voice: true, language: 'en' });
+    // `tailscale`: a real Tailscale login over serve's socket gets the banner of the release before it goes (TAS-298).
+    assert.deepEqual(ann, { tailscale: true, person: 'ann', name: 'Ann', admin: true, multiplayer: true, addsAccounts: true, incognito: false, workingChip: false, voice: true, language: 'en' });
     // What is set up here (caps.ts), per person: the admin flag is theirs.
     assert.equal(annCaps.multiplayer, true);
     assert.equal(annCaps.admin, true);
@@ -469,7 +490,7 @@ describe('service: multiplayer', () => {
     assert.deepEqual(people.map((p: Record<string, unknown>) => Object.keys(p).filter((k) => k !== 'color').sort()), [['admin', 'id', 'name'], ['admin', 'id', 'name']]);
     assert.deepEqual(people.map((p: { id: string }) => p.id).sort(), ['ann', 'bob']);
     const { people: _p, caps: bobCaps, ...bob } = (await as('BOB@example.com', 'GET', '/api/me')).json();
-    assert.deepEqual(bob, { person: 'bob', name: 'Bob', admin: false, multiplayer: true, addsAccounts: true, incognito: false, workingChip: false, voice: true, language: 'en' });
+    assert.deepEqual(bob, { tailscale: true, person: 'bob', name: 'Bob', admin: false, multiplayer: true, addsAccounts: true, incognito: false, workingChip: false, voice: true, language: 'en' });
     assert.equal(bobCaps.admin, false);
   });
 

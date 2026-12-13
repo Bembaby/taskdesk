@@ -99,7 +99,7 @@ test('people-request.sh: adds the person, runs install-server.sh, deletes the re
   assert.equal(status.code, undefined);
 });
 
-test('people-request.sh: on a Taskdesk network server the status carries the join code', () => {
+test('people-request.sh: on a Taskdesk network server the status carries the invite link', () => {
   const { r, status } = run({ ...REQ, login: 'bob@taskdesk.invalid', mesh: true, admin: false }, { mesh: true });
   assert.equal(r.status, 0, r.stderr + r.stdout);
   assert.equal(status.state, 'done');

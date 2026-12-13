@@ -1,3 +1,4 @@
+import { dropSeal } from '../connseal.ts';
 import { OPENROUTER_CALLBACK } from '../openrouterlogin.ts';
 import { openRouterCallback } from './accounts.ts';
 // Connectors (MCP servers) per folder, and finishing a connector's OAuth sign-in.
@@ -122,6 +123,8 @@ async function kitRoutes(p: Person, req: http.IncomingMessage, res: http.ServerR
     if (what === 'remove' && method === 'POST') {
       const body = await readBody(req);
       await removeConnector(p, String(body.name ?? ''));
+      // Its sealed sign-in goes with it (connseal.ts).
+      dropSeal(p.id, String(body.name ?? ''));
       forgetPersonServers(p.id);
       return json(res, 200, { ok: true, connectors: await listConnectors(p) });
     }

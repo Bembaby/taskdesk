@@ -23,7 +23,7 @@
 // (WINDOWS_CERT_FILE, WINDOWS_CERT_PASSWORD) every .exe and .dll of the app, Squirrel's own and TaskdeskSetup.exe are
 // signed (signtool, timestamped); without them it is unsigned and SmartScreen warns on the first start.
 // The Taskdesk network's helper (electron/mesh.cjs, mesh/cmd/taskdesk-net) is built with Go next to the app's files;
-// --require-net fails without Go (the release and CI do), else a build without Go only has no join codes.
+// --require-net fails without Go (the release and CI do), else a build without Go only has no invite links.
 // --linux (Linux): Taskdesk-<arch>.AppImage, taskdesk_<arch>.deb, taskdesk-<arch>.rpm (when rpmbuild is installed)
 // and SHA256SUMS-linux in <out>; --smoke then also starts the AppImage once.
 // --mac (macOS, scripts/desktop-mac.mjs): <out>/Taskdesk-darwin-<arch>/Taskdesk.app, ad hoc signed, for one
@@ -90,6 +90,7 @@ if (args.includes('--fingerprint')) {
     // The Windows download's starter around Squirrel's setup.
     'scripts/windows-setup.mjs',
     'scripts/windows-setup/TaskdeskSetup.cs',
+    'assets/windows-install.gif',
     // The Taskdesk network's helper (Go), built into the app.
     ...meshSources(),
     // The service the macOS and Linux apps carry.
@@ -264,7 +265,7 @@ copyApp(app);
 try {
   if (buildNet(path.join(app, 'electron'))) console.log('Built the Taskdesk network helper (taskdesk-net).');
   else if (args.includes('--require-net')) throw new Error('No Go here: the Taskdesk network helper needs it (--require-net). Install Go (mesh/go.mod names the version).');
-  else console.log('No Go here: this build has no Taskdesk network helper (join codes do not work).');
+  else console.log('No Go here: this build has no Taskdesk network helper (invite links do not work).');
 } catch (err) {
   console.error(err.message);
   process.exit(1);
@@ -283,7 +284,7 @@ if (WITH_SERVICE) {
   }
 }
 
-// 2a3. Windows: the web UI for the app's own first screen, the welcome tour's "Where should your agents live?"
+// 2a3. Windows: the web UI for the app's own first screen, the welcome tour's "Where should your agents work?"
 // (web/where.tsx, electron/apppage.cjs), since this app has no service to serve it.
 if (platform === 'win32') {
   const web = path.join(out, 'resources', 'web');
@@ -401,6 +402,8 @@ if (args.includes('--installer')) {
     description: 'Taskdesk: background Claude Code agents',
     setupExe: 'TaskdeskSetup.exe',
     setupIcon: path.join(root, 'assets', 'Taskdesk.ico'),
+    // The window while Squirrel installs: our pulsing dot instead of Squirrel's own animation (scripts/windows-setup/install-gif.py).
+    loadingGif: path.join(root, 'assets', 'windows-install.gif'),
     // Apps & features shows this icon; Squirrel fetches it at install time (an https address, no file).
     iconUrl: 'https://raw.githubusercontent.com/taskdeskdev/taskdesk/master/assets/Taskdesk.ico',
     noMsi: true,

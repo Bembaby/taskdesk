@@ -1,6 +1,7 @@
 // Tasks: the list, a new task, and everything done to one task (reply, cards, model, place, archive, terminals, …).
 import path from 'node:path';
 import { claudeOptions, parseTraits, triggerDetail, type OptionDescriptor, type Traits } from '../../web/modeloptions.ts';
+import { projectChats } from '../projectcontext.ts';
 import { pinsAfter } from '../../web/pins.ts';
 import { promptTitle } from '../firsttitle.ts';
 import { isAuto, ROUTE_START } from '../modelroute.ts';
@@ -30,7 +31,7 @@ import { addEvent, copyEvents, createTask, getEvents, getTask, listTasks, tasksF
 import { isEmoji, toggleReaction, reactTarget } from '../../web/reactions.ts';
 import { issueKeys, linearIssues } from '../linear.ts';
 import { openTerminal, plainTail } from '../terminal.ts';
-import { botsShown, currentPerson, getSettings, noteGitFolder, userName } from '../settings.ts';
+import { botsShown, currentPerson, getSettings, noteGitFolder, saveSettings, userName } from '../settings.ts';
 import { getPlace, listPlaces } from '../places.ts';
 import { AUTO, choosePlace } from '../auto.ts';
 import type { Ctx } from '../ctx.ts';
@@ -47,7 +48,7 @@ import { SLASH_OUT, slashOutput, type SlashData, type SlashOutName } from '../sl
 import { costOf, flushUsage, loadRows } from '../usagelog.ts';
 import { planOf } from '../../web/plan.ts';
 import { activity, byOf, refOf } from '../activity.ts';
-import { addJob, checkCron } from '../addjob.ts';
+import { addJob, checkCron, normalizeCron } from '../addjob.ts';
 import { botFrom, botTitle, LEVELS, raisesBudget } from '../bots.ts';
 import { applyWork, sortWork } from '../worklist.ts';
 import { answerTakeover, declineHandover, handoverOffer, syncOfferCard, takeHandover } from '../handover.ts';
@@ -178,6 +179,12 @@ async function splitReminder(ctx: Ctx, task: Task, until: number, then: NonNulla
   if ('error' in m) return m;
   const { want, routed, model } = m;
   const prompt = reminderPrompt(task, then.reply, until);
+  // The same reminder (same follow-up, same time) that still waits is the one the person asked for: no second task.
+  const twin = listTasks().find((t) => t.parentTaskId === task.id && t.status === 'input' && t.remindAt === until && t.remindThen?.reply === prompt);
+  if (twin) {
+    if (then.askId) patchEvent(task.id, then.askId, { answered: true });
+    return { newTaskId: twin.id };
+  }
   const next = createTask({ prompt, cwd: task.cwd, provider: want, model, title: title || then.reply.split('\n')[0].slice(0, 80), place: task.place, parentTaskId: task.id, ...(routed ? { route: { pick: 'pending' } as const } : {}), ...origin(ctx, task.owner) });
   // No turn now: it waits in Later, and when it is due its first message starts the session (fireReminders).
   updateTask(next.id, { status: 'input', pending: null, remindAt: until, remindThen: { reply: prompt } });
@@ -644,6 +651,15 @@ async function answerProposal(ctx: Ctx, task: Task, card: AskEv, choice: string,
       return { status: 200, body: { ok: true } };
     }
     if (!can(ctx, task, 'archive') || !can(ctx, into, 'reply')) return { status: 403, body: { error: deniedMessage(task, 'archive') } };
+    // updateTask mutates the source in place. Keep its jobs before archiving it, including the
+    // original state file for a routine that has already been through a merge.
+    const jobs = task.workflow?.jobs ?? [];
+    const existing = into.workflow?.jobs ?? [];
+    if (jobs.length && !can(ctx, into, 'schedule')) return { status: 403, body: { error: deniedMessage(into, 'schedule') } };
+    for (const job of jobs) {
+      if (existing.some((j) => j.id === job.id)) return { status: 409, body: { error: 'These tasks have a scheduled job with the same ID. Keep them separate.' } };
+      if (existing.some((j) => j.cron === job.cron)) return { status: 409, body: { error: `Both tasks have a job at ${job.cron}. Change one of the times first.` } };
+    }
     patchEvent(task.id, card.id, { answered: true });
     // This task hands over and is archived with its chat; the other one goes on with both.
     const message = mergeMessage(task, into);
@@ -652,7 +668,10 @@ async function answerProposal(ctx: Ctx, task: Task, card: AskEv, choice: string,
     updateTask(task.id, { status: 'archived', pending: null, remindAt: null, workflow: null });
     activity(into.id, 'merge', 'Merged in', { ref: refOf(task.id) });
     // Archive no longer stops a workflow: its schedule goes with the chat into the other task.
-    if (task.workflow?.jobs?.length) updateTask(into.id, { workflow: { jobs: [...(into.workflow?.jobs ?? []), ...task.workflow.jobs] } });
+    if (jobs.length) {
+      const moved = jobs.map((j) => ({ ...j, stateTaskId: j.stateTaskId ?? task.id }));
+      updateTask(into.id, { workflow: { jobs: [...existing, ...moved] } });
+    }
     if (into.remindAt) updateTask(into.id, { remindAt: null });
     // The person's act, like a message of theirs: the agent works on (never 'wait', a question only), and the done card
     // the other task showed closes (`handover`, web/dock.ts movesOn); a new one comes when the agent is done again.
@@ -757,6 +776,12 @@ export function register(router: Router) {
       // The list (tasklist.ts): slim, gzipped, with an ETag; `?archived=none` without the archive, which the apps
       // load in pages (below).
       if (method === 'GET') {
+        const projectId = url.searchParams.get('project');
+        if (projectId !== null) {
+          const sidebar = getSettings(ctx.person).sidebar;
+          if (!sidebar.projects.some((p) => p.id === projectId)) return json(res, 404, { error: 'This project no longer exists.' });
+          return jsonCached(req, res, projectChats(sidebar, projectId, ctx.person, listFor(ctx)).map(slimTask));
+        }
         // An agent's list depends on what it may read: built each time. A person's is the same for all their windows
         // until a task changes (store.ts tasksVersion).
         if (ctx.actor.kind === 'agent') return jsonCached(req, res, listOf(listFor(ctx), url).map(slimTask));
@@ -776,9 +801,16 @@ export function register(router: Router) {
           if (!body.cwd) body.cwd = fromTodo.from && fs.existsSync(fromTodo.from.cwd) ? fromTodo.from.cwd : AUTO_FOLDER;
         }
         const prompt = String(body.prompt ?? '').trim();
-        // cwd "auto": Taskdesk picks the folder after the task exists (it starts in the home folder until then).
-        const autoFolder = String(body.cwd ?? '').trim() === AUTO_FOLDER;
-        const cwd = autoFolder ? (me ? personHome(me) : os.homedir()) : expandHome(String(body.cwd ?? '').trim(), me ? personHome(me) : undefined);
+        const mayChooseProject = !body.incognito && !body.channel && !fromTodo;
+        const project = mayChooseProject && typeof body.projectId === 'string'
+          ? getSettings(ctx.person).sidebar.projects.find((p) => p.id === body.projectId)
+          : undefined;
+        if (mayChooseProject && body.projectId !== undefined && !project) return json(res, 400, { error: 'This project no longer exists.' });
+        // An explicit composer folder wins. A project folder replaces Automatic; otherwise Taskdesk picks as usual.
+        const requestedFolder = String(body.cwd ?? '').trim();
+        const folder = (!requestedFolder || requestedFolder === AUTO_FOLDER) && project?.cwd ? project.cwd : requestedFolder;
+        const autoFolder = folder === AUTO_FOLDER;
+        const cwd = autoFolder ? (me ? personHome(me) : os.homedir()) : expandHome(folder, me ? personHome(me) : undefined);
         // A voice message as the task (voice.ts): the task starts now, its text comes with the transcript.
         const voice = body.voice === undefined ? null : asText(voiceOf(body.voice, ctx.person), body.voiceText === true);
         if (body.voice !== undefined && !voice) return json(res, 400, { error: 'This recording is not here (record it again).' });
@@ -862,6 +894,16 @@ export function register(router: Router) {
         // The WhatsApp chat (whatsapp.ts) starts its task here too: it is marked, so the agent knows where it writes.
         const channel = body.channel === 'whatsapp' ? ({ channel: 'whatsapp', title: typeof body.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 60) : 'WhatsApp' } as const) : {};
         const task = createTask({ id: asked, prompt, cwd, provider, model, traits, ...(auto ? { route: { pick: 'pending' } as const } : {}), ...(place === AUTO ? {} : { place }), ...(voice && !prompt ? { title: VOICE_TITLE } : {}), ...(fromTodo ? { title: fromTodo.todo.text.slice(0, 90) } : {}), ...channel, ...origin(ctx) });
+        if (project) {
+          const sidebar = getSettings(ctx.person).sidebar;
+          try {
+            saveSettings({ sidebar: { ...sidebar, taskProjects: { ...sidebar.taskProjects, [task.id]: project.id } } }, ctx.person);
+          } catch (e) {
+            deleteTask(task.id);
+            console.error('[projects] could not save chat membership:', e instanceof Error ? e.message : e);
+            return json(res, 500, { error: 'Could not save the chat in this project.' });
+          }
+        }
         // A task that runs in a git folder turns Developer on for its person (web/features.ts); off the request's path.
         if (!body.channel) void gitInfoAs(task.owner ? getPerson(task.owner) : undefined, task.cwd).then((g) => g.branch && noteGitFolder(task.owner ?? null), () => {});
         if (fromTodo) {
@@ -878,7 +920,9 @@ export function register(router: Router) {
         }
         if (repeat) {
           // The app sends its time zone (`tz`), like a reminder (#949): "Every day 9:00" is 9:00 where the person is (#1170).
-          const { tz } = addJob(task.id, { cron: repeat.cron, prompt, fresh: true, connectors: null, about: repeat.about, by: byOf(ctx, task.id), tz: body.tz, ranNow: true });
+          const added = addJob(task.id, { cron: repeat.cron, prompt, fresh: true, connectors: null, about: repeat.about, by: byOf(ctx, task.id), tz: body.tz, ranNow: true });
+          if (added.error !== undefined) return json(res, 409, { error: added.error });
+          const { tz } = added;
           updateTask(task.id, { notes: [`[Taskdesk: ${userName(task.owner ?? currentPerson())} set this task to repeat (cron "${repeat.cron}", ${tz ? `time zone ${tz}` : 'the server\'s time zone'}). This first run is now; later runs start by themselves as fresh sessions with the same message. Do not call schedule for it again.]`] });
         }
         if (voice) claimVoice(voice.id, task.id);
@@ -1099,10 +1143,13 @@ export function register(router: Router) {
           if (step.kind === 'remind') {
             // Not a choice that ends the card: the task hides until then and comes back with the card still open.
             if (!can(ctx, task, 'remind')) return json(res, 403, { error: deniedMessage(task, 'remind') });
+            // Set once per card: a second click (a stale card, a double tap) makes no second reminder.
+            if (done.reminded?.includes(index)) return json(res, 200, { ok: true, already: true });
             const r = resolveRemind(task, { step: index });
             if ('error' in r) return json(res, 400, { error: r.error });
             const done2 = await remindTask(ctx, task, r.until, r.then, r.title);
             if (done2.error) return json(res, 400, { error: done2.error });
+            patchEvent(task.id, done.id, { reminded: [...(done.reminded ?? []), index] });
             return json(res, 200, { ok: true, until: r.until, ...(done2.newTaskId ? { newTaskId: done2.newTaskId } : {}) });
           }
           if (step.kind === 'here') {
@@ -1318,10 +1365,14 @@ export function register(router: Router) {
           return json(res, 200, { ok: true });
         }
         if (action === 'remind') {
+          // A "remind" step of the done card is set once: a second click (a stale card, a double tap) makes no second reminder.
+          const card = body.step !== undefined ? [...getEvents(task.id)].reverse().find((e): e is Extract<ChatEvent, { kind: 'done' }> => e.kind === 'done') : undefined;
+          if (card?.reminded?.includes(Number(body.step))) return json(res, 200, { ok: true, already: true });
           const r = resolveRemind(task, body);
           if ('error' in r) return json(res, 400, { error: r.error });
           const done2 = await remindTask(ctx, task, r.until, r.then, r.title, body.tz);
           if (done2.error) return json(res, 400, { error: done2.error });
+          if (card) patchEvent(task.id, card.id, { reminded: [...(card.reminded ?? []), Number(body.step)] });
           return json(res, 200, { ok: true, until: r.until, ...(done2.newTaskId ? { newTaskId: done2.newTaskId } : {}) });
         }
         if (action === 'restore') {
@@ -1457,10 +1508,11 @@ export function register(router: Router) {
           if (!into || into.id === task.id) return json(res, 404, { error: 'No such task to move the job to.' });
           if (!can(ctx, into, 'schedule')) return json(res, 403, { error: deniedMessage(into, 'schedule') });
           const there = into.workflow?.jobs ?? [];
-          if (there.some((j) => j.cron === job.cron)) return json(res, 409, { error: `${into.bot?.name ?? into.title} already has a job at ${job.cron}. Change one of the times first.` });
+          const cron = normalizeCron(job.cron);
+          if (there.some((j) => normalizeCron(j.cron) === cron)) return json(res, 409, { error: `${into.bot?.name ?? into.title} already has a job at ${cron}. Change one of the times first.` });
           // Its state file (statePath) moves with it, so the routine goes on where it was.
           // Multiplayer: the file is in the owner's home, so the move runs as the owner (this service may not write there).
-          const from = stateFileOf(task, job.id);
+          const from = stateFileOf(task, job.id, job.stateTaskId);
           // Same folder as now (the old ~/.claude one or ~/.taskdesk), so the folder exists and stateFileOf finds it.
           const to = path.join(path.dirname(from), path.basename(stateFileOf(into, job.id)));
           const owner = isMultiplayer() && task.owner ? getPerson(task.owner) : null;
@@ -1472,7 +1524,7 @@ export function register(router: Router) {
           } catch (e) {
             console.error(`[move-job] state file: ${(e as Error).message}`);
           }
-          updateTask(into.id, { workflow: { jobs: [...there, { ...job, paused: null, failures: 0 }] } });
+          updateTask(into.id, { workflow: { jobs: [...there, { ...job, cron, stateTaskId: undefined, paused: null, failures: 0 }] } });
           const left = jobs.filter((j) => j.id !== job.id);
           updateTask(task.id, { workflow: left.length ? { jobs: left } : null });
           const name = job.title || job.cron;
@@ -1504,7 +1556,7 @@ export function register(router: Router) {
             if (!c.ok && c.why === 'often') return json(res, 400, { error: 'This cron runs more than once an hour: give the job a gate first.' });
             if (!c.ok) return json(res, 400, { error: c.why === 'one-date' ? 'This cron fires on one date only: a job repeats.' : 'Invalid cron. Use 5 fields: minute hour day-of-month month day-of-week.' });
             if (body.cron !== undefined) {
-              if (jobs.some((j) => j.id !== job.id && j.cron === c.cron)) return json(res, 409, { error: `This task already has a job at ${c.cron}.` });
+              if (jobs.some((j) => j.id !== job.id && normalizeCron(j.cron) === c.cron)) return json(res, 409, { error: `This task already has a job at ${c.cron}.` });
               patch.cron = c.cron;
               patch.nextRunAt = c.next;
               if (tz) patch.tz = tz;

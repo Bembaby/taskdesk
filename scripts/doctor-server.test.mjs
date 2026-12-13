@@ -19,3 +19,10 @@ test('doctor-server.sh: valid bash, checks the Taskdesk network, Tailscale optio
   assert.match(tsPart, /if \[ -n "\$MESH_CONTROL" \] && ! \{ have tailscale && tailscale ip -4/);
   assert.ok(tsPart.indexOf('not used: devices reach this server over the Taskdesk network') < tsPart.indexOf('Tailscale is not installed'));
 });
+
+test('doctor-server.sh: a server Taskdesk still reaches over Tailscale is told to move (TAS-298, the release before it goes)', () => {
+  const ts = sh.indexOf('echo "Tailscale"');
+  const part = sh.slice(ts, sh.indexOf('echo "Sockets"'));
+  assert.match(part, /Taskdesk stops supporting Tailscale with the next release/);
+  assert.ok(part.includes('grep -qE "unix:.*taskdesk|127\\.0\\.0\\.1:$PORT"'), 'it looks for serve forwarding to Taskdesk');
+});

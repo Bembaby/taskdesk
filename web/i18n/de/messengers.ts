@@ -37,6 +37,7 @@ export const DE_MESSENGERS: Record<string, string> = {
   "P  (Taskdesk network)": "P  (Taskdesk-Netzwerk)",
   // Keyboard help: what each key does
   "New task": "Neue Aufgabe",
+  "New task in {project}": "Neue Aufgabe in {project}",
   "Search": "Suchen",
   "To-dos: board and list": "To-dos: Board und Liste",
   "New to-do": "Neues To-do",
@@ -206,8 +207,8 @@ export const DE_MESSENGERS: Record<string, string> = {
   "New vault": "Neuer Tresor",
   "Import passwords from another password manager": "Passwörter aus einem anderen Passwortmanager importieren",
   "Rename the vault": "Tresor umbenennen",
-  "A join code for the desktop app on another computer": "Ein Beitrittscode für die Desktop-App auf einem anderen Computer",
-  "A join code for the iPhone app": "Ein Beitrittscode für die iPhone-App",
+  "An invite link for the desktop app on another computer": "Ein Einladungslink für die Desktop-App auf einem anderen Computer",
+  "An invite link for the phone app": "Ein Einladungslink für die Handy-App",
   "Leave a field, close dialogs": "Feld verlassen, Dialoge schließen",
   "Filter": "Filtern",
   "Filter the keys": "Tasten filtern",

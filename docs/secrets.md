@@ -16,6 +16,8 @@ Secrets go into the person's vaults named after their level:
 
 The levels are the same as for passwords. A secret moves to "Asks you" or "Never" only once the person has a device (the phone app or this computer, Settings › Passwords › Your devices): only those can open such a vault. It comes back to "Fills at once" from there. Taskdesk itself (model providers, voice, messengers) uses only "Fills at once" keys; the Secrets page says so on a key it uses at another level.
 
+A connector at "Asks you" takes its own keys along (a key a connector at "Fills at once" uses too stays where it is), and its sign-in is kept in the same vault as an item of the service `taskdesk-connector` (`server/connseal.ts`): no program or agent reads, lists, sets or deletes those, and Settings › Secrets does not list them. Taking the connector back to "Fills at once" brings its keys back too, after the approval on a device (kit/docs/connectors.md "Levels").
+
 Secrets never go to the phones' website vault payloads (`phoneVaultsOf`) and never into AutoFill.
 
 ## The page

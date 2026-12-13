@@ -64,6 +64,13 @@ enum ChatCache {
 
     private static var prefetching = false
 
+    /// Another server became current (Store.connect): the chats kept here are the old server's.
+    static func clear() {
+        memory = [:]; order = []; loadedAt = [:]; etags = [:]; askedAt = [:]
+        let folder = dir
+        Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: folder) }
+    }
+
     /// Loads the chats of the newest tasks in the background, one after the other, so opening them needs no wait.
     /// Not a task at work (its chat changes with every step: the open chat's own poll loads it), each chat at most every
     /// `prefetchEvery`, and with its ETag, so an unchanged chat is a 304 without a body.

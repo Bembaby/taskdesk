@@ -25,6 +25,25 @@ test('a send that failed on the way back but reached the service goes when its e
   assert.deepEqual(settle(msgs, [user('x', 'hi')], 100, null, true).map((m) => m.ev.text), ['later']);
 });
 
+test('one server event cannot settle two identical local sends, even across repeated syncs', () => {
+  const first = local('yes', 'sending', 100);
+  const second = { ...local('yes', 'failed', 101), ev: { ...first.ev, id: 'local-second' } };
+  const echoed = user('server-first', 'yes');
+
+  const remaining = settle([first, second], [echoed], 200, null, true);
+  assert.deepEqual(remaining.map((m) => [m.ev.id, m.state]), [['local-second', 'failed']]);
+  assert.deepEqual(settle(remaining, [], 201, null, true), remaining, 'a different snapshot does not reset the match');
+  assert.deepEqual(settle(remaining, [echoed], 202, null, true), remaining, 'the same event cannot settle it later');
+  assert.deepEqual(settle(remaining, [echoed, user('server-second', 'yes')], 203, null, true), []);
+  assert.equal(second.seen.size, 0, 'a reconciliation does not mutate its inputs');
+});
+
+test('two identical server events settle two local sends in the same sync', () => {
+  const first = local('yes', 'sending', 100);
+  const second = { ...local('yes', 'failed', 101), ev: { ...first.ev, id: 'local-second' } };
+  assert.deepEqual(settle([first, second], [user('a', 'yes'), user('b', 'yes')], 200, null, true), []);
+});
+
 test('a sent message whose event does not show goes after a full load of the chat, or after a while online', () => {
   const sent = local('changed by the service', 'sent', 1000);
   assert.equal(settle([sent], [], 1500, null, true).length, 1, 'shown while the event may still come');
