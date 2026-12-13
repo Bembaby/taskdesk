@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pipeline } from 'node:stream/promises';
 import { DATA_DIR } from '../store.ts';
 import { SILERO, modelUrl, speechModel, type SpeechModel } from './catalog.ts';
 
@@ -73,7 +74,7 @@ export function usedBytes(): number {
   }
 }
 
-async function fetchInto(m: ModelFile, part: string, r: Running): Promise<void> {
+export async function fetchInto(m: ModelFile, part: string, r: Pick<Running, 'downloaded' | 'abort'>): Promise<void> {
   const start = Math.max(0, sizeOf(part));
   if (start >= m.size) return;
   const res = await fetch(modelUrl(m), { headers: start ? { range: `bytes=${start}-` } : {}, signal: r.abort.signal, redirect: 'follow' });
@@ -85,15 +86,15 @@ async function fetchInto(m: ModelFile, part: string, r: Running): Promise<void> 
   if (!res.body) throw new Error('Download failed (no body)');
   const out = fs.createWriteStream(part, { flags: res.status === 206 ? 'a' : 'w', mode: 0o644 });
   r.downloaded = res.status === 206 ? start : 0;
-  try {
-    for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
+  const body = res.body as unknown as AsyncIterable<Uint8Array>;
+  // pipeline: a write error (disk full, a folder in the file's place) rejects here instead of crashing the service.
+  await pipeline(async function* () {
+    for await (const chunk of body) {
       r.downloaded += chunk.byteLength;
       if (r.downloaded > m.size) throw new Error('Download failed (bigger than expected)');
-      if (!out.write(chunk)) await new Promise((ok) => out.once('drain', ok));
+      yield chunk;
     }
-  } finally {
-    await new Promise((ok) => out.end(ok));
-  }
+  }, out);
 }
 
 /** Downloads (or links) a model and checks it. One run per model; a second call joins it. Resolves with the path. */

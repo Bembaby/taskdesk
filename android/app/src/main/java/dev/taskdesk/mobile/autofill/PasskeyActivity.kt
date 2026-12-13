@@ -259,10 +259,10 @@ class PasskeyActivity : ComponentActivity() {
             }
             error?.let { Text(it, color = p.danger, style = MaterialTheme.typography.bodyMedium) }
             if (busy) { CircularProgressIndicator(Modifier.size(28.dp)); return@Column }
-            if (!Passwords.usable()) { Text(tr("Open Taskdesk › Settings › Protected and set up website logins first."), color = p.inkMuted); return@Column }
+            if (!Passwords.usable()) { Text(tr("Open Taskdesk › Settings › Passwords and keys and set up website logins first."), color = p.inkMuted); return@Column }
             if (mode == CREATE) {
                 val vaults = list?.vaults.orEmpty().filter { it.keep != null }
-                if (vaults.isEmpty()) { Text(tr("No Taskdesk vault opens on this phone yet. Open Taskdesk › Settings › Protected once while your server is reachable."), color = p.inkMuted); return@Column }
+                if (vaults.isEmpty()) { Text(tr("No Taskdesk vault opens on this phone yet. Open Taskdesk › Settings › Passwords and keys once while your server is reachable."), color = p.inkMuted); return@Column }
                 if (chosen == null || vaults.none { it.slug == chosen }) chosen = vaults.first().slug
                 if (req.userName.isNotEmpty()) Text(tr("Account: {name}", "name" to req.userName))
                 Text(tr("Vault"), fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 6.dp))

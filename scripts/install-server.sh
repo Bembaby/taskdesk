@@ -187,8 +187,9 @@ ARCH="$(dpkg --print-architecture)"
 
 if [ "${WITH_HARDEN:-0}" = 1 ]; then
   step "Hardening (WITH_HARDEN=1)"
-  "$ROOT/scripts/server/harden.sh" 2>&1 | sed 's/^/  /'
-  [ "${PIPESTATUS[0]}" = 0 ] || fail "scripts/server/harden.sh failed (see above)"
+  rc=0
+  "$ROOT/scripts/server/harden.sh" 2>&1 | sed 's/^/  /' || rc=${PIPESTATUS[0]}
+  [ "$rc" = 0 ] || fail "scripts/server/harden.sh failed (see above)"
 fi
 
 # Background jobs: downloads that need nothing from each other run side by side with the main steps (the Chrome
@@ -439,7 +440,7 @@ ok "installed and built"
 # the app's build, so the two compilers never share the memory of a small server. Its step below waits for it.
 # Not by default: on a machine without a fast GPU the model is far too slow (the CPU stays full, voice messages break
 # off). People use speech to text on their own device (Apple Speech on a Mac or iPhone), a cloud key, or a local model
-# that fits this machine from Settings › Voice. WITH_DICTATION=1 builds whisper.cpp as before.
+# that fits this machine from Settings › Dictation. WITH_DICTATION=1 builds whisper.cpp as before.
 dictation_job() { TASKDESK_USER="$USER_NAME" TASKDESK_HOME="$HOME_DIR" "$ROOT/scripts/server/dictation.sh" build; }
 [ "${WITH_DICTATION:-0}" != 1 ] || bg_start dictation dictation_job
 # The Codex CLI of that lockfile, shared root-owned, so every person runs Codex as themselves (OpenAI Codex engine).
@@ -576,21 +577,23 @@ ok "Claude Code $(as_user "$HOME_DIR/.local/bin/claude" --version 2>/dev/null | 
 
 step "Speech to text"
 if [ "${WITH_DICTATION:-0}" != 1 ]; then
-  info "skipped: speech to text runs on each person's device or with a cloud key (Settings › Voice); WITH_DICTATION=1 builds whisper.cpp here"
+  info "skipped: speech to text runs on each person's device or with a cloud key (Settings › Dictation); WITH_DICTATION=1 builds whisper.cpp here"
 else
   bg_wait dictation || true
 fi
 
 if [ "${WITH_LIMITS:-0}" = 1 ]; then
   step "Memory limits (WITH_LIMITS=1)"
-  "$APP/scripts/server/limits.sh" 2>&1 | sed 's/^/  /'
-  [ "${PIPESTATUS[0]}" = 0 ] || warn "scripts/server/limits.sh failed (see above)"
+  rc=0
+  "$APP/scripts/server/limits.sh" 2>&1 | sed 's/^/  /' || rc=${PIPESTATUS[0]}
+  [ "$rc" = 0 ] || warn "scripts/server/limits.sh failed (see above)"
 fi
 
 if [ "${CPU_PRIORITY:-1}" != 0 ]; then
   step "CPU priority"
-  "$APP/scripts/server/cpu.sh" 2>&1 | sed 's/^/  /'
-  [ "${PIPESTATUS[0]}" = 0 ] || warn "scripts/server/cpu.sh failed (see above)"
+  rc=0
+  "$APP/scripts/server/cpu.sh" 2>&1 | sed 's/^/  /' || rc=${PIPESTATUS[0]}
+  [ "$rc" = 0 ] || warn "scripts/server/cpu.sh failed (see above)"
 fi
 
 step "Service"
@@ -813,7 +816,7 @@ else
 fi
 
 step "Adding people from the app"
-# Settings › People (server/addperson.ts) leaves a request in $DATA/people/request.json; the path unit starts
+# Settings › Team (server/addperson.ts) leaves a request in $DATA/people/request.json; the path unit starts
 # scripts/server/people-request.sh as root from the root-owned deploy checkout (like the updates above), which runs
 # add-person.sh and this script again, and writes /var/lib/taskdesk-people/status.json. Several people only.
 if ! systemd_up; then
@@ -853,7 +856,7 @@ else
 fi
 
 step "Speech to text from the app"
-# "Install local dictation" (Settings › Behavior, POST /api/server-dictation) leaves the word `install` in
+# "Install local dictation" (Settings › Tasks and replies, POST /api/server-dictation) leaves the word `install` in
 # $DATA/dictation/request; the path unit starts scripts/server/dictation.sh as root from the root-owned deploy checkout,
 # which builds whisper.cpp, downloads the model, sets TASKDESK_DICTATION=1 and writes /var/lib/taskdesk-dictation/status.json.
 if ! systemd_up; then
@@ -866,7 +869,7 @@ elif [ -n "${UPD_DIR:-}" ]; then
   chmod 0644 /etc/systemd/system/taskdesk-dictation.service /etc/systemd/system/taskdesk-dictation.path
   systemctl daemon-reload
   systemctl enable --now taskdesk-dictation.path >/dev/null 2>&1 \
-    && ok "local speech to text can be installed from the app (Settings › Behavior)" \
+    && ok "local speech to text can be installed from the app (Settings › Tasks and replies)" \
     || warn "could not start taskdesk-dictation.path: systemctl status taskdesk-dictation.path"
 else
   info "no root-owned deploy checkout: the app cannot install speech to text; run sudo $ROOT/scripts/server/dictation.sh install by hand"

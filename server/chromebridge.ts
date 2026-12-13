@@ -631,9 +631,12 @@ export function handleChromeBridgeUpgrade(req: http.IncomingMessage, socket: Dup
       return;
     }
     extWss.handleUpgrade(req, socket, head, (ws) => {
+      ws.on('error', () => {});
       const nonce = crypto.randomBytes(32).toString('hex');
       const want = Buffer.from(bridgeProof(token, nonce, `127.0.0.1:${port}`));
       const timer = setTimeout(() => ws.close(4001, 'no answer'), AUTH_MS);
+      timer.unref?.();
+      ws.once('close', () => clearTimeout(timer));
       ws.once('message', (raw) => {
         clearTimeout(timer);
         let got = Buffer.alloc(0);
@@ -1055,6 +1058,10 @@ export function bridgeWsUrl(host: string): string {
 /** The header the desktop app adds to its own /api/chromebridge calls over the Taskdesk network: its Chrome relay. */
 export const RELAY_HEADER = 'x-taskdesk-chrome-relay';
 const RELAY_URL = /^ws:\/\/127\.0\.0\.1:(\d{4,5})\/chromebridge\/v2$/;
+/** Whether `url` is the desktop app's relay address (v2: needs extension EXT_NEEDS.relayV2, server/chromestore.ts). */
+export function isRelayUrl(url: string): boolean {
+  return RELAY_URL.test(url);
+}
 
 /**
  * The address the extension connects to, for a request on `host`. On the server's Taskdesk network name (`mesh`) Chrome

@@ -4,7 +4,9 @@
 // into the database it came from. Values are never decrypted or printed here.
 import { spawnSync } from 'node:child_process'
 
-const HOSTS = `(host_key LIKE '%claude.ai' OR host_key LIKE '%claude.com' OR host_key LIKE '%anthropic.com')`
+// The domain itself or a subdomain of it ('claude.ai', '.claude.ai', 'www.claude.ai'), never a
+// lookalike that merely ends the same way ('evilclaude.ai' is somebody else's site).
+const HOSTS = `(${['claude.ai', 'claude.com', 'anthropic.com'].map(d => `host_key LIKE '${d}' OR host_key LIKE '%.${d}'`).join(' OR ')})`
 const SEP = '\u001f'
 
 /** Runs SQL through stdin (never in argv, where `ps` and error messages would show cookie values). */

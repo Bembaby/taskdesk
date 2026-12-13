@@ -27,6 +27,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.taskdesk.mobile.BugReports
 import dev.taskdesk.mobile.CareRules
+import androidx.activity.compose.BackHandler
+import dev.taskdesk.mobile.SettingsTree
 import dev.taskdesk.mobile.api.BugReportsPage
 import dev.taskdesk.mobile.api.CareFailure
 import dev.taskdesk.mobile.api.CareStatus
@@ -36,14 +38,15 @@ import java.text.DateFormat
 import java.util.Date
 
 /**
- * Settings › Care (docs/care.md), the web's Care section on the phone and the iPhone's CareView: how Taskdesk keeps
- * itself healthy. Updates (the Server page has Update now), repairs at once, the nightly care run, reports of problems in
- * Taskdesk itself, bug reports and the failures of the last 7 days (a tap opens the task). Words from CareRules.
+ * Settings › Maintenance (docs/care.md), the web's Care section on the phone and the iPhone's CareView, in the groups of
+ * web/settings.cases.json (SettingsTree.Care): Automatic repairs (updates, the nightly care run), Bug reports, the
+ * failures of the last 7 days (on their own page behind Show all failures; a tap opens the task), and Advanced (repairs at once, reports of problems in Taskdesk
+ * itself, GitHub, the offer of a report on an error). Words from CareRules. `load` null: the demo, only Bug reports.
  */
 @Composable
 fun CarePage(
-    load: suspend () -> CareStatus,
-    set: suspend (Map<String, Any?>) -> CareStatus,
+    load: (suspend () -> CareStatus)?,
+    set: (suspend (Map<String, Any?>) -> CareStatus)?,
     offline: Boolean,
     bugReports: BugReportsPage?,
     reportBug: () -> Unit,
@@ -51,6 +54,7 @@ fun CarePage(
     openTask: (String) -> Unit,
     openServer: (() -> Unit)?,
     openUrl: (String) -> Unit,
+    bugOffers: (Boolean) -> Unit,
     onBack: () -> Unit,
 ) {
     val p = LocalPalette.current
@@ -60,98 +64,132 @@ fun CarePage(
     var busy by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf<Note?>(null) }
     var reportsOpen by remember { mutableStateOf(false) }
+    var advanced by remember { mutableStateOf(false) }
+    var failuresOpen by remember { mutableStateOf(false) }
+    val t = SettingsTree.Care
 
     LaunchedEffect(Unit) {
-        runCatching { load() }.onSuccess { care = it; failed = null }.onFailure { if (care == null) failed = it.message ?: tr("Could not load") }
+        if (load != null) runCatching { load() }.onSuccess { care = it; failed = null }.onFailure { if (care == null) failed = it.message ?: tr("Could not load") }
     }
 
     fun change(body: Map<String, Any?>, done: String) = scope.launch {
+        val s = set ?: return@launch
         busy = true
-        runCatching { set(body) }.onSuccess { care = it; note = Note(true, done) }.onFailure { note = Note(false, it.message ?: tr("Did not work")) }
+        runCatching { s(body) }.onSuccess { care = it; note = Note(true, done) }.onFailure { note = Note(false, it.message ?: tr("Did not work")) }
         busy = false
     }
 
-    Page(tr("Care"), onBack) {
+    // Show all failures: the failures of the last 7 days on their own page, like the reported bugs.
+    val shown = care
+    if (failuresOpen && shown != null) {
+        BackHandler { failuresOpen = false }
+        Page(tr(t.FAILURES), { failuresOpen = false }) {
+            if (shown.summary.total > 0) item { Head(tr("{open} open, {fixed} fixed", "open" to shown.summary.open, "fixed" to shown.summary.fixed)) }
+            if (shown.failures.isEmpty()) item { Plain(tr("None")) }
+            shown.failures.forEach { f -> item(key = "f-" + f.id) { FailureRow(f, openTask, openUrl) } }
+            item { SetFoot(tr("Failed scheduled runs, gates that failed or were too slow, jobs Taskdesk paused, stuck Bots and errors. Tap one to open its task.")) }
+        }
+        return
+    }
+
+    Page(tr(SettingsTree.section("care").key), onBack) {
         note?.let { n -> item { NoteRow(n) } }
         val c = care
-        if (c == null) {
-            item {
+        if (load != null) {
+            item { Head(tr(t.HEALTHY)) }
+            if (c == null) item {
                 if (failed != null) Plain(failed!!)
                 else CircularProgressIndicator(Modifier.padding(16.dp).size(20.dp), strokeWidth = 2.dp)
-            }
-        } else {
-            item { Head(tr("Keeps itself healthy")) }
-            val up = CareRules.updateLine(c.update)
-            item {
-                if (c.update.mode == "server" && openServer != null) SettingsRow(tr("Updates"), value = up.text, onClick = openServer)
-                else InfoRow(tr("Updates"), up.text)
-            }
-            item {
-                SwitchRow(tr("Repair failures at once"), null, c.settings.repair, !busy && !offline) { on ->
-                    change(mapOf("repair" to on), if (on) tr("Failures get repaired at once.") else tr("No repairs at once; the nightly care run still looks at them."))
+            } else {
+                val up = CareRules.updateLine(c.update)
+                item {
+                    if (c.update.mode == "server" && openServer != null) SettingsRow(tr(t.UPDATES), value = up.text, onClick = openServer)
+                    else InfoRow(tr(t.UPDATES), up.text)
                 }
-            }
-            item {
-                SwitchRow(tr("Nightly care"), null, c.nightly.on, !busy && !offline && c.nightly.available) { on ->
-                    change(mapOf("nightly" to on), if (on) tr("Nightly care is on.") else tr("Nightly care is off."))
+                item {
+                    SwitchRow(tr(t.NIGHTLY), null, c.nightly.on, !busy && !offline && c.nightly.available) { on ->
+                        change(mapOf("nightly" to on), if (on) tr("Nightly care is on.") else tr("Nightly care is off."))
+                    }
                 }
+                item {
+                    val line = CareRules.nightlyLine(c.nightly)
+                    val id = c.nightly.taskId
+                    Column(
+                        Modifier.fillMaxWidth().clickable(enabled = id != null) { id?.let(openTask) }.padding(horizontal = 16.dp, vertical = 12.dp),
+                    ) {
+                        Text(tr(t.LAST_NIGHTLY), color = p.ink)
+                        Text(line, style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
+                    }
+                }
+                item { SetFoot(tr("Nightly check-up runs at 03:30: updates, the day's failures, upstream reports and the retro.")) }
             }
+        }
+
+        item { Head(tr(t.BUG_REPORTS)) }
+        item { SettingsRow(tr(t.REPORT), onClick = reportBug) }
+        val reports = bugReports?.reports.orEmpty()
+        if (reports.isNotEmpty()) item { SettingsRow(tr(t.SHOW_REPORTS), value = "${reports.size}", onClick = showBugs) }
+        if (bugReports?.sending == false) item { InfoRow(tr("Sending"), tr("Off on your Taskdesk: reports stay there")) }
+        item { SetFoot(tr("Best taken to GitHub, where an agent opens the issue and, when it can, the fix. You see what leaves before it does.")) }
+
+        if (c != null) {
+            item { Head(tr(t.FAILURES)) }
             item {
-                Box {
-                    SettingsRow(tr("Report problems in Taskdesk"), value = CareRules.reports.firstOrNull { it.first == c.settings.reports }?.second, enabled = !busy && !offline) { reportsOpen = true }
-                    DropdownMenu(reportsOpen, onDismissRequest = { reportsOpen = false }, modifier = Modifier.align(Alignment.TopEnd)) {
-                        CareRules.reports.forEach { (id, label, tip) ->
-                            DropdownMenuItem(
-                                text = {
-                                    Column {
-                                        Text(label, fontWeight = if (id == c.settings.reports) FontWeight.SemiBold else null)
-                                        Text(tip, style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
-                                    }
-                                },
-                                onClick = {
-                                    reportsOpen = false
-                                    change(
-                                        mapOf("reports" to id),
-                                        if (id == "off") tr("No reports leave by themselves.") else if (id == "issue") tr("Problems in Taskdesk go upstream as issues.") else tr("Problems in Taskdesk go upstream as issues with a fix."),
-                                    )
-                                },
-                            )
+                SettingsRow(
+                    tr(t.SHOW_FAILURES),
+                    value = if (c.summary.total > 0) tr("{open} open, {fixed} fixed", "open" to c.summary.open, "fixed" to c.summary.fixed) else tr("None"),
+                ) { failuresOpen = true }
+            }
+        }
+
+        // Advanced: folded, like the web's.
+        item {
+            Row(Modifier.fillMaxWidth().clickable { advanced = !advanced }, verticalAlignment = Alignment.CenterVertically) {
+                Head(tr(t.ADVANCED))
+                Text(if (advanced) "▾" else "▸", color = p.inkFaint, modifier = Modifier.padding(start = 6.dp, top = 18.dp)) // i18n-ignore: a fold mark
+            }
+        }
+        if (advanced) {
+            if (c != null) {
+                item {
+                    SwitchRow(tr(t.REPAIR), null, c.settings.repair, !busy && !offline) { on ->
+                        change(mapOf("repair" to on), if (on) tr("Failures get repaired at once.") else tr("No repairs at once; the nightly care run still looks at them."))
+                    }
+                }
+                item {
+                    Box {
+                        SettingsRow(tr(t.REPORT_PROBLEMS), value = CareRules.reports.firstOrNull { it.first == c.settings.reports }?.second, enabled = !busy && !offline) { reportsOpen = true }
+                        DropdownMenu(reportsOpen, onDismissRequest = { reportsOpen = false }, modifier = Modifier.align(Alignment.TopEnd)) {
+                            CareRules.reports.forEach { (id, label, tip) ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text(label, fontWeight = if (id == c.settings.reports) FontWeight.SemiBold else null)
+                                            Text(tip, style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
+                                        }
+                                    },
+                                    onClick = {
+                                        reportsOpen = false
+                                        change(
+                                            mapOf("reports" to id),
+                                            if (id == "off") tr("No reports leave by themselves.") else if (id == "issue") tr("Problems in Taskdesk go upstream as issues.") else tr("Problems in Taskdesk go upstream as issues with a fix."),
+                                        )
+                                    },
+                                )
+                            }
                         }
                     }
                 }
             }
+            if (bugReports != null) item { InfoRow(t.GITHUB, githubLineText(bugReports.github)) }
+            item { SwitchRow(tr(t.OFFER_REPORT), null, bugReports?.offers != false, bugReports != null && !offline, bugOffers) }
             item {
-                val line = CareRules.nightlyLine(c.nightly)
-                val id = c.nightly.taskId
-                Column(
-                    Modifier.fillMaxWidth().clickable(enabled = id != null) { id?.let(openTask) }.padding(horizontal = 16.dp, vertical = 12.dp),
-                ) {
-                    Text(tr("Last nightly run"), color = p.ink)
-                    Text(line, style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
-                }
+                SetFoot(listOfNotNull(
+                    c?.let { careUpstreamText(it.repo, it.github, it.sending) },
+                    c?.let { x -> CareRules.reports.firstOrNull { it.first == x.settings.reports }?.third },
+                    tr("Repairs at once: a failed scheduled job gets repaired in its task right away, once a day per job."),
+                ).joinToString(" "))
             }
-            item {
-                SetFoot(
-                    tr("A scheduled job that fails gets repaired in its task right away (once a day per job); it asks you only when only you can fix it. Nightly care runs at 03:30: updates, the day's failures, upstream reports and the retro.") + " " +
-                        careUpstreamText(c.repo, c.github, c.sending) + " " +
-                        (CareRules.reports.firstOrNull { it.first == c.settings.reports }?.third ?: ""),
-                )
-            }
-        }
-
-        item { Head(tr("Bug reports")) }
-        item { SettingsRow(tr("Report a bug"), onClick = reportBug) }
-        if (bugReports != null) item { InfoRow("GitHub", githubLineText(bugReports.github)) }
-        if (bugReports?.sending == false) item { InfoRow(tr("Sending"), tr("Off on your Taskdesk: reports stay there")) }
-        val reports = bugReports?.reports.orEmpty()
-        if (reports.isNotEmpty()) item { SettingsRow(tr("Show all reported bugs"), value = "${reports.size}", onClick = showBugs) }
-        item { SetFoot(tr("A bug or an idea: best taken to GitHub, where an agent opens the issue and, when it can, the fix. Or sent privately to the Taskdesk team. You see what leaves before it does.")) }
-
-        if (c != null) {
-            item { Head(tr("Failures, last 7 days") + if (c.summary.total > 0) " · " + tr("{open} open, {fixed} fixed", "open" to c.summary.open, "fixed" to c.summary.fixed) else "") }
-            if (c.failures.isEmpty()) item { Plain(tr("None")) }
-            c.failures.take(20).forEach { f -> item(key = "f-" + f.id) { FailureRow(f, openTask, openUrl) } }
-            item { SetFoot(tr("Failed scheduled runs, gates that failed or were too slow, jobs Taskdesk paused, stuck Bots and errors. Tap one to open its task.")) }
         }
     }
 }

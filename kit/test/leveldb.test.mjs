@@ -69,6 +69,18 @@ test('records split across blocks and pad short block ends, as LevelDB writes th
   assert.ok(r.records[1].equals(big))
 })
 
+test('trailing block-end zero padding is clean; truncated padding is not', () => {
+  const payload = Buffer.alloc(32768 - 3 - 7, 1)
+  const record = logRecord(0, payload)
+  assert.equal(record.length, 32768 - 3)
+  // Full 3-byte zero block padding up to the 32 KiB boundary is valid and clean.
+  const padded = Buffer.concat([record, Buffer.alloc(3)])
+  assert.deepEqual({ end: readLog(padded).end, clean: readLog(padded).clean }, { end: 32768, clean: true })
+  // Truncated block padding (only 2 of 3 bytes) is a torn tail.
+  const truncated = Buffer.concat([record, Buffer.alloc(2)])
+  assert.deepEqual({ end: readLog(truncated).end, clean: readLog(truncated).clean }, { end: 32768 - 3, clean: false })
+})
+
 test('a torn or zero-filled tail is reported, so nothing is appended after it', () => {
   const log = logRecord(0, Buffer.from('ok'))
   assert.equal(readLog(Buffer.concat([log, Buffer.from([1, 2, 3])])).clean, false)

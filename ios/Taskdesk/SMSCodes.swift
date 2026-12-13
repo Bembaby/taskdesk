@@ -121,7 +121,7 @@ struct KeepSMSCodeIntent: AppIntent {
     }
 }
 
-// MARK: - Requests on the Protected page
+// MARK: - Requests on the Passwords page
 
 struct SMSRequest: Codable, Identifiable {
     var id: String
@@ -237,6 +237,7 @@ struct SMSSections: View {
         busy = r.id
         defer { busy = nil }
         guard let n = await ApproveActions.sms(api: api, r, code: code, typed: !auto.contains(r.id), sender: senders[r.id]) else { return }
+        Haptics.decided(ok: n.ok)
         if n.ok { codes[r.id] = nil }
         note = n
         await reload()

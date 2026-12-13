@@ -2,7 +2,7 @@ import CryptoKit
 import LocalAuthentication
 import SwiftUI
 
-/// Taskdesk's own vaults on the phone (server/pwstore.ts, docs/passwords.md): Settings › Protected › Passwords. One Face ID
+/// Taskdesk's own vaults on the phone (server/pwstore.ts, docs/passwords.md): Settings › Passwords and keys › Your vaults. One Face ID
 /// opens this phone's keep copy of every vault's key; then the vaults read and change here, and the secrets never pass
 /// the server in the clear (the phone seals every changed field itself). A lower level needs the vault's key, so only
 /// this phone can make a vault less protected. Opening also hands the logins to iOS AutoFill (TaskdeskAutoFill).
@@ -36,7 +36,8 @@ import SwiftUI
         do {
             page = try JSONDecoder().decode(PwPage.self, from: await api.send("/api/vault/passwords", timeout: 15))
             error = nil
-            if let page { PwShared.save(page, keyBlob: LoginsKey.secureEnclaveBlob()) }
+            // Only the current server's vaults go to AutoFill (the app may have switched while this loaded).
+            if let page, api.pairing.id == Servers.currentId { PwShared.save(page, keyBlob: LoginsKey.secureEnclaveBlob(), sid: api.pairing.id) }
         } catch { self.error = error.localizedDescription }
     }
 
@@ -181,11 +182,11 @@ enum PwLevel {
     }
 }
 
-/// The row in Settings › Protected.
+/// The row in Settings › Passwords and keys.
 struct PasswordVaultsLink: View {
     var body: some View {
         Section {
-            NavigationLink { PasswordVaultsView() } label: { Label(tr("Passwords"), systemImage: "key.horizontal") }
+            NavigationLink { PasswordVaultsView() } label: { Label(tr("Your vaults"), systemImage: "key.horizontal") }
         } footer: {
             Text(tr("Your vaults in Taskdesk: open, change, and set how much agents may use them."))
         }
@@ -202,7 +203,7 @@ struct PasswordVaultsView: View {
             if let e = s.error { Section { Text(e).foregroundStyle(.red).font(.subheadline) } }
             if let page = s.page {
                 Section {
-                    if page.vaults.isEmpty { Text(tr("No vaults yet. Make one in Taskdesk: Settings › Passwords.")).foregroundStyle(.secondary) }
+                    if page.vaults.isEmpty { Text(tr("No vaults yet. Make one in Taskdesk: Settings › Passwords and keys.")).foregroundStyle(.secondary) }
                     ForEach(page.vaults) { v in
                         NavigationLink { PwVaultView(s: s, slug: v.slug) } label: {
                             HStack {
@@ -225,12 +226,12 @@ struct PasswordVaultsView: View {
                     }
                 }
                 // Secrets (docs/secrets.md): keys for programs live on the web page; their approvals come here.
-                Section { } footer: { Text(tr("Keys and tokens for agents, connectors and models are on Settings › Secrets in Taskdesk on your computer or the web. Keys that ask you are approved here.")) }
+                Section { } footer: { Text(tr("Keys and tokens for agents, connectors and models are on Settings › Keys in Taskdesk on your computer or the web. Keys that ask you are approved here.")) }
             } else if s.error == nil {
                 ProgressView()
             }
         }
-        .navigationTitle(tr("Passwords"))
+        .navigationTitle(tr("Your vaults"))
         .task { await s.load(store.api) }
         .refreshable { await s.load(store.api) }
         .onAppear { s.appeared() }
@@ -427,7 +428,7 @@ enum PwCopy {
     @MainActor static func copy(_ text: String, shown: @escaping @MainActor (Bool) -> Void) {
         guard !text.isEmpty else { return }
         UIPasteboard.general.setItems([[UIPasteboard.typeAutomatic: text]], options: [.expirationDate: Date().addingTimeInterval(90), .localOnly: true])
-        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        Haptics.success()
         shown(true)
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(1.5))
@@ -457,14 +458,15 @@ extension PwShared {
     /// only; the Taskdesk network needs the app's node) and sends the saves that waited. Each time the app opens.
     @MainActor static func sendSaves(_ api: API) async {
         let p = api.pairing
-        setServer(p.mesh == nil && !p.isDemo ? p.baseURL.map { Server(base: $0.absoluteString, token: p.token) } : nil)
+        setServer(p.mesh == nil && !p.isDemo ? p.baseURL.map { Server(base: $0.absoluteString, token: p.token, sid: p.id) } : nil)
         guard !pending().isEmpty, !p.isDemo else { return }
-        let sent = await flush { body in
+        // Only the saves made for this server; the others wait until the app is on theirs again.
+        let sent = await flush(for: p.id) { body in
             do { _ = try await api.send("/api/vault/passwords/item", method: "POST", body: body, timeout: 15) }
             catch APIError.offline(_), APIError.viewOnly, APIError.mesh(_) { throw PwSave.Offline() }
         }
-        if sent > 0, let page = try? JSONDecoder().decode(PwPage.self, from: await api.send("/api/vault/passwords", timeout: 15)) {
-            save(page, keyBlob: LoginsKey.secureEnclaveBlob())
+        if sent > 0, let page = try? JSONDecoder().decode(PwPage.self, from: await api.send("/api/vault/passwords", timeout: 15)), p.id == Servers.currentId {
+            save(page, keyBlob: LoginsKey.secureEnclaveBlob(), sid: p.id)
         }
     }
 }

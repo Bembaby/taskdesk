@@ -7,6 +7,7 @@ import { I } from './icons.tsx';
 import { IDLE_MS, STAR_CHECK, markDismissed } from './star.ts';
 import { Button, CloseX } from "./ui.tsx";
 import { Checkbox } from "./components/ui/checkbox.tsx";
+import { Switch } from "./components/ui/switch.tsx";
 import { Label } from "./components/ui/label.tsx";
 import { useT } from './i18n.ts';
 
@@ -36,7 +37,7 @@ function waitForIdle(signal: AbortSignal): Promise<void> {
 }
 
 /** One burst of confetti from the card; a canvas of its own that goes when done. */
-function celebrate(from: DOMRect | undefined) {
+export function celebrate(from: DOMRect | undefined) {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const c = document.createElement('canvas');
   c.className = 'star-confetti';
@@ -189,10 +190,25 @@ export function StarPrompt() {
 }
 
 /** "Star Taskdesk on GitHub" next to a Sign in to GitHub button: ticked by default, the person can untick it before
- *  the click. Ticked, the sign-in stars the repository once it worked (`api.githubLogin(star)`). */
-export function StarTick({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
+ *  the click. Ticked, the sign-in stars the repository once it worked (`api.githubLogin(star)`). `card`: the welcome
+ *  tour's GitHub step shows it as a small card with a star and a switch (the same choice, made to look like a part of
+ *  the screen); the checklist and Settings keep the small tickbox. */
+export function StarTick({ on, onChange, card = false }: { on: boolean; onChange: (on: boolean) => void; card?: boolean }) {
   const tr = useT();
   const id = useId();
+  if (card)
+    return (
+      <label className="star-card-row" htmlFor={id}>
+        <span className="star-card-icon" aria-hidden="true">
+          <I.star />
+        </span>
+        <span className="star-card-text">
+          <b>{tr('Star Taskdesk on GitHub')}</b>
+          <span>{tr('Helps a small open-source team. Your sign-in does it once.')}</span>
+        </span>
+        <Switch id={id} checked={on} onCheckedChange={(v) => onChange(v === true)} />
+      </label>
+    );
   return (
     <span className="star-tick" data-tip={tr('Once you are signed in, your GitHub login stars taskdeskdev/taskdesk. Untick to skip')}>
       <Checkbox id={id} checked={on} onCheckedChange={(v) => onChange(v === true)} />

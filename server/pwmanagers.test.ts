@@ -1,6 +1,7 @@
 // Password managers besides 1Password (pwmanagers.ts): tokens, Bitwarden's parsers and its `bw` run (a fake `bw` that
 // checks no secret is in argv), KeePassXC's XML reader and a real .kdbx through keepassxc-cli when it is installed,
 // and the website-logins flow on a Bitwarden vault (free and on request) through the manager layer.
+import './testkeychain.ts'; // first: this test keeps its keys in its own files, never in the Keychain (#1883)
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -92,7 +93,7 @@ function fakeBw(): { bin: string; log: string } {
   fs.writeFileSync(data, JSON.stringify({ items: ITEMS, ...FOLDERS }));
   fs.writeFileSync(
     bin,
-    `#!/usr/bin/env node
+    `#!${process.execPath}
 const fs = require('fs');
 const a = process.argv.slice(2);
 const secrets = [${JSON.stringify(PASSWORD)}, ${JSON.stringify(SECRET)}];

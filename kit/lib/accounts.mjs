@@ -95,6 +95,7 @@ async function identify(creds) {
 
 /** Takes the accounts lock (a directory, atomic); false when another process holds it. Stale after 2 min. */
 function lock() {
+  fs.mkdirSync(CONFIG_DIR, { recursive: true })
   try {
     fs.mkdirSync(LOCK, { recursive: false })
     return true

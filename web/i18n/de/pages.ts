@@ -21,7 +21,7 @@ export const DE_PAGES: Record<string, string> = {
   'Artifacts': 'Artefakte',
   'At its cap · {reset}': 'An der Grenze · {reset}',
   'At its cap': 'An der Grenze',
-  'Automatic leans to': 'Automatisch neigt zu',
+  "Automatic choice prefers": "Automatische Wahl bevorzugt",
   'Automatic · picking…': 'Automatisch · wählt…',
   'Automatic: {mode}': 'Automatisch: {mode}',
   'Automatic: {mode}.': 'Automatisch: {mode}.',

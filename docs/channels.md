@@ -2,7 +2,7 @@
 
 Your Taskdesk agent can be your assistant in a chat app. There is one assistant chat (the Personal Assistant under Bots); every messenger you link talks to that same chat. You write, send a voice note, a photo or a file, and the agent answers in the messenger you wrote from last.
 
-These are the personal assistant's own channels: it has the bot, the number or the mailbox for itself, and only you and the people you allow write with it there. They are grouped under **Settings › Personal assistant**. Your own accounts (your mail, your Slack), where agents read what other people send you and write drafts, are a different thing: the Inbox (docs/inbox.md), set up in **Inbox › Channels and style**.
+These are the personal assistant's own channels: it has the bot, the number or the mailbox for itself, and only you and the people you allow write with it there. They are grouped under **Settings › Chat apps**. Your own accounts (your mail, your Slack), where agents read what other people send you and write drafts, are a different thing: the Inbox (docs/inbox.md), set up in **Inbox › Channels and style**.
 
 | Messenger | How Taskdesk connects | Guide |
 | --- | --- | --- |
@@ -22,7 +22,7 @@ These are the personal assistant's own channels: it has the bot, the number or t
 ### Set it up
 
 1. In Telegram, open [@BotFather](https://t.me/BotFather), send `/newbot`, give it a name and a username that ends in `bot`. BotFather answers with a token like `123456789:AA…`.
-2. In Taskdesk: Settings › Personal assistant › Telegram (⌘K › "Add Telegram"). Paste the token, click **Connect**.
+2. In Taskdesk: Settings › Chat apps › Telegram (⌘K › "Add Telegram"). Paste the token, click **Connect**.
 3. Click **Link my Telegram**. Open the link on the device with Telegram and tap **Start** (or send the code `TD-…` to your bot). The page turns to **Linked** by itself. The code works for 30 minutes, once.
 
 Now write to your bot.
@@ -61,7 +61,7 @@ Messages go through Telegram's servers to your bot and from there to Taskdesk. B
 
 ### Set it up
 
-1. In Taskdesk: Settings › Personal assistant › Slack (⌘K › "Add Slack"). Click **Create the Taskdesk app**: Slack opens with Taskdesk's app manifest. Pick your workspace, then **Next** and **Create**.
+1. In Taskdesk: Settings › Chat apps › Slack (⌘K › "Add Slack"). Click **Create the Taskdesk app**: Slack opens with Taskdesk's app manifest. Pick your workspace, then **Next** and **Create**.
 2. In the app's settings: Basic Information › App-Level Tokens › **Generate Token and Scopes**. Any name, add the scope `connections:write`, **Generate**. Paste the `xapp-…` token into Taskdesk.
 3. Install App › **Install to <your workspace>** › **Allow**. Paste the Bot User OAuth Token (`xoxb-…`) into Taskdesk and click **Connect**.
 4. Click **Link my Slack**. Open the app's direct message (the link on the page) and send it the code `TD-…`. The page turns to **Linked** by itself. The code works for 30 minutes, once.
@@ -101,7 +101,7 @@ Messages go through Slack's servers to your app and from there to Taskdesk; your
 
 ### Set it up
 
-1. In Taskdesk: Settings › Personal assistant › Discord (⌘K › "Add Discord"). Open the **Discord developer portal** (the link on the page) and make a **New Application** (any name).
+1. In Taskdesk: Settings › Chat apps › Discord (⌘K › "Add Discord"). Open the **Discord developer portal** (the link on the page) and make a **New Application** (any name).
 2. Bot › turn off **Public Bot** (so nobody else can add your bot to their server), then **Reset Token** › Copy. Paste the token into Taskdesk and click **Connect**.
 3. Click **Link my Discord**. Use the link on the page to add the bot to one of your servers, then open the bot's direct message (Direct Messages, or click the bot in the server's member list) and send it the code `TD-…`. The page turns to **Linked** by itself. The code works for 30 minutes, once.
 
@@ -138,14 +138,14 @@ Messages go through Discord's servers to your bot and from there to Taskdesk. Th
 
 ### Set it up
 
-1. In Taskdesk: Settings › Personal assistant › Email (⌘K › "Add Email"). Type the mailbox address and paste the app password. For another provider also type its IMAP and SMTP server (`host` or `host:port`; servers on the server's own network are refused, and without TLS from the start the server must offer STARTTLS). Click **Connect**: Taskdesk signs in to both servers first and says what is wrong if one refuses.
+1. In Taskdesk: Settings › Chat apps › Email (⌘K › "Add Email"). Type the mailbox address and paste the app password. For another provider also type its IMAP and SMTP server (`host` or `host:port`; servers on the server's own network are refused, and without TLS from the start the server must offer STARTTLS). Click **Connect**: Taskdesk signs in to both servers first and says what is wrong if one refuses.
 2. Click **Link my address**. From your own address, write a mail to the agent's mailbox with the code `TD-…` as the subject or the text (the page's link opens it). The page turns to **Linked** by itself. The code works for 30 minutes, once.
 
 Now write to the agent's mailbox, or answer its mails.
 
 ### What works
 
-- Your mail goes to the agent; quotes of earlier mails and signatures are cut off. The agent answers in the same thread (`In-Reply-To`, `References`), as plain text.
+- Your mail goes to the agent; nothing you wrote is cut. Your own words come first; what is below them (a quoted or forwarded mail, a signature, a P.S. after it) follows as one marked block, so the agent knows it is not the message itself. Only a quote of the agent's own mail in the same thread is left out (it wrote it). Commands and link codes read your own words only. The agent answers in the same thread (`In-Reply-To`, `References`), as plain text.
 - Questions come as a numbered list: answer with the number, or in your own words. Done reports list the next steps the same way.
 - Attachments reach the agent as files (voice messages are written down), and the agent can send pictures and files back as attachments.
 - Commands: a mail that only says `new` starts a fresh chat, `stop` stops the agent, `help` lists them.

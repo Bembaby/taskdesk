@@ -114,7 +114,7 @@ export async function putToken(v: VaultToken): Promise<void> {
   saveVaults(s);
   tokens.delete(keychainName(v));
 }
-/** The person removed this vault (Settings › Passwords; the server's items-forget, `before` = when): its token leaves
+/** The person removed this vault (Settings › Passwords and keys; the server's items-forget, `before` = when): its token leaves
  *  this computer's Keychain and nothing reads it any more. A setup here after `before` keeps it (set up again). Deleting
  *  a Keychain item asks nothing. Returns whether one was forgotten. */
 export async function forgetVault(slug: string, before: number): Promise<boolean> {
@@ -136,7 +136,7 @@ export async function forgetVault(slug: string, before: number): Promise<boolean
   } catch {
     // only the record
   }
-  console.log(`[items] ${drop.map((v) => v.name).join(', ')}: removed in Settings › Passwords, its token is gone from this computer`);
+  console.log(`[items] ${drop.map((v) => v.name).join(', ')}: removed in Settings › Passwords and keys, its token is gone from this computer`);
   return true;
 }
 export const hasItemVaults = () => loadVaults().vaults.length > 0;

@@ -251,27 +251,36 @@ class Api(private val pairing: Pairing) {
     /** One page of the archive, newest first (`before`: the last page's `next`). */
     suspend fun archive(before: String? = null): ArchivePage =
         json.decodeFromString(ArchivePage.serializer(), send("/api/tasks/archive" + (before?.let { "?before=" + java.net.URLEncoder.encode(it, "UTF-8") } ?: "")))
+    /** The person's projects (GET /api/projects); null: an older server without projects (404), the list stays as it was. */
+    suspend fun projects(): dev.taskdesk.mobile.ProjectsInfo? = try {
+        json.decodeFromString(dev.taskdesk.mobile.ProjectsInfo.serializer(), send("/api/projects"))
+    } catch (e: ApiException) {
+        if (e.code == 404) null else throw e
+    }
+    /** A project's chats of mine, archived ones too (GET /api/tasks?project=<id>). */
+    suspend fun projectTasks(id: String): List<TaskItem> =
+        json.decodeFromString(ListSerializer(TaskItem.serializer()), send("/api/tasks?project=" + enc(id)))
     suspend fun events(id: String): List<ChatEvent> = json.decodeFromString(ListSerializer(ChatEvent.serializer()), send("/api/tasks/$id/events"))
     suspend fun me(): Me = json.decodeFromString(Me.serializer(), send("/api/me"))
 
     suspend fun folders(): List<Folder> = json.decodeFromString(ListSerializer(Folder.serializer()), send("/api/folders"))
     suspend fun places(fresh: Boolean = false): List<Place> = json.decodeFromString(ListSerializer(Place.serializer()), send(if (fresh) "/api/places?fresh=1" else "/api/places"))
-    /** Settings › Places, as on the web (routes/places.ts lets only an admin change them): an SSH place (checked at once,
+    /** Settings › Environments, as on the web (routes/places.ts lets only an admin change them): an SSH place (checked at once,
      *  its status in the answer), removing one, the default for new tasks. */
     suspend fun addPlace(name: String, ssh: String): Place = json.decodeFromString(Place.serializer(), send("/api/places", "POST", mapOf("name" to name, "ssh" to ssh)))
     suspend fun removePlace(id: String) { send("/api/places/${enc(id)}/remove", "POST", emptyMap()) }
     suspend fun defaultPlace(id: String) { send("/api/places/default", "POST", mapOf("place" to id)) }
 
-    // Settings › Care (routes/care.ts): the status, and the person's own care settings (`repair`, `reports`, `nightly`).
+    // Settings › Maintenance (routes/care.ts): the status, and the person's own care settings (`repair`, `reports`, `nightly`).
     suspend fun care(): CareStatus = json.decodeFromString(CareStatus.serializer(), send("/api/care"))
     suspend fun setCare(body: Map<String, Any?>): CareStatus = json.decodeFromString(CareStatus.serializer(), send("/api/care/settings", "POST", body))
 
-    // Settings › Server: the version (both modes) and, on a server, its updates (routes/update.ts).
+    // Settings › Updates and system: the version (both modes) and, on a server, its updates (routes/update.ts).
     suspend fun version(): VersionInfo = json.decodeFromString(VersionInfo.serializer(), send("/api/version"))
     suspend fun serverUpdate(): ServerUpdate = json.decodeFromString(ServerUpdate.serializer(), send("/api/server-update"))
     /** One track: does this app's build (versionCode) belong on the server's channel (server/track.ts)? */
     suspend fun track(build: Long, version: String? = null): TrackReport {
-        // The server's Versions list (Settings › General on the web, server/devices.ts): this phone's version and model.
+        // The server's Versions list (Settings › Updates and system on the web, server/devices.ts): this phone's version and model.
         val enc = { s: String -> java.net.URLEncoder.encode(s, "UTF-8") }
         val model = listOf(android.os.Build.MANUFACTURER, android.os.Build.MODEL).filter { !it.isNullOrBlank() }.distinct().joinToString(" ").ifBlank { "Android phone" }
         val more = (if (version.isNullOrBlank()) "" else "&version=${enc(version)}") + "&device=${enc("android-" + model.lowercase())}&name=${enc(model)}"
@@ -321,7 +330,7 @@ class Api(private val pairing: Pairing) {
     suspend fun setProviderKey(id: String, value: String): ProviderUsage =
         json.decodeFromString(ProviderUsage.serializer(), sendRaw("/api/providers/${enc(id)}/key", "POST", encode(mapOf("value" to value)).toString().toRequestBody(JSON_TYPE), slow = true))
     private fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
-    /** Settings › Usage of the web (read only); slow client: the server asks the vendors for the plans first. */
+    /** Settings › Usage and costs of the web (read only); slow client: the server asks the vendors for the plans first. */
     suspend fun usage(days: Int): UsageSummary = json.decodeFromString(UsageSummary.serializer(), sendRaw("/api/usage?days=$days", "GET", null, slow = true))
     suspend fun bots(): List<BotStats> = json.decodeFromString(ListSerializer(BotStats.serializer()), send("/api/bots"))
 
@@ -348,6 +357,10 @@ class Api(private val pairing: Pairing) {
     suspend fun setWorkingChip(on: Boolean): Boolean = json.decodeFromString(Switch.serializer(), send("/api/settings/working-chip", "POST", mapOf("on" to on))).on
     suspend fun setVoice(on: Boolean): Boolean = json.decodeFromString(Switch.serializer(), send("/api/settings/voice", "POST", mapOf("on" to on))).on
     /** The UI language, the person's own setting on the server (settings.ts), the same one the web uses. */
+    /** Settings › Profile › Your name (POST /api/settings/name {name}): what agents call the person; the saved name back. */
+    suspend fun setName(name: String): String = json.decodeFromString(NameReply.serializer(), send("/api/settings/name", "POST", mapOf("name" to name))).name
+    /** Settings › Profile › Task names in the app's language (POST /api/settings/names-in-app-language {on}), the person's own. */
+    suspend fun setNamesInAppLanguage(on: Boolean): Boolean = json.decodeFromString(Switch.serializer(), send("/api/settings/names-in-app-language", "POST", mapOf("on" to on))).on
     suspend fun setLanguage(code: String) { send("/api/settings/language", "POST", mapOf("language" to code)) }
 
     suspend fun setTimeZone(timeZone: String) { send("/api/settings/time-zone", "POST", mapOf("timeZone" to timeZone)) }
@@ -391,16 +404,20 @@ class Api(private val pairing: Pairing) {
     /** `model`: a model of `provider`, or "auto" (Automatic); null: the person's default. `voice`: a recording as the task.
      *  `id`: picked by the app, so the task shows before Taskdesk answers (the same id again is the same request).
      *  `incognito`: the agent runs in a box of its own (no folder, place or model). `id` is also the send's
-     *  Idempotency-Key, so a try whose answer was lost never starts a second task (#984). */
-    suspend fun newTask(prompt: String, cwd: String, place: String?, provider: String? = null, model: String? = null, voice: String? = null, id: String? = null, incognito: Boolean = false): TaskItem =
+     *  Idempotency-Key, so a try whose answer was lost never starts a second task (#984). `projectId`: the task goes
+     *  into that project (Projects.kt). */
+    suspend fun newTask(prompt: String, cwd: String, place: String?, provider: String? = null, model: String? = null, voice: String? = null, id: String? = null, incognito: Boolean = false, traits: Map<String, JsonPrimitive>? = null, projectId: String? = null): TaskItem =
         json.decodeFromString(TaskItem.serializer(), send("/api/tasks", "POST", buildMap {
             put("prompt", prompt); put("cwd", if (incognito) "" else cwd)
+            // A task in a project: the project's folder replaces Automatic (an explicit folder wins), its instructions go along.
+            if (projectId != null && !incognito) put("projectId", projectId)
             if (id != null) put("id", id)
             if (incognito) put("incognito", true)
             if (place != null && !incognito) put("place", place)
             if (provider != null) put("provider", provider)
             if (model != null) put("model", model)
             if (voice != null) put("voice", voice)
+            if (!traits.isNullOrEmpty() && !incognito) put("traits", traits)
         }, key = id?.let(::newTaskKey)))
 
     /** A new task's Idempotency-Key: from its id, the same on every try (the iPhone's API.newTaskKey). */
@@ -429,10 +446,12 @@ class Api(private val pairing: Pairing) {
     /** The phone's FCM token (server push.ts registerPhone, platform "fcm"), with what the server needs to reach a public
      *  build through the push relay: the app's id, its Firebase project and the phone's key for sealed notifications.
      *  `off`: the kinds this phone does not want (push.ts NOTIFY_KINDS). Returns whether Taskdesk can reach it (`configured`). */
-    suspend fun registerPush(token: String, name: String, muted: Boolean, off: List<String>, key: String?, bundle: String, project: String): Boolean? {
+    suspend fun registerPush(token: String, name: String, muted: Boolean, off: List<String>, key: String?, bundle: String, project: String, sid: String? = null): Boolean? {
         val r = send("/api/push", "POST", buildMap {
             put("token", token); put("platform", "fcm"); put("env", "production"); put("name", name); put("muted", muted); put("off", off)
             put("bundle", bundle); if (project.isNotEmpty()) put("project", project); if (key != null) put("key", key)
+            // The phone's own id of this server (SavedServers): the server sends it back in every push (docs/multi-server-push.md).
+            if (!sid.isNullOrEmpty()) put("sid", sid.take(256))
         })
         return runCatching { json.parseToJsonElement(r).jsonObject["configured"]?.jsonPrimitive?.booleanOrNull }.getOrNull()
     }

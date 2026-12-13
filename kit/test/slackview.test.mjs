@@ -154,3 +154,15 @@ test('slackView members: active people only, paged, cached a day; a send can go 
   assert.equal(posted[0].text, 'hi <@U1>')
   assert.equal(posted[1].reply_broadcast, undefined)
 })
+
+test('userIds: author, mentions, reactions and attachments, once each', () => {
+  const m = { user: 'U111', text: 'hi <@U222> and <@W333> again <@U222>', reactions: [{ users: ['U444', 'U111'] }], attachments: [{ text: 'cc <@U555>' }] }
+  assert.deepEqual([...v.userIds(m)].sort(), ['U111', 'U222', 'U444', 'U555', 'W333'])
+  assert.deepEqual([...v.userIds({})], [])
+  assert.deepEqual([...v.userIds({ user: 'U999', text: 'plain' })], ['U999'])
+})
+
+test('userIds: mentions in attachment pretexts and titles count too', () => {
+  const m = { user: 'U111', attachments: [{ pretext: 'cc <@U999>', title: 'see <@U888>', text: 'body <@U777>' }] }
+  assert.deepEqual([...v.userIds(m)].sort(), ['U111', 'U777', 'U888', 'U999'])
+})

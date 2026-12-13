@@ -311,6 +311,9 @@ export function mirrorActions(before: MirrorState | undefined, after: MirrorStat
   return out;
 }
 
+/** The mirror action(s) when sync closes a thread to Done (archive in Gmail, mark read in Slack). */
+export const doneMirrorActions = (channel: string): MirrorAction[] => (channel === 'slack' ? ['read'] : ['archive']);
+
 /** Does `actions` on the person's real mailbox, in code, as the person, and notes when (so the next sync does not undo
  *  it from a list read a moment before). A failure is only logged: the Inbox's own state is what the person sees. */
 export async function mirrorInCode(person: string | null, t: Pick<InboxThread, 'id' | 'ext' | 'messages'>, s: InboxSource, actions: MirrorAction[]): Promise<void> {
@@ -423,7 +426,7 @@ export async function syncPerson(person: string | null): Promise<void> {
     for (const r of jobs) {
       const t = readInbox(person).threads.find((x) => x.id === r.id);
       const s = t && readInbox(person).sources.find((x) => x.id === t.source);
-      if (t && s) await mirrorInCode(person, t, s, ['archive']);
+      if (t && s) await mirrorInCode(person, t, s, doneMirrorActions(s.channel));
     }
     // New messages: no session per conversation. The Inbox manager (when on) takes the next round of everything it has
     // not looked at yet (inboxmanager.ts).

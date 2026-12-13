@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cleanEnv } from './env.ts';
+import { GH_OUT_CAP, capOutput } from './capout.ts';
 import type { Person } from './people.ts';
 import { runAs } from './runas.ts';
 import { isServer } from './mode.ts';
@@ -74,12 +75,11 @@ function whoAmI(person: Person | undefined): Promise<string | null> {
       } catch {
         return resolve(null);
       }
-      let out = '';
-      child.stdout?.on('data', (d: Buffer) => (out += d.toString()));
+      const out = capOutput(child, [child.stdout], GH_OUT_CAP);
       child.stderr?.resume();
       const timer = setTimeout(() => child.kill(), 15_000);
       child.once('error', () => (clearTimeout(timer), resolve(null)));
-      child.once('exit', (code) => (clearTimeout(timer), resolve(code === 0 ? parseLogin(out) : null)));
+      child.once('exit', (code) => (clearTimeout(timer), resolve(code === 0 && !out.over ? parseLogin(out.text) : null)));
       return;
     }
     execFile('gh', ['api', 'user', '--jq', '.login'], { env: cleanEnv(), timeout: 15_000 }, (err, out) => resolve(err ? null : parseLogin(String(out))));

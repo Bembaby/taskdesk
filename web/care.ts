@@ -1,4 +1,4 @@
-// Settings › Care (docs/care.md): the pure parts of the section in web/App.tsx, tested in web/care.test.ts.
+// Settings › Maintenance (docs/care.md): the pure parts of the section in web/App.tsx, tested in web/care.test.ts.
 import type { UpdateChannel, VersionInfo } from "./api.ts";
 import { t as tr } from "./i18n.ts";
 
@@ -31,7 +31,7 @@ export type CareStatus = {
   sending: boolean;
 };
 
-/** The update channels in Settings › Care (server and computer alike; scripts/update-channel.sh does the work).
+/** The update channels in Settings › Maintenance (server and computer alike; scripts/update-channel.sh does the work).
  *  Labels and tips stay English here (ids, compared); the page translates them at render. */
 export const CHANNEL_CHOICES: { id: UpdateChannel; label: string; tip: string }[] = [
   { id: "stable", label: "Stable", tip: "Releases only, the safest choice" }, // i18n-ignore

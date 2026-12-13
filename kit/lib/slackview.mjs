@@ -36,13 +36,13 @@ export function channelInfo(c, fallbackId) {
   return { id: c.id, kind: c.is_private || c.is_group ? 'private' : 'channel', name: c.name ?? c.id }
 }
 
-/** The user ids a message names: its author, mentions in the text, and who reacted (pure). */
+/** The user ids a message names: its author, mentions in the text and attachments, and who reacted (pure). */
 export function userIds(m) {
   const ids = new Set()
   if (m.user) ids.add(m.user)
   for (const x of String(m.text ?? '').matchAll(/<@([UW][A-Z0-9]+)/g)) ids.add(x[1])
   for (const r of m.reactions ?? []) for (const u of r.users ?? []) ids.add(u)
-  for (const a of m.attachments ?? []) for (const x of String(a.text ?? '').matchAll(/<@([UW][A-Z0-9]+)/g)) ids.add(x[1])
+  for (const a of m.attachments ?? []) for (const x of String(`${a.pretext ?? ''} ${a.title ?? ''} ${a.text ?? ''}`).matchAll(/<@([UW][A-Z0-9]+)/g)) ids.add(x[1])
   return ids
 }
 

@@ -2,6 +2,7 @@
 // and the web (Todos.tsx: labels, order). Tested in todos.test.ts.
 //
 // A due date is local time as the date and time inputs give it: "2026-12-24" (a day, no time) or "2026-12-24T15:00".
+// Local is the person's: the web reads it in this device's zone, the server in the person's (`Zone`, cronzone.ts).
 // A day without a time is due at DAY_TIME that day: its "due" reminder fires then, the others count back from it.
 // `remind`: minutes before the due time; the reminder at the due time itself always fires (0 need not be listed).
 
@@ -38,12 +39,16 @@ export function cleanDue(v: unknown): string | null {
 
 export const hasTime = (due: string) => due.includes('T');
 
-/** When a due date is due (ms, local time). */
-export function dueAt(due: string): number {
+/** Turns a wall-clock time (a UTC time stamp whose fields are the wall clock's) into the instant in the person's zone.
+ *  The server passes one (cronzone.ts `dueZone`); without one it is this device's zone. */
+export type Zone = (wall: number) => number;
+
+/** When a due date is due (ms, local time, or in `zone`). */
+export function dueAt(due: string, zone?: Zone): number {
   const m = DUE_RE.exec(due);
   if (!m) return NaN;
   const [h, mi] = (m[4] ? `${m[4]}:${m[5]}` : DAY_TIME).split(':').map(Number);
-  return new Date(+m[1], +m[2] - 1, +m[3], h, mi).getTime();
+  return zone ? zone(Date.UTC(+m[1], +m[2] - 1, +m[3], h, mi)) : new Date(+m[1], +m[2] - 1, +m[3], h, mi).getTime();
 }
 
 /** Reminder steps as given (minutes before, whole numbers, at most four weeks, no duplicates, largest first). */
@@ -71,18 +76,18 @@ export type Fire = { key: string; at: number; before: number };
 
 /** Every reminder of a to-do, earliest first: one per step and the due time itself. The key names the step and the
  *  due date, so a new due date arms them again. */
-export function fireTimes(due: string, remind: number[] = []): Fire[] {
-  const base = dueAt(due);
+export function fireTimes(due: string, remind: number[] = [], zone?: Zone): Fire[] {
+  const base = dueAt(due, zone);
   if (!Number.isFinite(base)) return [];
   return [...new Set([...remind, 0])].map((before) => ({ key: `${before}@${due}`, at: base - before * MIN, before })).sort((a, b) => a.at - b.at);
 }
 
 /** What fires now: reminders that are due and not sent yet. One that was due more than `late` ago (the service was
  *  off) is only marked, not sent, except the due one itself. */
-export function dueFires(due: string, remind: number[], fired: string[], now: number, late = 12 * 3600_000): { send: Fire[]; skip: Fire[] } {
+export function dueFires(due: string, remind: number[], fired: string[], now: number, zone?: Zone, late = 12 * 3600_000): { send: Fire[]; skip: Fire[] } {
   const send: Fire[] = [];
   const skip: Fire[] = [];
-  for (const f of fireTimes(due, remind)) {
+  for (const f of fireTimes(due, remind, zone)) {
     if (f.at > now || fired.includes(f.key)) continue;
     (f.before === 0 || now - f.at <= late ? send : skip).push(f);
   }
@@ -93,8 +98,8 @@ export function dueFires(due: string, remind: number[], fired: string[], now: nu
 
 /** Reminders already past when a to-do gets its due date (or a new one): marked so they never fire late. The due one
  *  itself stays armed when it is still ahead. */
-export function pastFires(due: string, remind: number[], now: number): string[] {
-  return fireTimes(due, remind).filter((f) => f.at <= now).map((f) => f.key);
+export function pastFires(due: string, remind: number[], now: number, zone?: Zone): string[] {
+  return fireTimes(due, remind, zone).filter((f) => f.at <= now).map((f) => f.key);
 }
 
 const sameDay = (a: Date, b: Date) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
@@ -103,14 +108,19 @@ const MO = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct'
 
 export type Tone = 'overdue' | 'today' | 'soon' | 'later';
 
+/** Calendar days from today to `at`: 0 today, 1 tomorrow, -1 yesterday (rounded, so a day the clocks change counts as one). */
+function daysAway(at: number, now: number): number {
+  const startOf = (ms: number) => new Date(ms).setHours(0, 0, 0, 0);
+  return Math.round((startOf(at) - startOf(now)) / DAY);
+}
+
 /** "Today 15:00", "Tomorrow", "Fri", "24 Dec", "3 days overdue": a due date for a row, and how urgent it is. */
 export function dueLabel(due: string, now = Date.now(), tr: Tr = plain): { text: string; tone: Tone } {
   const at = dueAt(due);
   const d = new Date(at);
   const today = new Date(now);
   const time = hasTime(due) ? ` ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` : '';
-  const startOf = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
-  const days = Math.round((startOf(d) - startOf(today)) / DAY);
+  const days = daysAway(at, now);
   const overdue = hasTime(due) ? at < now : days < 0;
   if (overdue) {
     if (days < 0) return { text: days === -1 ? tr('Yesterday{time}', { time }) : tr('{n} days overdue', { n: -days }), tone: 'overdue' };
@@ -126,13 +136,13 @@ export function dueLabel(due: string, now = Date.now(), tr: Tr = plain): { text:
 export type Bucket = 'Overdue' | 'Today' | 'Next 7 days' | 'Later' | 'No date';
 export const BUCKETS: Bucket[] = ['Overdue', 'Today', 'Next 7 days', 'Later', 'No date'];
 
-/** Which heading a to-do sorts under in the list. */
+/** Which heading a to-do sorts under in the list: by calendar day, like its label, so a day is never split in two. */
 export function bucketOf(due: string | null | undefined, now = Date.now()): Bucket {
   if (!due) return 'No date';
   const { tone } = dueLabel(due, now);
   if (tone === 'overdue') return 'Overdue';
   if (tone === 'today') return 'Today';
-  return dueAt(due) - now < 7 * DAY ? 'Next 7 days' : 'Later';
+  return daysAway(dueAt(due), now) < 7 ? 'Next 7 days' : 'Later';
 }
 
 /** The list's order: by due time (earliest, so overdue, first), then the ones without a date, newest first. */

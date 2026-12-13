@@ -290,7 +290,7 @@ case "$mode" in incognito|incognito-put) incognito=1 ;; esac
 
 valid_unit "$unit" || die "invalid unit: $unit"
 
-cwd=$home secrets=0 term=xterm-256color box= relay=0 tmpkey= account='' shared_from='' engine=claude
+cwd=$home secrets=0 term=xterm-256color box='' relay=0 tmpkey='' account='' shared_from='' engine=claude
 [ "$incognito" = 1 ] && cwd=/home/user
 envs=()
 seen_dashdash=0

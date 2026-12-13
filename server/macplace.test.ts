@@ -78,6 +78,10 @@ test('no paired Mac: no place; paired and online: "my-mac" for its owner only', 
   const st = await asPerson('ann', () => places.placeStatus(mine)); // as in a request of hers
   assert.equal(st.ok, true);
   assert.ok((st.memTotalMb ?? 0) > 0);
+  // The same computer on the Taskdesk network (its mesh name) is that place, one row in the apps; another device is not.
+  assert.equal(mp.placeOfDevice('ann', 'anns-mac'), mp.MAC_PLACE);
+  assert.equal(mp.placeOfDevice('ann', 'anns-iphone'), null);
+  assert.equal(mp.placeOfDevice('bob', 'anns-mac'), null, 'another person has no Mac place');
 });
 
 test('a session runs on the Mac: argv, token, a clean environment, stdin and stdout streamed, the exit code', async () => {

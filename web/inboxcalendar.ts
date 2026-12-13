@@ -96,6 +96,14 @@ export function shiftDay(day: string, by: number): string {
   return d.toISOString().slice(0, 10);
 }
 
+/** Use the same calendar days as the arrows: 24 hours from now can skip a day or still be today. */
+export function relativeDay(day: string, today: string): "Today" | "Tomorrow" | "Yesterday" | null {
+  if (day === today) return "Today";
+  if (day === shiftDay(today, 1)) return "Tomorrow";
+  if (day === shiftDay(today, -1)) return "Yesterday";
+  return null;
+}
+
 /** The day's bounds in the zone: [its midnight, the next midnight) in ms. 23 or 25 hours on a summer-time switch. */
 export function dayRange(day: string, tz: string): [number, number] {
   const m = DAY_RE.exec(day)!;

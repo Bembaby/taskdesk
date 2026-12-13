@@ -6,23 +6,25 @@ import { englishOf } from "./i18n.ts";
 import type { SettingsId } from "./Settings.tsx";
 
 const SECTIONS: { id: SettingsId; label: string }[] = [
-  { id: "general", label: "General" },
-  { id: "behavior", label: "Behavior" },
-  { id: "care", label: "Care" },
-  { id: "accounts", label: "Models" },
-  { id: "places", label: "Places" },
-  { id: "usage", label: "Usage" },
+  { id: "profile", label: "Profile" },
+  { id: "general", label: "Updates and system" },
+  { id: "behavior", label: "Tasks and replies" },
+  { id: "care", label: "Maintenance" },
+  { id: "accounts", label: "AI models" },
+  { id: "places", label: "Environments" },
+  { id: "usage", label: "Usage and costs" },
   { id: "load", label: "Load" },
   { id: "logins", label: "Connectors" },
   { id: "folders", label: "Per folder" },
-  { id: "passwords", label: "Passwords" },
-  { id: "secrets", label: "Secrets" },
+  { id: "passwords", label: "Passwords and keys" },
+  { id: "secrets", label: "Keys" },
   { id: "mac", label: "Your computer" },
   { id: "phone", label: "Phone app" },
-  { id: "chats", label: "Personal assistant" },
+  { id: "chats", label: "Chat apps" },
   { id: "whatsapp", label: "WhatsApp" },
   { id: "telegram", label: "Telegram" },
-  { id: "browser", label: "Server browser" },
+  { id: "browser", label: "Agent browser" },
+  { id: "people", label: "Team" },
 ];
 const SERVER: SearchCtx = { server: true, mp: true, electron: true };
 const rows = settingsRows(SECTIONS, SERVER, catalogEntries(true));
@@ -37,8 +39,13 @@ test("a row's own words find it first", () => {
 });
 
 test("a section's name finds the section first", () => {
-  assert.deepEqual([first("usage")?.label, first("usage")?.isSection], ["Usage", true]);
+  assert.deepEqual([first("usage")?.label, first("usage")?.isSection], ["Usage and costs", true]);
   assert.equal(first("whatsapp")?.isSection, true);
+});
+
+test("the old section names still find the renamed sections", () => {
+  for (const [old, id] of [["places", "places"], ["care", "care"], ["behavior", "behavior"], ["general", "general"], ["secrets", "secrets"], ["personal assistant", "chats"]] as const)
+    assert.ok(searchSettings(old, rows).slice(0, 3).some((h) => h.section === id && h.isSection), old);
 });
 
 test("other words people type find the row", () => {
@@ -47,7 +54,8 @@ test("other words people type find the row", () => {
   assert.equal(first("hotkeys")?.label, "Keyboard shortcuts");
   assert.equal(first("gemini")?.label, "Google Antigravity");
   assert.equal(first("bitwarden")?.section, "passwords");
-  assert.equal(first("touch id")?.label, "Computer guard");
+  assert.ok(searchSettings("touch id", rows).slice(0, 2).some((h) => h.label === "Approve commands first"));
+  assert.equal(first("computer guard")?.label, "Approve commands first");
 });
 
 test("typos still find it", () => {
@@ -56,11 +64,20 @@ test("typos still find it", () => {
   assert.equal(first("whatsap")?.label, "WhatsApp");
 });
 
+test("single adjacent-letter transposition in 4-6 char words matches with distance 1", () => {
+  assert.equal(first("voiec")?.label, "Voice input");
+  assert.equal(first("suond")?.label, "Sound when a task needs you");
+  assert.equal(first("pohne")?.label, "Phone app");
+  // two edits away from "voice" must not match when max=1
+  assert.ok(!searchSettings("voeic", rows).some((h) => h.label === "Voice input"));
+  assert.ok(!searchSettings("vxxce", rows).some((h) => h.label === "Voice input"));
+});
+
 test("connectors of the catalog are found by name", () => {
   const h = first("slack");
   assert.equal(h?.label, "Slack");
   assert.equal(h?.section, "logins");
-  assert.equal(settingsRows(SECTIONS.concat({ id: "connectors", label: "Connectors per folder" }), { server: false, mp: false, electron: true }, catalogEntries(false)).find((r) => r.label === "Slack")?.section, "connectors");
+  assert.equal(settingsRows(SECTIONS.concat({ id: "connectors", label: "Connectors" }), { server: false, mp: false, electron: true }, catalogEntries(false)).find((r) => r.label === "Slack")?.section, "connectors");
 });
 
 test("every typed word must fit; nothing found is empty", () => {
@@ -84,7 +101,7 @@ test("markParts marks what was typed, at a word's start first", () => {
 test("every fixed label of a settings row in web/ is in the index", () => {
   const known = new Set(SETTINGS_INDEX.flatMap((e) => [e.label, e.find ?? ""]));
   // Placeholders and lines that only show a state, not a setting.
-  const skip = new Set(["Loading…", "None yet", "No vault yet", "None connected", "Not set up yet", "Why it waits", "Why", "Newest", "Updates", "How", "None", ""]);
+  const skip = new Set(["Loading…", "None yet", "No sites yet", "Nobody yet: link your account above.", "No vault yet", "None connected", "Not set up yet", "Why it waits", "Why", "Newest", "Updates", "How", "None", ""]);
   const missing: string[] = [];
   for (const f of readdirSync(new URL(".", import.meta.url)).filter((f) => f.endsWith(".tsx"))) {
     const src = readFileSync(new URL(f, import.meta.url), "utf8");
@@ -115,7 +132,7 @@ test("load and upgrade words find Settings › Load", () => {
   assert.equal(first("upgrade server")?.section, "load");
 });
 
-test("key and token words find Settings › Secrets", () => {
+test("key and token words find Settings › Keys", () => {
   assert.ok(searchSettings("api key", rows).slice(0, 3).some((h) => h.section === "secrets"));
   assert.equal(searchSettings("secrets", rows)[0]?.section, "secrets");
   assert.ok(searchSettings("bot token", rows).some((h) => h.section === "secrets"));

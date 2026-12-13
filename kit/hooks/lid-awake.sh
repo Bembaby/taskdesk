@@ -34,8 +34,8 @@ started() {
 
 # "PID start-time" of the nearest claude (or node) ancestor, the process that runs this hook.
 owner() {
-  local p=$PPID i comm
-  for i in 1 2 3 4 5 6; do
+  local p=$PPID _ comm
+  for _ in 1 2 3 4 5 6; do
     [ -z "$p" ] || [ "$p" -le 1 ] && return 0
     comm="$(ps -o comm= -p "$p" 2>/dev/null)"
     case "${comm##*/}" in

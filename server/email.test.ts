@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { internalAddress, isAutomatic, ownText, senderVerified, serversFor, toEmail, isAddress } from './email.ts';
+import { commandOf, internalAddress, isAutomatic, senderVerified, serversFor, splitMail, toEmail, withRest, isAddress } from './email.ts';
+import { simpleParser } from 'mailparser';
 
 const headers = (h: Record<string, string>) => ({ headers: new Map(Object.entries(h)) }) as never;
 
@@ -23,6 +24,45 @@ test('a sender counts only when the provider confirmed the From domain', () => {
   assert.equal(senderVerified(['mx.google.com; dmarc=pass'], from, G), false, 'dmarc without the domain');
   assert.equal(senderVerified(['mx.google.com; dkim=pass header.d=com'], from, G), false, 'a top-level domain alone');
   assert.equal(senderVerified(['mx.google.com; dmarc=pass header.from=example.com'], from, []), false, 'no trusted provider');
+  
+  // forged pass below the provider's own fail
+  assert.equal(senderVerified([
+    'mx.google.com; dkim=none; spf=fail smtp.mailfrom=example.com; dmarc=fail header.from=example.com', 
+    'mx.google.com; dmarc=pass header.from=example.com'
+  ], from, G), false, `a forged pass below the provider's own fail`);
+
+  // forged pass under another of the provider's names
+  assert.equal(senderVerified([
+    'mx.google.com; dkim=none', 
+    'google.com; dkim=pass header.d=example.com'
+  ], from, G), false, `a forged pass under another of the provider's names`);
+  
+  // edge case, but keeps forwarded and relayed emails to work even if fail below the top is found
+  assert.equal(senderVerified([
+    'mx.google.com; dmarc=pass header.from=example.com', 
+    'mx.google.com; dmarc=fail header.from=example.com'
+  ], from, G), true, `the provider's own pass on top`);
+});
+
+test('a forged Authentication-Results header in a parsed mail does not confirm the sender', async () => {
+  const raw = [
+    'Authentication-Results: mx.google.com; dkim=none; spf=fail smtp.mailfrom=example.com; dmarc=fail (p=NONE) header.from=example.com',
+    'Received: from mail.attacker.test by mx.google.com',
+    'Authentication-Results: mx.google.com; dmarc=pass header.from=example.com', // forged entry
+    'From: Ada <ada@example.com>',
+    'To: agent@example.com',
+    'Subject: hi',
+    '',
+    'hello',
+  ].join('\r\n');
+
+  const mail = await simpleParser(Buffer.from(raw));
+
+  // As allowed() in email.ts reads them: mailparser keeps the headers' order, top first.
+  const results = ([] as unknown[]).concat(mail.headers.get('authentication-results') ?? []).filter((x): x is string => typeof x === 'string');
+  assert.equal(results.length, 2);
+  assert.match(results[0], /dmarc=fail/);
+  assert.equal(senderVerified(results, 'ada@example.com', ['google.com']), false);
 });
 
 test('mail servers on internal networks are refused', () => {
@@ -30,24 +70,79 @@ test('mail servers on internal networks are refused', () => {
   for (const ip of ['203.0.113.7', '198.51.100.20', '2a00:1450::1']) assert.equal(internalAddress(ip), false, ip);
 });
 
-test('only what the person wrote, not the quoted mail or the signature', () => {
-  assert.equal(ownText('Yes, do it.\n\nOn Mon, 7 Dec 2026 at 22:01, Taskdesk <agent@example.com> wrote:\n> Shall I?\n'), 'Yes, do it.');
-  assert.equal(ownText('2\n\nOn Mon, 7 Dec 2026 at 22:01, Taskdesk Agent\n<agent@example.com> wrote:\n> 1. Yes\n'), '2');
-  assert.equal(ownText('Ja\n\nAm 07.12.2026 um 22:01 schrieb Taskdesk <agent@example.com>:\n> Frage'), 'Ja');
-  assert.equal(ownText('Thanks\n-- \nAda Lovelace\nAnalytical Engines'), 'Thanks');
-  assert.equal(ownText('Top\n\n-----Original Message-----\nFrom: x'), 'Top');
-  assert.equal(ownText('Line one\n> quoted\nLine two'), 'Line one\nLine two');
-  // Sign-offs without a "-- " line.
-  assert.equal(ownText('What is 17 times 23?\n\nMit freundlichen Grüßen\nAda Lovelace'), 'What is 17 times 23?');
-  assert.equal(ownText('Please book it.\n\nBest regards,\nAda Lovelace\nCEO, Example Ltd\n+49 30 1234567'), 'Please book it.');
-  assert.equal(ownText('Passt so.\nLG\nAda'), 'Passt so.');
-  assert.equal(ownText('Do it\n\nCheers'), 'Do it');
-  assert.equal(ownText('Go ahead.\n\nSent from my iPhone'), 'Go ahead.');
-  assert.equal(ownText('Go ahead.\n\nThanks,\nAda\n\nVon meinem iPhone gesendet'), 'Go ahead.');
-  assert.equal(ownText('Thanks'), 'Thanks', 'a mail that is only a thank-you stays');
-  assert.equal(ownText('Thanks!\nAda'), 'Thanks!\nAda', 'nothing before the sign-off: kept');
-  assert.equal(ownText('Draft a mail that ends with\nBest regards\nand then a long paragraph that explains what the mail should say in much more detail than a name.'), 'Draft a mail that ends with\nBest regards\nand then a long paragraph that explains what the mail should say in much more detail than a name.', 'a long line after it: not a signature');
-  assert.equal(ownText('Best regards is a good closing?\nYes or no.'), 'Best regards is a good closing?\nYes or no.', 'the phrase inside a sentence stays');
+const SENT = 'Shall I book the room for Friday?\n\n1. Yes\n2. No\n\nAnswer with the number.';
+
+test('a quote of the agent\'s own mail is left out, wrapped or not', () => {
+  const reply = 'Yes, do it.\n\nOn Mon, 7 Dec 2026 at 22:01, Taskdesk <agent@example.com> wrote:\n> Shall I book the room for\n> Friday?\n>\n> 1. Yes\n> 2. No\n>\n> Answer with the number.\n';
+  assert.deepEqual(splitMail(reply, [SENT]), { text: 'Yes, do it.', own: 'Yes, do it.', rest: '' });
+  assert.deepEqual(splitMail('2\n\nOn Mon, 7 Dec 2026 at 22:01, Taskdesk Agent\n<agent@example.com> wrote:\n> Shall I book the room for Friday? 1. Yes 2. No Answer with the number.', [SENT]), { text: '2', own: '2', rest: '' });
+  assert.equal(splitMail('Ja\n\nAm 07.12.2026 um 22:01 schrieb Taskdesk <agent@example.com>:\n> Frage', ['Frage']).rest, '');
+  // With older mails quoted inside the agent's: all of it goes.
+  assert.equal(splitMail('OK\n\nOn Tue, Taskdesk wrote:\n> Frage\n>\n> On Mon, Ada wrote:\n>> Kannst du das buchen?\n', ['Frage']).rest, '');
+  // Not the agent's mail, or not quoted exactly: kept, marked.
+  assert.equal(splitMail(reply, []).rest, 'On Mon, 7 Dec 2026 at 22:01, Taskdesk <agent@example.com> wrote:\n> Shall I book the room for\n> Friday?\n>\n> 1. Yes\n> 2. No\n>\n> Answer with the number.');
+  assert.match(splitMail('Yes\n\nOn Mon, Taskdesk wrote:\n> Shall I book the room for Saturday?', [SENT]).rest, /Saturday/);
+  assert.match(splitMail('Top\n\n-----Original Message-----\nFrom: x\nSubject: y\n\nOther text', ['Something else']).rest, /Other text/);
+  assert.equal(splitMail('Top\n\n-----Original Message-----\nFrom: Taskdesk\nSent: Monday\nTo: Ada\nSubject: Re: Room\n\nFrage', ['Frage']).rest, '');
+});
+
+test('nothing the person wrote is lost: it comes as text or in the marked rest', () => {
+  // #1953 and #1955: a P.S. below the sign-off and the name (thanks to samuelmbabhazi for the cases).
+  for (const [mail, ps] of [
+    ['Can you move the review to next week?\n\nThanks!\nSam\n\nP.S. Friday works, Thursday does not.', 'P.S. Friday works, Thursday does not.'],
+    ['Kannst du den Termin verschieben?\n\nViele Grüße\nJan\n\nPS: Freitag geht, Donnerstag nicht.', 'PS: Freitag geht, Donnerstag nicht.'],
+    ['Please send me the report.\n\nBest,\nAnna\nPS use the March numbers', 'PS use the March numbers'],
+    ['Book it.\n\nCheers,\nAda\n\nP.S. Window seat.\nP.P.S. And a coffee.', 'P.P.S. And a coffee.'],
+    ['Book it.\n\nBest,\nAda\n\np.s. aisle is fine too', 'p.s. aisle is fine too'],
+    ['Run this and tell me the result:\n\nBest,\nAda\nps aux | grep node', 'ps aux | grep node'],
+  ]) {
+    const got = splitMail(mail);
+    assert.ok(got.text.includes(ps) && got.own.includes(ps), mail);
+    assert.equal(got.rest, '', mail);
+  }
+  // A P.S. after the "-- " signature: in the rest.
+  assert.deepEqual(splitMail('Thanks\n-- \nAda Lovelace\nAnalytical Engines\n\nP.S. Friday.'), { text: 'Thanks', own: 'Thanks', rest: '-- \nAda Lovelace\nAnalytical Engines\n\nP.S. Friday.' });
+  // A forward from Outlook: the person's note and the whole forwarded mail.
+  const fwd = splitMail('Can you pay this?\n\n________________________________\nFrom: Bob <bob@example.com>\nSent: Monday, 7 December 2026 10:00\nTo: Ada\nSubject: Invoice 42\n\nPlease pay 120 EUR by Friday.');
+  assert.equal(fwd.text, 'Can you pay this?');
+  assert.match(fwd.rest, /^_{10,}\nFrom: Bob[\s\S]*Please pay 120 EUR by Friday\.$/);
+  // A forward with no note of its own still reaches the agent.
+  const only = splitMail('---------- Forwarded message ---------\nFrom: Bob <bob@example.com>\nSubject: Invoice\n\nPlease pay.');
+  assert.equal(only.text, '');
+  assert.match(withRest(only.text, only.rest), /Please pay\./);
+  // An inline reply: the answers between the agent's questions, with the questions kept as context.
+  const inline = splitMail('On Mon, 7 Dec 2026 at 22:01, Taskdesk <agent@example.com> wrote:\n> Which day?\nFriday\n> Which time?\n10am\n', ['Which day? Which time?']);
+  assert.equal(inline.text, 'On Mon, 7 Dec 2026 at 22:01, Taskdesk <agent@example.com> wrote:\n> Which day?\nFriday\n> Which time?\n10am');
+  assert.equal(inline.own, 'Friday\n10am');
+  assert.equal(inline.rest, '');
+  // A "Nachtrag:" below the quote.
+  const later = splitMail('Ja, mach.\n\nAm 07.12.2026 um 22:01 schrieb Taskdesk <agent@example.com>:\n> Soll ich buchen?\n\nNachtrag: bitte mit Frühstück.');
+  assert.equal(later.own, 'Ja, mach.\n\nNachtrag: bitte mit Frühstück.');
+  assert.match(later.text, /Soll ich buchen\?[\s\S]*Nachtrag: bitte mit Frühstück\.$/);
+  // Sign-offs and names stay with the text; the mail app's line goes to the rest.
+  assert.equal(splitMail('What is 17 times 23?\n\nMit freundlichen Grüßen\nAda Lovelace').text, 'What is 17 times 23?\n\nMit freundlichen Grüßen\nAda Lovelace');
+  assert.deepEqual(splitMail('Go ahead.\n\nSent from my iPhone'), { text: 'Go ahead.', own: 'Go ahead.', rest: 'Sent from my iPhone' });
+  assert.equal(splitMail('Line one\n> quoted\nLine two').own, 'Line one\nLine two');
+  assert.equal(splitMail('Line one\n> quoted\nLine two').text, 'Line one\n> quoted\nLine two');
+});
+
+test('the rest is one marked block after the text, capped', () => {
+  assert.equal(withRest('Hi', ''), 'Hi');
+  const m = withRest('Hi', '-- \nAda');
+  assert.match(m, /^Hi\n\n\[The rest of the mail[^\]]*\]\n-- \nAda\n\[End of the rest of the mail\]$/);
+  const long = withRest('Hi', 'x'.repeat(20_000));
+  assert.ok(long.length < 8_300);
+  assert.match(long, /12000 more characters/);
+});
+
+test('commands read the person\'s own words only', () => {
+  assert.equal(commandOf('stop'), '/stop');
+  assert.equal(commandOf('Stop\n\nThanks\nAda'), '/stop');
+  assert.equal(commandOf(splitMail('new\n\nSent from my iPhone').own), '/new');
+  assert.equal(commandOf(splitMail('stop\n\nOn Mon, Taskdesk wrote:\n> Working on it').own), '/stop');
+  assert.equal(commandOf('stop\nPlease look at the invoice from Bob'), null);
+  assert.equal(commandOf('Please stop'), null);
+  assert.equal(commandOf(''), null);
 });
 
 test('auto-replies, lists and bounces are never answered', () => {

@@ -1,5 +1,5 @@
 // Apple's built-in speech to text on the Mac the desktop app runs on, also when Taskdesk itself runs on a server
-// (Settings › Voice › "On this Mac: Apple Speech"). The audio stays on this Mac; only the text goes to Taskdesk (its
+// (Settings › Dictation › "On this Mac: Apple Speech"). The audio stays on this Mac; only the text goes to Taskdesk (its
 // dictionary, filler words and clean-up, POST /api/dictate/cleanup with `finish`). The same Swift helper as the Mac's
 // own service uses (native/applespeech.swift, server/speech/apple.ts): in the app's bundle
 // (Resources/service/bin/taskdesk-applespeech) or built by install.sh (~/.taskdesk/bin/taskdesk-applespeech). macOS 26.
@@ -126,7 +126,7 @@ function create(o = {}) {
     return locales ?? [];
   }
 
-  /** {available, why, locales}: for Settings › Voice. */
+  /** {available, why, locales}: for Settings › Dictation. */
   async function status() {
     const why = missing(o);
     return { available: !why, why, locales: why ? [] : await available() };

@@ -44,6 +44,44 @@ object Drafts {
         e.apply()
     }
 
+    /** The pages' draft of a card with several questions: the shown page and each page's state. */
+    @Serializable data class PagesDraft(val at: Int, val states: List<MultiAsk.PageState>)
+    @Serializable private data class SavedPages(val t: Long, val v: PagesDraft)
+    @Serializable private data class SavedFields(val t: Long, val v: List<String>)
+    @Serializable private data class Stamp(val t: Long = 0)
+
+    /**
+     * What the person typed or picked on an open card (the pages of a card with several questions, a card's form),
+     * kept per card like the reply box's draft: leaving the task or closing the app never loses it. Only an open card
+     * reads it back, so an answered card's draft does nothing; drafts older than 30 days go (web/carddraft.ts).
+     */
+    fun cardPages(ctx: Context, cardId: String): PagesDraft? =
+        prefs(ctx).getString("card.$cardId.pages", null)?.let { runCatching { json.decodeFromString(SavedPages.serializer(), it).v }.getOrNull() }
+
+    fun setCardPages(ctx: Context, cardId: String, d: PagesDraft?) =
+        saveCard(ctx, "card.$cardId.pages", d?.let { json.encodeToString(SavedPages.serializer(), SavedPages(System.currentTimeMillis(), it)) })
+
+    fun cardFields(ctx: Context, cardId: String): List<String>? =
+        prefs(ctx).getString("card.$cardId.fields", null)?.let { runCatching { json.decodeFromString(SavedFields.serializer(), it).v }.getOrNull() }
+
+    fun setCardFields(ctx: Context, cardId: String, v: List<String>?) =
+        saveCard(ctx, "card.$cardId.fields", v?.let { json.encodeToString(SavedFields.serializer(), SavedFields(System.currentTimeMillis(), it)) })
+
+    private const val KEEP_MS = 30L * 24 * 3600 * 1000
+
+    private fun saveCard(ctx: Context, key: String, value: String?) {
+        val p = prefs(ctx)
+        val e = p.edit()
+        if (value == null) e.remove(key) else e.putString(key, value)
+        val now = System.currentTimeMillis()
+        p.all.forEach { (k, v) ->
+            if (!k.startsWith("card.") || k == key) return@forEach
+            val t = (v as? String)?.let { runCatching { json.decodeFromString(Stamp.serializer(), it).t }.getOrNull() } ?: 0
+            if (now - t > KEEP_MS) e.remove(k)
+        }
+        e.apply()
+    }
+
     /** Unpairing: every draft goes. */
     fun clear(ctx: Context) { prefs(ctx).edit().clear().apply() }
 }

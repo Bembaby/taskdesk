@@ -16,6 +16,16 @@ test('idFromName: ASCII id from a name', () => {
   assert.equal(idFromName('A'.repeat(60)).length, 24);
 });
 
+test('idFromName: letters that do not split into a base letter and a mark are spelled, not dropped', () => {
+  assert.equal(idFromName('Furkan Akıncı'), 'furkan-akinci');
+  assert.equal(idFromName('Işıl Yılmaz'), 'isil-yilmaz');
+  assert.equal(idFromName('Søren Kierkegaard'), 'soren-kierkegaard');
+  assert.equal(idFromName('Łukasz Michał'), 'lukasz-michal');
+  assert.equal(idFromName('Đorđe Petrović'), 'dorde-petrovic');
+  assert.equal(idFromName('Ærø Olsen'), 'aero-olsen');
+  assert.equal(idFromName('Þóra Guðmundsdóttir'), 'thora-gudmundsdottir');
+});
+
 test('freeId: numbers a taken or reserved id', () => {
   assert.equal(freeId('bob', ['tim']), 'bob');
   assert.equal(freeId('ana', ['ana']), 'ana-2');
@@ -61,6 +71,8 @@ test('parseAddStatus: keeps only what it can trust', () => {
 
 // The root script, run as the test user with stand-ins for add-person.sh, install-server.sh and mesh.sh.
 const SCRIPT = path.resolve(import.meta.dirname, '../scripts/server/people-request.sh');
+// The script reads and writes its JSON with jq, which a server has (install-server.sh) but `pnpm test` does not need.
+const noJq = spawnSync('jq', ['--version']).status !== 0 && 'jq is not installed';
 function run(req: unknown, opts: { mesh?: boolean; addFails?: boolean; people?: unknown } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-people-'));
   const data = path.join(dir, 'data');
@@ -88,7 +100,7 @@ function run(req: unknown, opts: { mesh?: boolean; addFails?: boolean; people?: 
 }
 const REQ = { rid: 'abcd1234abcd1234', id: 'bob', name: 'Bob Brown', login: 'bob@example.com', admin: true, mesh: false };
 
-test('people-request.sh: adds the person, runs install-server.sh, deletes the request', () => {
+test('people-request.sh: adds the person, runs install-server.sh, deletes the request', { skip: noJq }, () => {
   const { r, status, calls, requestLeft } = run(REQ);
   assert.equal(r.status, 0, r.stderr + r.stdout);
   assert.equal(requestLeft, false);
@@ -99,14 +111,14 @@ test('people-request.sh: adds the person, runs install-server.sh, deletes the re
   assert.equal(status.code, undefined);
 });
 
-test('people-request.sh: on a Taskdesk network server the status carries the join code', () => {
+test('people-request.sh: on a Taskdesk network server the status carries the invite link', { skip: noJq }, () => {
   const { r, status } = run({ ...REQ, login: 'bob@taskdesk.invalid', mesh: true, admin: false }, { mesh: true });
   assert.equal(r.status, 0, r.stderr + r.stdout);
   assert.equal(status.state, 'done');
   assert.equal(status.code, 'taskdesk://join?control=https%3A%2F%2Fx.example&target=a%3A80&key=k1');
 });
 
-test('people-request.sh: a failing add-person.sh ends as failed with its last lines', () => {
+test('people-request.sh: a failing add-person.sh ends as failed with its last lines', { skip: noJq }, () => {
   const { r, status, calls } = run(REQ, { addFails: true });
   assert.notEqual(r.status, 0);
   assert.equal(status.state, 'failed');
@@ -115,7 +127,7 @@ test('people-request.sh: a failing add-person.sh ends as failed with its last li
   assert.doesNotMatch(calls, /install/);
 });
 
-test('people-request.sh: refuses requests that are odd, wrong for the server or already there', () => {
+test('people-request.sh: refuses requests that are odd, wrong for the server or already there', { skip: noJq }, () => {
   const refused = (req: unknown, opts = {}, what: RegExp) => {
     const { r, status, calls } = run(req, opts);
     assert.notEqual(r.status, 0, JSON.stringify(req));
@@ -138,7 +150,7 @@ test('people-request.sh: refuses requests that are odd, wrong for the server or 
   refused({ ...REQ, login: 'TIM@example.com' }, {}, /already/);
 });
 
-test('people-request.sh: nothing happens without a request file or with junk', () => {
+test('people-request.sh: nothing happens without a request file or with junk', { skip: noJq }, () => {
   const { r, status } = run('not json at all');
   assert.notEqual(r.status, 0);
   assert.equal(status?.state, 'failed');

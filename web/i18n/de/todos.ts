@@ -308,7 +308,7 @@ export const DE_TODOS: Record<string, string> = {
   "No Gmail or Slack connector to add.": "Kein Gmail- oder Slack-Konnektor zum Hinzufügen.",
   "Connect Gmail or Slack under Connectors ({key}); it shows here then.": "Verbinde Gmail oder Slack unter Konnektoren ({key}); dann erscheint es hier.",
   "These are your own accounts. To write with your personal assistant itself (its own WhatsApp, Telegram, Slack, Discord or mailbox), see {link}.": "Das sind deine eigenen Konten. Um mit deinem persönlichen Assistenten selbst zu schreiben (sein eigenes WhatsApp, Telegram, Slack, Discord oder Postfach), siehe {link}.",
-  "Settings › Personal assistant": "Einstellungen › Persönlicher Assistent",
+  "Settings › Chat apps": "Einstellungen › Chat-Apps",
   "Set up your Inbox": "Richte deinen Posteingang ein",
   "Add your mail and Slack. Taskdesk reads them every 2 minutes and keeps each conversation here with its whole thread. Every new message gets its own agent, which writes a reply draft in your style for that channel. You read, edit and press Send.": "Füge deine Mails und Slack hinzu. Taskdesk liest sie alle 2 Minuten und hält jede Unterhaltung hier mit ihrem ganzen Verlauf. Jede neue Nachricht bekommt ihren eigenen Agenten, der einen Antwortentwurf in deinem Stil für diesen Kanal schreibt. Du liest, bearbeitest und drückst Senden.",
   "Not read by Taskdesk (no Gmail or Slack connector)": "Nicht von Taskdesk gelesen (kein Gmail- oder Slack-Konnektor)",

@@ -45,6 +45,9 @@ test('the phone may set its own Working chip and language', () => {
   assert.equal(ok('POST', '/api/settings/working-chip'), true);
   assert.equal(ok('GET', '/api/settings/working-chip'), false);
   assert.equal(ok('POST', '/api/settings/language'), true);
+  assert.equal(ok('POST', '/api/settings/name'), true);
+  assert.equal(ok('POST', '/api/settings/names-in-app-language'), true);
+  assert.equal(ok('GET', '/api/settings/name'), false);
   assert.equal(ok('POST', '/api/settings'), false);
   assert.equal(ok('POST', '/api/settings/other'), false);
 });
@@ -99,6 +102,8 @@ test('the phone reads the models and sets the model of a task, nothing more', ()
   assert.equal(ok('POST', '/api/models'), false);
   assert.equal(ok('GET', '/api/models/x'), false);
   assert.equal(ok('POST', '/api/tasks/t1/model'), true);
+  assert.equal(ok('POST', '/api/tasks/t1/traits'), true);
+  assert.equal(ok('GET', '/api/tasks/t1/traits'), false);
   assert.equal(ok('POST', '/api/tasks/t1/context'), false);
 });
 
@@ -170,4 +175,15 @@ test('phone builds in the stores can still reach their core routes', () => {
     ['POST', '/api/voice'],
     ['POST', '/api/upload'],
   ]) assert.equal(ok(method, path), true, `${method} ${path}`);
+});
+
+test('the phone may read the brief of a Connect, nothing else of the connectors API', () => {
+  assert.equal(ok('GET', '/api/connectors/prompt'), true);
+  for (const [m, p] of [
+    ['POST', '/api/connectors/prompt'],
+    ['GET', '/api/connectors'],
+    ['POST', '/api/connectors/add'],
+    ['GET', '/api/connectors/keys'],
+    ['GET', '/api/connectors/prompt/x'],
+  ]) assert.equal(ok(m, p), false, `${m} ${p}`);
 });

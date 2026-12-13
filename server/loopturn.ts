@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { KINDS, type Provider } from './providers.ts';
+import { dayOf } from '../web/inboxcalendar.ts';
 
 /** A function name chat completions accept (^[a-zA-Z0-9_-]{1,64}$) for an MCP tool, unique per server and tool. */
 export function loopFunctionName(server: string, tool: string): string {
@@ -72,9 +73,11 @@ export async function loopWindow(p: Provider, model: string, key: string | null,
   return value;
 }
 
-/** The start of the loop's system prompt: what Claude Code's own prompt says for a Claude Code session. */
-export function loopIntro(cwd: string, person: string): string {
-  return `You are an autonomous agent that works for ${person} in Taskdesk, on this computer, in the folder ${cwd}. Work with the tools until the task is done: read before you change, change only what the task needs, check your work (run the tests or the command), then say in a few sentences what you did. Today is ${new Date().toISOString().slice(0, 10)}.\n`;
+/** The start of the loop's system prompt: what Claude Code's own prompt says for a Claude Code session. Today is the
+ *  date where the person is (`tz`, their Settings `timeZone`), else this computer's own date, never the UTC date. */
+export function loopIntro(cwd: string, person: string, tz?: string | null, now = Date.now()): string {
+  const today = dayOf(now, tz ?? Intl.DateTimeFormat().resolvedOptions().timeZone);
+  return `You are an autonomous agent that works for ${person} in Taskdesk, on this computer, in the folder ${cwd}. Work with the tools until the task is done: read before you change, change only what the task needs, check your work (run the tests or the command), then say in a few sentences what you did. Today is ${today}.\n`;
 }
 
 export const LOOP_NOTE = `

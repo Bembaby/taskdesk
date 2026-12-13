@@ -1,6 +1,6 @@
 import Foundation
 
-/// GET /api/care (server/routes/care.ts `careStatus`): Settings › Care's one status. The web's `CareStatus` (web/care.ts).
+/// GET /api/care (server/routes/care.ts `careStatus`): Settings › Maintenance's one status. The web's `CareStatus` (web/care.ts).
 struct CareStatus: Decodable, Equatable {
     struct Settings: Decodable, Equatable { var repair: Bool; var reports: String }
     struct Nightly: Decodable, Equatable {
@@ -56,7 +56,7 @@ struct CareFailure: Decodable, Equatable, Identifiable {
     var report: Report?
 }
 
-/// Settings › Care's words: web/care.ts, the same cases (web/care.cases.json) run by CareTests here, web/care.test.ts
+/// Settings › Maintenance's words: web/care.ts, the same cases (web/care.cases.json) run by CareTests here, web/care.test.ts
 /// and Android's CareTest. Change them together.
 enum CareRules {
     /// tone: ok | now | warn | muted.

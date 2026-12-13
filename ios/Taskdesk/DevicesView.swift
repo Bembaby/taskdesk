@@ -1,9 +1,10 @@
 import CoreImage.CIFilterBuiltins
 import SwiftUI
 
-/// Settings › Places, as the web's Settings › Places: the places where tasks run (an admin adds an SSH place, removes
-/// one and picks the default, as on the web), and the person's devices on the server's own Taskdesk network
-/// (server/mesh.ts, docs/mesh.md): a one-time code to add one, removing one. Android's DevicesScreen is the same page.
+/// Settings › Environments, as the web's Settings › Environments: the server (one per Taskdesk network), then My devices, each machine
+/// once: the person's devices on the server's own Taskdesk network (server/mesh.ts, docs/mesh.md; a one-time code to add one,
+/// removing one) and the computers and SSH machines that run tasks (an admin adds an SSH machine, removes one and picks the default, as on the
+/// web). A computer that is both is one row (DeviceGroups.swift). Android's DevicesScreen is the same page.
 /// Like the web's Settings › Taskdesk network: a computer's code is text to paste into the desktop app, a phone's is a
 /// QR code the other phone's app scans. Only the person makes a code (the phone is theirs; agents get 403 in mesh.ts).
 struct DevicesView: View {
@@ -24,13 +25,19 @@ struct DevicesView: View {
     private let timer = Timer.publish(every: 4, on: .main, in: .common).autoconnect()
 
     var body: some View {
-        List {
-            if let error { Section { Text(error).foregroundStyle(.red).font(.subheadline) } }
-            if let join { joinSection(join) }
-            placesSection
-            devicesSection
+        // The code (or an error) shows at the top, while Add a computer / Add a phone sit below My devices: scroll up to
+        // it, or the tap looks like it did nothing.
+        ScrollViewReader { proxy in
+            List {
+                if let error { Section { Text(error).foregroundStyle(.red).font(.subheadline) }.id("top-error") }
+                if let join { joinSection(join).id("top-join") }
+                serverSection
+                devicesSection
+            }
+            .onChange(of: join?.code) { _, code in if code != nil { withAnimation { proxy.scrollTo("top-join", anchor: .top) } } }
+            .onChange(of: error) { _, e in if e != nil { withAnimation { proxy.scrollTo("top-error", anchor: .top) } } }
         }
-        .navigationTitle(tr("Places"))
+        .navigationTitle(tr("Environments"))
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
         .refreshable { await load() }
@@ -49,74 +56,76 @@ struct DevicesView: View {
         .sheet(isPresented: $addingPlace) { addPlaceSheet }
     }
 
-    @ViewBuilder private var devicesSection: some View {
+    /// The server (one per Taskdesk network), then My devices: every machine once, a computer that is both a device of the network and a
+    /// place for tasks as one row (DeviceGroups.swift, web/devicegroups.cases.json).
+    private var groups: (server: [PlaceItem], rows: [DeviceGroups.Row])? {
+        places.map { DeviceGroups.group(places: $0, devices: mesh?.devices ?? []) }
+    }
+
+    @ViewBuilder private var serverSection: some View {
         Section {
-            if let m = mesh {
-                if !m.on {
-                    Text(tr("The Taskdesk network is off on this server. Devices reach it through Tailscale.")).foregroundStyle(.secondary).font(.subheadline)
-                } else {
-                    if m.devices.isEmpty { Text(tr("No device yet. Add your computer or a phone.")).foregroundStyle(.secondary) }
-                    ForEach(m.devices) { d in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(d.name)
-                                if let ip = d.ip { Text(ip).font(.caption.monospaced()).foregroundStyle(.secondary) }
-                            }
-                            Spacer()
-                            Text(state(d)).font(.caption).foregroundStyle(d.online ? Color.green : .secondary)
-                        }
-                        .swipeActions { Button(tr("Remove"), role: .destructive) { removing = d } }
-                        .contextMenu { Button(tr("Remove"), systemImage: "trash", role: .destructive) { removing = d } }
-                    }
-                    Button { Task { await add("desktop") } } label: { Label(tr("Add a computer"), systemImage: "laptopcomputer") }.disabled(busy)
-                    Button { Task { await add("phone") } } label: { Label(tr("Add a phone"), systemImage: "iphone") }.disabled(busy)
-                }
+            if let g = groups {
+                ForEach(g.server) { p in machineRow(place: p, device: nil, name: p.name) }
             } else {
                 ProgressView()
             }
-        } header: { Text(tr("Taskdesk network · my devices")) } footer: {
-            if mesh?.on == true { Text(tr("Your devices on this server's own network. Each one reaches only this server, never another person's devices. Swipe left to remove one.")) }
-        }
+        } header: { Text(tr("Server")) }
     }
 
-    @ViewBuilder private var placesSection: some View {
+    @ViewBuilder private var devicesSection: some View {
         Section {
-            if let list = places {
-                ForEach(list) { p in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 6) {
-                                Text(p.name)
-                                if p.default { Text(tr("New tasks")).font(.caption2.weight(.semibold)).foregroundStyle(.secondary) }
-                            }
-                            let sub = [p.subtitle, p.ssh.map { "ssh \($0)" } ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
-                            if !sub.isEmpty { Text(sub).font(.caption).foregroundStyle(p.status?.ok == false ? Color.red : .secondary) }
-                        }
-                        Spacer()
-                        if let n = p.tasks, n > 0 { Text(n == 1 ? tr("1 task") : tr("{n} tasks", ["n": n])).font(.caption).foregroundStyle(.secondary) }
-                    }
-                    .swipeActions {
-                        if canRemove(p) { Button(tr("Remove"), role: .destructive) { removingPlace = p } }
-                        if canDefault(p) { Button(tr("Default")) { Task { await makeDefault(p) } }.tint(Palette.live) }
-                    }
-                    .contextMenu {
-                        if canDefault(p) { Button(tr("Default for new tasks"), systemImage: "star") { Task { await makeDefault(p) } } }
-                        if canRemove(p) { Button(tr("Remove"), systemImage: "trash", role: .destructive) { removingPlace = p } }
-                    }
+            if let g = groups, mesh != nil {
+                if g.rows.isEmpty {
+                    Text(mesh?.on == true ? tr("No device yet. Add your computer or a phone.") : tr("The Taskdesk network is off on this server. Devices reach it through Tailscale."))
+                        .foregroundStyle(.secondary).font(.subheadline)
+                }
+                ForEach(g.rows) { r in machineRow(place: r.place, device: r.device, name: r.name) }
+                if mesh?.on == true {
+                    Button { Task { await add("desktop") } } label: { Label(tr("Add a computer"), systemImage: "laptopcomputer") }.disabled(busy)
+                    Button { Task { await add("phone") } } label: { Label(tr("Add a phone"), systemImage: "iphone") }.disabled(busy)
                 }
                 if admin {
                     Button { placeName = ""; placeSSH = ""; addingPlace = true } label: { Label(tr("Add a machine over SSH"), systemImage: "plus") }
                 }
-                Button { Task { await checkPlaces() } } label: {
+                Button { Task { await checkAll() } } label: {
                     HStack { Label(tr("Check again"), systemImage: "arrow.clockwise"); Spacer(); if checking { ProgressView() } }
                 }.disabled(checking)
             } else {
                 ProgressView()
             }
-        } header: { Text(tr("Places")) } footer: {
-            Text(tr("Where agents run.") + " " + (admin
-                ? tr("Swipe left on a place to make it the default for new tasks, or to remove a machine no task runs on.")
-                : tr("An admin of the server adds machines and picks the default.")))
+        } header: { Text(tr("My devices")) } footer: {
+            Text(admin
+                ? tr("Swipe left on a machine to make it the default for new tasks, or to remove it. Each device reaches only this server, never another person's devices.")
+                : tr("An admin of the server adds machines and picks the default. Each device reaches only this server, never another person's devices."))
+        }
+    }
+
+    /// One machine: the server, a device of the network, a computer or SSH machine that runs tasks, or a computer that is both.
+    private func machineRow(place p: PlaceItem?, device d: MeshDevice?, name: String) -> some View {
+        let own = p != nil && (p?.mac == true || p?.ssh != nil)
+        let line: String? = d.map { state($0) } ?? (p?.status?.ok == false ? (p?.status?.error ?? tr("Not reachable")) : nil)
+        let sub = [line, (p?.status?.ok == false ? nil : p?.subtitle).flatMap { $0.isEmpty ? nil : $0 }, p?.ssh.map { "ssh \($0)" }].compactMap { $0 }.joined(separator: " · ")
+        return HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(name)
+                    if p?.default == true { Text(tr("New tasks")).font(.caption2.weight(.semibold)).foregroundStyle(.secondary) }
+                    if own && p?.status?.ok != false { Text(tr("Runs agents")).font(.caption2.weight(.semibold)).foregroundStyle(.secondary) }
+                }
+                if !sub.isEmpty { Text(sub).font(.caption).foregroundStyle(p?.status?.ok == false ? Color.red : (d?.online == false ? Color.secondary : Color.green)) }
+            }
+            Spacer()
+            if let n = p?.tasks, n > 0 { Text(n == 1 ? tr("1 task") : tr("{n} tasks", ["n": n])).font(.caption).foregroundStyle(.secondary) }
+        }
+        .swipeActions {
+            if let p, canRemove(p) { Button(tr("Remove"), role: .destructive) { removingPlace = p } }
+            if let d { Button(tr("Remove from the network"), role: .destructive) { removing = d } }
+            if let p, canDefault(p) { Button(tr("Default")) { Task { await makeDefault(p) } }.tint(Palette.live) }
+        }
+        .contextMenu {
+            if let p, canDefault(p) { Button(tr("Default for new tasks"), systemImage: "star") { Task { await makeDefault(p) } } }
+            if let p, canRemove(p) { Button(tr("Remove"), systemImage: "trash", role: .destructive) { removingPlace = p } }
+            if let d { Button(tr("Remove from the network"), systemImage: "trash", role: .destructive) { removing = d } }
         }
     }
 
@@ -171,7 +180,7 @@ struct DevicesView: View {
         }
     }
 
-    /// Under the join code: how long it holds, keep it private, and where it goes on a computer.
+    /// Under the invite link: how long it holds, keep it private, and where it goes on a computer.
     private func joinFooter(_ j: (kind: String, code: String, expires: Date?)) -> String {
         var parts: [String] = []
         if let e = j.expires {
@@ -181,7 +190,7 @@ struct DevicesView: View {
             parts.append(tr("Valid once."))
         }
         parts.append(tr("Keep it private: whoever uses it acts as you."))
-        if j.kind != "phone" { parts.append(tr("On the computer: the desktop app's start page, or its menu File › Change Server…")) }
+        if j.kind != "phone" { parts.append(tr("On the computer: the desktop app's start page, or its menu File › Server › Add Server…")) }
         return parts.joined(separator: " ")
     }
 
@@ -193,13 +202,7 @@ struct DevicesView: View {
         return tr("Offline")
     }
 
-    private func qr(_ text: String) -> UIImage? {
-        let f = CIFilter.qrCodeGenerator()
-        f.message = Data(text.utf8)
-        f.correctionLevel = "M"
-        guard let out = f.outputImage?.transformed(by: CGAffineTransform(scaleX: 8, y: 8)), let cg = CIContext().createCGImage(out, from: out.extent) else { return nil }
-        return UIImage(cgImage: cg)
-    }
+    private func qr(_ text: String) -> UIImage? { QRImage.make(text) }
 
     private func load() async {
         async let a: Void = loadMesh()
@@ -210,6 +213,14 @@ struct DevicesView: View {
     private func loadMesh() async {
         guard let api = store.api else { return }
         do { mesh = try await api.mesh(); error = nil } catch { self.error = error.localizedDescription }
+    }
+
+    private func checkAll() async {
+        checking = true
+        defer { checking = false }
+        async let a: Void = loadMesh()
+        async let b: Void = checkPlaces()
+        _ = await (a, b)
     }
 
     private func loadPlaces() async {
@@ -277,5 +288,17 @@ struct DevicesView: View {
             await loadMesh()
         } catch { self.error = error.localizedDescription }
         removing = nil
+    }
+}
+
+/// A QR code of a text (a join code), sharp at any size (draw it with `.interpolation(.none)`). Also the setup
+/// checklist's computer code (OnboardingChecklist.swift).
+enum QRImage {
+    static func make(_ text: String) -> UIImage? {
+        let f = CIFilter.qrCodeGenerator()
+        f.message = Data(text.utf8)
+        f.correctionLevel = "M"
+        guard let out = f.outputImage?.transformed(by: CGAffineTransform(scaleX: 8, y: 8)), let cg = CIContext().createCGImage(out, from: out.extent) else { return nil }
+        return UIImage(cgImage: cg)
     }
 }

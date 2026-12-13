@@ -141,6 +141,39 @@ describe('payload parsing & untrusted framing', () => {
     assert.equal(webhooks.parseWebhookPayload('{"text":"ok"}', 'application/xml').ok, false);
   });
 
+  test('takes GitHub, Sentry and Linear deliveries as they are sent', () => {
+    const gh = webhooks.webhookEvent({ 'x-github-event': 'workflow_run', 'x-github-delivery': '72d3162e-cc78-11e3-81ab-4c9367dc0958' });
+    assert.deepEqual(gh, { sender: 'GitHub', event: 'workflow_run', delivery: '72d3162e-cc78-11e3-81ab-4c9367dc0958' });
+    assert.equal(webhooks.webhookEvent({ 'content-type': 'application/json' }), null);
+
+    const run = { action: 'completed', workflow_run: { name: 'CI', conclusion: 'failure', html_url: 'https://github.com/o/r/actions/runs/1', jobs_url: 'https://api.github.com/x' } };
+    const json = webhooks.parseWebhookPayload(JSON.stringify(run), 'application/json', gh);
+    assert.equal(json.ok, true);
+    if (json.ok) {
+      assert.equal(json.payload.title, 'GitHub workflow_run completed: CI');
+      assert.equal(json.payload.source, 'GitHub');
+      assert.match(json.payload.text, /"conclusion": "failure"/);
+      assert.match(json.payload.text, /actions\/runs\/1/);
+      assert.doesNotMatch(json.payload.text, /api\.github\.com/);
+    }
+    // GitHub's default content type: the same JSON in the form field `payload`.
+    const form = webhooks.parseWebhookPayload(`payload=${encodeURIComponent(JSON.stringify(run))}`, 'application/x-www-form-urlencoded', gh);
+    assert.equal(form.ok && form.payload.title, 'GitHub workflow_run completed: CI');
+    // A form post without a sender's header is still refused.
+    assert.equal(webhooks.parseWebhookPayload('payload=%7B%7D', 'application/x-www-form-urlencoded').ok, false);
+
+    const sentry = webhooks.parseWebhookPayload(JSON.stringify({ action: 'created', data: { issue: { title: 'TypeError: x is undefined' } } }), 'application/json', { sender: 'Sentry', event: 'issue' });
+    assert.equal(sentry.ok && sentry.payload.title, 'Sentry issue created: TypeError: x is undefined');
+    const linear = webhooks.parseWebhookPayload(JSON.stringify({ action: 'update', data: { title: 'Fix login' } }), 'application/json', { sender: 'Linear', event: 'Issue' });
+    assert.equal(linear.ok && linear.payload.title, 'Linear Issue update: Fix login');
+
+    // A huge payload is cut, not refused; a delivery that does send `text` is read as before.
+    const big = webhooks.parseWebhookPayload(JSON.stringify({ commits: 'x'.repeat(40_000) }), 'application/json', gh);
+    assert.ok(big.ok && big.payload.text.length <= webhooks.WEBHOOK_MAX_TEXT && big.payload.text.endsWith('(cut: the payload was longer)'));
+    const own = webhooks.parseWebhookPayload('{"text":"my own text"}', 'application/json', gh);
+    assert.equal(own.ok && own.payload.text, 'my own text');
+  });
+
   test('frames webhook text as untrusted input with origin', () => {
     const prompt = webhooks.formatWebhookPrompt('Sentry', {
       title: 'TypeError in checkout',
@@ -159,6 +192,31 @@ describe('payload parsing & untrusted framing', () => {
 });
 
 describe('HTTP trigger & management routes', () => {
+  test("a request's cwd never replaces the webhook's own folder", async () => {
+    const started: Array<string | undefined> = [];
+    const pinned = webhooks.createWebhook(null, { name: 'Pinned', cwd: tmpDir });
+    const open = webhooks.createWebhook(null, { name: 'Open' });
+    await withServer(
+      (req, res) => {
+        void routes.handleIncomingWebhook(req, res, new URL(req.url ?? '/', 'http://127.0.0.1'), {
+          startTask: async (_ctx, opts) => {
+            started.push(opts.cwd);
+            return { status: 201, body: {} };
+          },
+        });
+      },
+      async (baseUrl) => {
+        for (const { token } of [pinned, open])
+          await fetch(`${baseUrl}/webhook/${token}`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ text: 'hello', cwd: '/elsewhere' }),
+          });
+      },
+    );
+    assert.deepEqual(started, [tmpDir, '/elsewhere']);
+  });
+
   test('POST /webhook/<token> starts a task, Bearer replies to an existing task, enforces limits & guards', async () => {
     const started: Array<{ title?: string; prompt: string; cwd?: string; note: string; webhookName: string }> = [];
     const replied: Array<{ taskId: string; prompt: string; webhookName: string }> = [];
@@ -261,6 +319,48 @@ describe('HTTP trigger & management routes', () => {
     );
   });
 
+  test('GitHub: a ping starts nothing, a redelivery gets the first answer instead of a second task', async () => {
+    const started: string[] = [];
+    const { token } = webhooks.createWebhook(null, { name: 'GitHub' });
+    await withServer(
+      (req, res) => {
+        const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+        void routes.handleIncomingWebhook(req, res, url, {
+          startTask: async (_ctx, opts) => {
+            started.push(opts.title ?? '');
+            return { status: 201, body: { ok: true, taskId: `task-${started.length}`, created: true } };
+          },
+        });
+      },
+      async (baseUrl) => {
+        const send = (event: string, delivery: string, body: unknown) =>
+          fetch(`${baseUrl}/webhook/${token}`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', 'x-github-event': event, 'x-github-delivery': delivery },
+            body: JSON.stringify(body),
+          });
+
+        const ping = await send('ping', 'd0000000-0000-0000-0000-000000000001', { zen: 'Keep it logically awesome.' });
+        assert.equal(ping.status, 200);
+        assert.equal(started.length, 0);
+
+        const issue = { action: 'opened', issue: { title: 'Login fails on Safari' } };
+        const first = await send('issues', 'd0000000-0000-0000-0000-000000000002', issue);
+        assert.equal(first.status, 201);
+        assert.equal((await first.json()).taskId, 'task-1');
+        const again = await send('issues', 'd0000000-0000-0000-0000-000000000002', issue);
+        assert.equal(again.status, 201);
+        assert.equal(again.headers.get('idempotent-replay'), 'true');
+        assert.equal((await again.json()).taskId, 'task-1');
+        assert.deepEqual(started, ['GitHub issues opened: Login fails on Safari']);
+
+        const next = await send('issues', 'd0000000-0000-0000-0000-000000000003', issue);
+        assert.equal((await next.json()).taskId, 'task-2');
+        assert.equal(started.length, 2);
+      },
+    );
+  });
+
   test('management API blocks agents from creating or revoking webhooks and allows the person', async () => {
     const router = new Router();
     routes.register(router);
@@ -338,8 +438,79 @@ describe('HTTP trigger & management routes', () => {
         currentCtx = { person: null, actor: { kind: 'system' } };
         const rDel = await fetch(`${baseUrl}/api/webhooks/${body.webhook.id}`, { method: 'DELETE' });
         assert.equal(rDel.status, 200);
+
+        // Malformed percent-encoding in :id returns 400 instead of throwing URIError
+        const rBadPatch = await fetch(`${baseUrl}/api/webhooks/%E0%A4%A`, {
+          method: 'PATCH',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ allowReply: true }),
+        });
+        assert.equal(rBadPatch.status, 400);
+        const rBadDel = await fetch(`${baseUrl}/api/webhooks/%ZZ`, { method: 'DELETE' });
+        assert.equal(rBadDel.status, 400);
       },
     );
+  });
+
+  test('corrupt or non-array webhooks.json refuses writes without wiping the file and returns 500/503 over HTTP', async () => {
+    const file = path.join(tmpDir, 'webhooks.json');
+    for (const bad of ['[{"id":"truncated"', '{"not":"an array"}']) {
+      fs.writeFileSync(file, bad, 'utf8');
+
+      assert.throws(() => webhooks.listWebhooks(null), webhooks.WebhookStoreError);
+      assert.throws(() => webhooks.createWebhook(null, { name: 'New Hook' }), webhooks.WebhookStoreError);
+      assert.throws(() => webhooks.updateWebhook(null, 'id1', { allowReply: true }), webhooks.WebhookStoreError);
+      assert.throws(() => webhooks.revokeWebhook(null, 'id1'), webhooks.WebhookStoreError);
+      // Original file on disk must remain untouched (never wiped to [newHook] or [])
+      assert.equal(fs.readFileSync(file, 'utf8'), bad);
+    }
+
+    const router = new Router();
+    routes.register(router);
+    const ctx: import('./ctx.ts').Ctx = { person: null, actor: { kind: 'system' } };
+    const origError = console.error;
+    console.error = () => {};
+    try {
+      assert.doesNotThrow(() => webhooks.recordWebhookUse('id1'));
+      assert.equal(fs.readFileSync(file, 'utf8'), '{"not":"an array"}');
+      await withServer(
+        (req, res) => {
+          const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+          if (url.pathname.startsWith('/webhook')) {
+            void routes.handleIncomingWebhook(req, res, url);
+            return;
+          }
+          void router.handle(ctx, req, res, url);
+        },
+        async (baseUrl) => {
+          assert.equal((await fetch(`${baseUrl}/api/webhooks`)).status, 500);
+          const rPost = await fetch(`${baseUrl}/api/webhooks`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ name: 'Should Not Wipe' }),
+          });
+          assert.equal(rPost.status, 500);
+          const rPatch = await fetch(`${baseUrl}/api/webhooks/id1`, {
+            method: 'PATCH',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ allowReply: true }),
+          });
+          assert.equal(rPatch.status, 500);
+          assert.equal((await fetch(`${baseUrl}/api/webhooks/id1`, { method: 'DELETE' })).status, 500);
+
+          const rHook = await fetch(`${baseUrl}/webhook/tdwh_${'a'.repeat(43)}`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ text: 'hello' }),
+          });
+          assert.equal(rHook.status, 503);
+        },
+      );
+    } finally {
+      console.error = origError;
+    }
+
+    assert.equal(fs.readFileSync(file, 'utf8'), '{"not":"an array"}');
   });
 });
 

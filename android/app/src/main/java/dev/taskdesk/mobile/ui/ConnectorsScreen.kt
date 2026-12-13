@@ -30,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,9 +49,11 @@ import dev.taskdesk.mobile.ConnectorRules
 import dev.taskdesk.mobile.ConnectorRules.Action
 import dev.taskdesk.mobile.Store
 import dev.taskdesk.mobile.api.Api
+import dev.taskdesk.mobile.api.LoginCatalogItem
 import dev.taskdesk.mobile.api.LoginConnector
 import dev.taskdesk.mobile.api.LoginSecret
 import dev.taskdesk.mobile.api.LoginsPage
+import dev.taskdesk.mobile.api.connectPrompt
 import dev.taskdesk.mobile.api.loginAgain
 import dev.taskdesk.mobile.api.logins
 import dev.taskdesk.mobile.api.replaceSecret
@@ -59,11 +62,12 @@ import dev.taskdesk.mobile.tr
 import kotlinx.coroutines.launch
 
 /**
- * Settings › Access › Connectors (multiplayer; server/logins.ts, the iPhone's LoginsView.swift): everything your agents
+ * Settings › Access › Connectors (server/logins.ts, the iPhone's LoginsView.swift): everything your agents
  * use on the server, grouped by how it signs in, so whatever broke can be fixed from the phone. "Sign in again" opens
  * the provider's page in an in-app browser tab (a Custom Tab); the server finishes the sign-in and sends the browser to
  * taskdesk://logins, which brings the app back (MainActivity, `Store.loginReturn`). "Replace key" sends a new value
- * straight into the key store on the server. Values never show here. Protected connectors live on their own page.
+ * straight into the key store on the server. Values never show here. Below: the connectors that ask you (every task
+ * needs the person's approval on the phone), also on a single computer where the rest is not per person.
  */
 @Composable
 fun ConnectorsScreen(
@@ -71,9 +75,16 @@ fun ConnectorsScreen(
     loginReturn: Store.LoginReturn?,
     offline: Boolean,
     onBroken: (Int) -> Unit,
+    onOpenTask: (String) -> Unit = {},
+    /** Connectors that ask you (asksYouSection in Protected.kt); null: the demo. */
+    vault: dev.taskdesk.mobile.vault.VaultModel? = null,
     onBack: () -> Unit,
 ) {
     val p = LocalPalette.current
+    val vaultPage = vault?.page?.collectAsState()?.value
+    val vaultBusy = vault?.busy?.collectAsState()?.value
+    val now = Ticker()
+    var removingAccount by remember { mutableStateOf<dev.taskdesk.mobile.vault.VaultAccount?>(null) }
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var page by remember { mutableStateOf<LoginsPage?>(null) }
@@ -101,6 +112,15 @@ fun ConnectorsScreen(
         runCatching { api.loginAgain(name) }
             .onSuccess { start -> if (start.url.isBlank()) note = Note(false, tr("{name}: no sign-in address", "name" to name)) else openInAppTab(ctx, start.url) }
             .onFailure { note = Note(false, "$name: ${it.message}") }
+        busy = null
+    }
+
+    // Connect a service: the same task as the web's Connect; it opens at once.
+    fun connect(e: LoginCatalogItem) = scope.launch {
+        busy = "connect:" + e.id
+        runCatching { api.newTask(api.connectPrompt(e.id), "~", null) }
+            .onSuccess { onOpenTask(it.id) }
+            .onFailure { note = Note(false, "${e.title}: ${it.message}") }
         busy = null
     }
 
@@ -137,6 +157,28 @@ fun ConnectorsScreen(
                     }
                 }
                 item { Foot(tr("Connectors give your agents access to services: mail, payments, code, files. Each signs in one of the ways below.")) }
+                if (pg.catalog.isNotEmpty()) {
+                    item { Head(tr("Connect a service")) }
+                    item {
+                        Panel {
+                            pg.catalog.forEachIndexed { i, e ->
+                                if (i > 0) HorizontalDivider(color = p.line)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(e.title, color = p.ink, fontWeight = FontWeight.SemiBold)
+                                        Text(tr(e.about), style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
+                                    }
+                                    when {
+                                        e.connected != null -> Text(tr("Connected"), color = p.live, style = MaterialTheme.typography.bodySmall)
+                                        busy == "connect:" + e.id -> Spinner()
+                                        else -> TextButton(onClick = { connect(e) }, enabled = !offline && busy == null) { Text(tr("Connect"), fontWeight = FontWeight.SemiBold) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    item { Foot(tr("A Taskdesk task connects it with you and opens right away. Every other service: Settings › Connectors on the web or in the desktop app.")) }
+                }
                 ConnectorRules.groups.forEach { g ->
                     val rows = pg.connectors.filter { it.group == g.id }
                     if (rows.isNotEmpty()) {
@@ -167,7 +209,9 @@ fun ConnectorsScreen(
                 }
             }
         }
+        if (vault != null && vaultPage != null) asksYouSection(vault, vaultPage, vaultBusy, now) { removingAccount = it }
     }
+    removingAccount?.let { a -> if (vault != null) AsksYouRemoveDialog(vault, a) { removingAccount = null } }
 
     replacing?.let { (s, add) ->
         var value by remember(s.id) { mutableStateOf("") }

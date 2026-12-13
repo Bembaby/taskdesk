@@ -119,6 +119,42 @@ test("a job keeps the app's zone; without one it follows the person's current zo
   assert.equal(new Intl.DateTimeFormat('en-US', { timeZone: 'Europe/Berlin', hour: 'numeric', hourCycle: 'h23' }).format(job.nextRunAt), '07');
 });
 
+test('a paused job without its own zone follows a new zone too, and Resume runs at that time (#1871)', async (t) => {
+  let now = at('2026-12-14T08:00:00Z');
+  t.mock.method(Date, 'now', () => now);
+  saveSettings({ timeZone: null }); // no zone yet: the job keeps none of its own
+  const { id } = store.createTask({ prompt: 'Daily', cwd: dir, model: 'opus' });
+  addJob(id, { cron: '0 9 * * *', prompt: 'Daily', title: 'Daily' });
+  const job = () => store.getTask(id)!.workflow!.jobs[0];
+  const post = async (path: string, body: Record<string, unknown>) => assert.equal((await callApi(LOCAL_CTX, 'POST', path, body)).status, 200);
+  await post('/api/settings', { timeZone: LA });
+  assert.equal(iso(job().nextRunAt), '2026-12-14T17:00:00.000Z');
+  await post(`/api/tasks/${id}/pause-job`, { jobId: job().id });
+  // Moved to New York while paused: 9:00 there, not Los Angeles' old time.
+  await post('/api/settings', { timeZone: 'America/New_York' });
+  assert.equal(iso(job().nextRunAt), '2026-12-14T14:00:00.000Z');
+  assert.ok(job().paused);
+  now = at('2026-12-14T13:00:00Z');
+  await post(`/api/tasks/${id}/resume-job`, { jobId: job().id });
+  assert.equal(job().paused, null);
+  assert.equal(iso(job().nextRunAt), '2026-12-14T14:00:00.000Z');
+  saveSettings({ timeZone: null });
+});
+
+test('editing or moving a job respects an older job with extra spaces in its cron', async () => {
+  const from = store.createTask({ prompt: 'One', cwd: dir, model: 'opus' });
+  const into = store.createTask({ prompt: 'Two', cwd: dir, model: 'opus' });
+  const job = { id: 'daily', cron: '0 9 * * *', prompt: 'Daily', nextRunAt: Date.now() };
+  const saved = { ...job, id: 'legacy', cron: '0  9 * * *' };
+  const later = { ...job, id: 'later', cron: '0 10 * * *' };
+  store.updateTask(from.id, { workflow: { jobs: [job] } });
+  store.updateTask(into.id, { workflow: { jobs: [saved, later] } });
+  assert.equal((await callApi(LOCAL_CTX, 'POST', `/api/tasks/${into.id}/name-job`, { jobId: later.id, cron: job.cron })).status, 409);
+  assert.equal((await callApi(LOCAL_CTX, 'POST', `/api/tasks/${from.id}/move-job`, { jobId: job.id, to: into.id })).status, 409);
+  assert.deepEqual(store.getTask(from.id)!.workflow!.jobs, [job]);
+  assert.deepEqual(store.getTask(into.id)!.workflow!.jobs, [saved, later]);
+});
+
 test('Repeat: the first run is now, so Scheduled shows it as the last run', () => {
   const t = store.createTask({ prompt: 'x', cwd: dir, model: 'opus' });
   addJob(t.id, { cron: '0 9 * * *', prompt: 'x', tz: LA, ranNow: true });

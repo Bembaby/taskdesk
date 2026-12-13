@@ -149,3 +149,20 @@ test("inline: link labels and text entities unescape once without re-parsing ang
     },
   ]);
 });
+
+test("parseMrkdwn: multiline >>> quote after mid-line >>>", () => {
+  assert.deepEqual(parseMrkdwn("foo &gt;&gt;&gt; bar\n&gt;&gt;&gt; first\nsecond"), [
+    { k: "p", kids: [{ k: "text", text: "foo >>> bar" }] },
+    { k: "quote", kids: [{ k: "p", kids: [{ k: "text", text: "first\nsecond" }] }] },
+  ]);
+  assert.deepEqual(parseMrkdwn("a &gt;&gt;&gt; b\nc &gt;&gt;&gt; d\n&gt;&gt;&gt;\nline 1\nline 2"), [
+    { k: "p", kids: [{ k: "text", text: "a >>> b\nc >>> d" }] },
+    { k: "quote", kids: [{ k: "p", kids: [{ k: "text", text: "line 1\nline 2" }] }] },
+  ]);
+  assert.deepEqual(parseMrkdwn("only mid-line &gt;&gt;&gt; here"), [
+    { k: "p", kids: [{ k: "text", text: "only mid-line >>> here" }] },
+  ]);
+  assert.deepEqual(parseMrkdwn("&gt;&gt;&gt; starts at line zero\nstill quoted"), [
+    { k: "quote", kids: [{ k: "p", kids: [{ k: "text", text: "starts at line zero\nstill quoted" }] }] },
+  ]);
+});

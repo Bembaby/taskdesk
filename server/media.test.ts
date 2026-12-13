@@ -21,19 +21,30 @@ test('a card shows only media files in the media folders; another folder is refu
   const txt = path.join(DATA_DIR, 'uploads', 'notes.txt');
   const outside = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'td-elsewhere-')), 'shot.png');
   for (const f of [ok, txt, outside]) fs.writeFileSync(f, 'x');
-  assert.equal(mediaServable(ok), true);
-  assert.equal(mediaServable(txt), false);
-  assert.equal(mediaServable(outside), false);
-  assert.equal(mediaServable(path.join(DATA_DIR, 'uploads', 'missing.png')), false);
+  try {
+    assert.equal(mediaServable(ok), true);
+    assert.equal(mediaServable(txt), false);
+    assert.equal(mediaServable(outside), false);
+    assert.equal(mediaServable(path.join(DATA_DIR, 'uploads', 'missing.png')), false);
+  } finally {
+    // TASKDESK_DATA may be a real data folder (a shell that has it set): leave nothing behind there.
+    for (const f of [ok, txt, outside]) fs.rmSync(f, { force: true });
+  }
 });
 
 test('a media file the service may not read is "unreadable", so the card tool asks for chmod instead of a broken image', () => {
   fs.mkdirSync(path.join(DATA_DIR, 'uploads'), { recursive: true });
   const f = path.join(DATA_DIR, 'uploads', 'locked.png');
+  fs.rmSync(f, { force: true });
   fs.writeFileSync(f, 'x');
-  assert.equal(mediaProblem(f), null);
-  fs.chmodSync(f, 0o000);
-  // root reads every file: the check only means something for a normal user.
-  if (process.getuid?.() !== 0) assert.equal(mediaProblem(f), 'unreadable');
-  assert.equal(mediaProblem(path.join(DATA_DIR, 'uploads', 'missing.png')), 'invalid');
+  try {
+    assert.equal(mediaProblem(f), null);
+    fs.chmodSync(f, 0o000);
+    // root reads every file: the check only means something for a normal user.
+    if (process.getuid?.() !== 0) assert.equal(mediaProblem(f), 'unreadable');
+    assert.equal(mediaProblem(path.join(DATA_DIR, 'uploads', 'missing.png')), 'invalid');
+  } finally {
+    // A locked file left behind made the next run fail (EACCES on writeFileSync).
+    fs.rmSync(f, { force: true });
+  }
 });

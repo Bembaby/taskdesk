@@ -1,5 +1,5 @@
 // The phone app's download as a QR code (the TestFlight link), next to the codes the phone scans to join or pair
-// (Settings › Places › Taskdesk network › Add a phone, and Settings › Phone app). Pointing the phone's camera at it
+// (Settings › Environments › Taskdesk network › Add a phone, and Settings › Phone app). Pointing the phone's camera at it
 // opens TestFlight, so nobody has to copy a link from the computer to the phone.
 import { useEffect, useState, type ReactNode } from 'react';
 import QRCode from 'qrcode';

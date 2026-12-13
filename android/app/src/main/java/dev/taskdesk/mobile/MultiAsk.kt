@@ -3,13 +3,14 @@ package dev.taskdesk.mobile
 import dev.taskdesk.mobile.api.AskPage
 import dev.taskdesk.mobile.api.ChatEvent
 import dev.taskdesk.mobile.api.Option
+import kotlinx.serialization.Serializable
 
 /** A card with several questions (ask_user `more`), the rules of web/multiask.ts: one page per question, radio buttons
  *  or tick boxes, "Other" with a text field, Skip; all answers go to the agent as one message in the web's format.
  *  Tested with every case of web/multiask.cases.json (MultiAskTest), the cases iOS MultiAskTests runs too. */
 object MultiAsk {
     /** One page's state: the picked option indices, the Other text (`other` non-null: Other is picked) and Skip. */
-    data class PageState(val picked: List<Int> = emptyList(), val other: String? = null, val skipped: Boolean = false)
+    @Serializable data class PageState(val picked: List<Int> = emptyList(), val other: String? = null, val skipped: Boolean = false)
 
     /** The pages of a card: its own question first (reminders are not answers), then the `more` questions. */
     fun pages(question: String, options: List<Option>, multi: Boolean?, more: List<AskPage>?): List<AskPage> =

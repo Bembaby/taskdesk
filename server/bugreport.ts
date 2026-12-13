@@ -87,7 +87,9 @@ const OCTET = '(?:25[0-5]|2[0-4]\\d|[01]?\\d\\d?)';
 // Not a version after a name (a browser version after its name).
 const IPV4 = new RegExp(`(?<![A-Za-z0-9.])(?<![A-Za-z]/)(?:${OCTET}\\.){3}${OCTET}(?!\\.?[A-Za-z0-9])`, 'g');
 const IPV6 = /(?<![A-Za-z0-9:.])(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}(?![\w:])|(?<![A-Za-z0-9:.])(?:[0-9a-f]{1,4}:){1,6}:[0-9a-f]{0,4}(?::[0-9a-f]{1,4}){0,5}(?![\w:])/gi;
-const KEY_VALUE = /\b((?:api[_-]?key|token|secret|password|passwd|authorization|bearer|cookie|session)["']?\s*[:=]\s*["']?)([^\s"',;]{6,})/gi;
+const URL_PASSWORD = /([a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^:\s/@"']*:)(?!\[secret\])([^\s/@"']+)@/g;
+const AUTH_SCHEME = /\b((?:[Bb]earer|Basic)\s+)(?!\[secret\])([^\s"',;]{8,})/g;
+const KEY_VALUE = /\b([A-Za-z0-9_-]*?(?:api[_-]?key|token|secret|password|passwd|pass|authorization|cookie|session)["']?\s*[:=]\s*(?:(?:Bearer|Basic)\s+)?)(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s"',;]{6,}))/gi;
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** The words this install knows that would name someone or something: people, logins, Linux users, homes, hosts. */
@@ -131,7 +133,9 @@ export function mask(text: string, known: string[] = knownWords()): string {
   }
   return t
     .replace(/\/(?:home|Users)\/[^/\s'"]+/g, '~')
-    .replace(KEY_VALUE, '$1[secret]')
+    .replace(URL_PASSWORD, '$1[secret]@')
+    .replace(KEY_VALUE, (_, prefix: string, dq?: string, sq?: string) => (dq !== undefined ? `${prefix}"[secret]"` : sq !== undefined ? `${prefix}'[secret]'` : `${prefix}[secret]`))
+    .replace(AUTH_SCHEME, '$1[secret]')
     .replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, '[email]')
     .replace(/\b[\w-]+(?:\.[\w-]+)*\.ts\.net\b/gi, '[host].ts.net')
     .replace(TOKEN_RUN, replaceToken)
@@ -497,9 +501,10 @@ export function startReportTimers() {
 
 // ---------- offers ----------
 
-/** Errors that are not Taskdesk's bugs: limits, the person's own stop, a computer that went away, sign-ins. */
+/** Errors that are not Taskdesk's bugs: limits, the person's own stop, a computer that went away, sign-ins, a model
+ *  the provider cannot run (#1600), a removed provider (#1369). */
 export function notABug(text: string): boolean {
-  return /usage limit|rate.?limit|quota|out of (?:credits|quota)|stopped by|you stopped|not logged in|not signed in|please run \/login|invalid api key|refused the key|overloaded|credit balance|went offline|is offline|not connected|is not installed/i.test(text);
+  return /usage limit|rate.?limit|quota|out of (?:credits|quota)|stopped by|you stopped|not logged in|not signed in|please run \/login|invalid api key|refused the key|overloaded|credit balance|went offline|is offline|not connected|is not installed|runs only on |cannot reach\. Move this task to |cannot run the model|Pick another model/i.test(text);
 }
 
 const offered = new Map<string, number>();

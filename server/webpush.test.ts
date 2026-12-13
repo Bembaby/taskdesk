@@ -163,3 +163,27 @@ test('vapidFrom: a private key with leading zero bytes (Node gives it as 31 byte
   assert.equal(a.publicKey, b.publicKey);
   assert.throws(() => vapidFrom(b64url(Buffer.alloc(33, 1))), /32 bytes/);
 });
+
+test('a to-do reminder reaches the browser in the person\'s language; the to-do itself stays as written', async () => {
+  const { notifyTodo } = await import('./push.ts');
+  const { saveSettings } = await import('./settings.ts');
+  const b = browser();
+  addWebSub({ endpoint: `${FCM}-todo`, keys: b.keys }, null);
+  const sent: Buffer[] = [];
+  const orig = globalThis.fetch;
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    if (url === `${FCM}-todo`) sent.push(Buffer.from(init.body as Uint8Array));
+    return new Response(null, { status: 201 });
+  }) as unknown as typeof fetch;
+  const remind = () => notifyTodo({ person: null, key: '2880@2026-12-24', title: 'To-do due in 2 days', body: 'Done', ref: { todo: 't1' }, fire: { before: 2880 } });
+  try {
+    await remind();
+    saveSettings({ language: 'de' }, null);
+    await remind();
+  } finally {
+    globalThis.fetch = orig;
+    saveSettings({ language: 'en' }, null);
+  }
+  assert.deepEqual(sent.map((x) => JSON.parse(b.open(x)).title), ['To-do due in 2 days', 'To-do in 2 Tagen fällig']);
+  assert.equal(JSON.parse(b.open(sent[1])).body, 'Done', 'the to-do text is the person\'s own, even when it reads like a server text');
+});

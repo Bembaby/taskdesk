@@ -228,10 +228,12 @@ async function connect(person: string | null) {
         const ws = new WebSocket(`${session?.url ?? GATEWAY()}/?v=10&encoding=json`);
         conn.ws = ws;
         let beat: NodeJS.Timeout | undefined;
+        let firstBeat: NodeJS.Timeout | undefined;
         let done = false;
         const finish = () => {
           if (done) return;
           done = true;
+          clearTimeout(firstBeat);
           clearInterval(beat);
           clearTimeout(hello);
           resolve();
@@ -267,9 +269,12 @@ async function connect(person: string | null) {
           if (f.op === 10) {
             clearTimeout(hello);
             const every = (f.d as { heartbeat_interval: number }).heartbeat_interval;
+            clearTimeout(firstBeat);
             clearInterval(beat);
-            setTimeout(heartbeat, Math.floor(every * Math.random()));
-            beat = setInterval(heartbeat, every);
+            firstBeat = setTimeout(() => {
+              heartbeat();
+              beat = setInterval(heartbeat, every);
+            }, Math.floor(every * Math.random()));
             if (session) send({ op: 6, d: { token: sec.token, session_id: session.id, seq: session.seq } });
             else send({ op: 2, d: { token: sec.token, intents: INTENTS, properties: { os: 'linux', browser: 'taskdesk', device: 'taskdesk' } } });
           } else if (f.op === 11) acked = true;

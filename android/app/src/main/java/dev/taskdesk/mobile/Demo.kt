@@ -48,7 +48,7 @@ object Demo {
             mutableMapOf("name" to "in person", "color" to "#10b981"), mutableMapOf("name" to "post", "color" to "#f59e0b"), mutableMapOf("name" to "infra", "color" to "#0ea5e9"))
         val issueSeq = mutableMapOf("CO" to 14, "API" to 13, "I" to 0)
         val groups = mutableListOf<Obj>(mutableMapOf("id" to "g1", "name" to "Home", "color" to "#2f855a"), mutableMapOf("id" to "g2", "name" to "Work", "color" to "#2b6cb0"))
-        val me: Obj = mutableMapOf("person" to "demo", "name" to "Alice", "multiplayer" to false, "workingChip" to false, "voice" to false, "incognito" to true)
+        val me: Obj = mutableMapOf("person" to "demo", "name" to "Alice", "multiplayer" to false, "workingChip" to false, "voice" to false, "incognito" to true, "namesInAppLanguage" to false)
         /** The demo Bot's settings (GET /api/bots reads them; the Bot sheet changes them). */
         val bot: Obj = mutableMapOf("name" to "Scout", "face" to "🔭", "job" to "Finds new customers on forums and drafts a short reply for each.", "budget" to 50.0, "level" to 1,
             "company" to "Acme", "unit" to "Growth / Forums", "team" to listOf("td-bob"), "notify" to "manager")
@@ -58,12 +58,20 @@ object Demo {
         /** The people of the demo's Bots (GET /api/people): the Bot sheet shows its People and Owner rows with them. */
         val people = listOf(mapOf("id" to "demo", "name" to "Alice"), mapOf("id" to "td-bob", "name" to "Bob"), mapOf("id" to "td-carol", "name" to "Carol"))
         val workUntil = mutableMapOf<String, Long>()
+        /** The demo person's projects (GET /api/projects): the list groups its chats under them. */
+        val projects = listOf<Obj>(
+            mutableMapOf("id" to "p-launch", "name" to "Launch", "cwd" to S + "web-app", "icon" to "star", "color" to "green",
+                "instructions" to "We launch v2.4 on the 1st. Keep changes small, write tests first and note every user-facing change for the release notes."),
+            mutableMapOf("id" to "p-company", "name" to "Company", "cwd" to S + "admin", "color" to "amber",
+                "instructions" to "Company admin: banks, tax and domains. Ask before you pay or sign anything."),
+        )
+        val taskProjects = mutableMapOf("t3" to "p-launch", "t4" to "p-launch", "t9" to "p-launch", "t10" to "p-launch", "t2" to "p-company", "t12" to "p-company", "t13" to "p-company")
         var bugOffers = true
         /** The account the switcher put first; the Connectors page's one broken key, until it is replaced. */
         var active = "a1"
         var stripeKeyOk = false
         val reports = mutableListOf<Obj>()
-        // Approvals (Settings › Protected and the popup): the card payment of "Renew the domain" asks once its chat is opened.
+        // Approvals (Settings › Connectors and the popup): the card payment of "Renew the domain" asks once its chat is opened.
         val grants = mutableListOf<Obj>()
         var n = 100
 
@@ -259,10 +267,12 @@ object Demo {
         val p = url.split('/').filter { it.isNotEmpty() }
         if (method == "GET") {
             return when {
+                url == "/api/tasks" && "project=" in path -> path.substringAfter("project=").substringBefore('&').let { want -> encode(s.tasks.filter { s.taskProjects[it["id"]] == want }) }
                 url == "/api/tasks" -> encode(s.tasks)
+                url == "/api/projects" -> encode(mapOf("sort" to "folders", "projects" to s.projects, "taskProjects" to s.taskProjects))
                 url == "/api/tasks/archive" -> encode(mapOf("tasks" to s.tasks.filter { it["status"] == "archived" }, "next" to null))
                 url == "/api/me" -> encode(s.me)
-                url == "/api/models" -> encode(listOf(model("claude", "claude-opus-5-5", "Opus 5.5") + ("isDefault" to true), model("claude", "claude-sonnet-5-5", "Sonnet 5.5")))
+                url == "/api/models" -> encode(listOf(model("claude", "claude-opus-5-5", "Opus 5.5") + ("isDefault" to true) + ("options" to OPUS_OPTIONS), model("claude", "claude-sonnet-5-5", "Sonnet 5.5")))
                 url == "/api/todos" -> encode(mapOf("todos" to s.todos, "groups" to s.groups))
                 url == "/api/issues" -> encode(mapOf("issues" to s.issues, "groups" to s.issueGroups, "labels" to s.issueLabels, "people" to listOf(mapOf("id" to "me", "name" to "You")), "me" to "me"))
                 url == "/api/bots" -> encode(listOf(mapOf(
@@ -288,6 +298,7 @@ object Demo {
                 ))
                 url == "/api/people" -> encode(s.people)
                 url == "/api/logins" -> logins(s, now)
+                url == "/api/connectors/prompt" -> encode(mapOf("prompt" to "Connect " + (CATALOG_TITLES[path.substringAfter("id=", "").substringBefore('&')] ?: "it") + " as a connector for all my agents."))
                 url == "/api/logins/summary" -> encode(mapOf("broken" to if (s.stripeKeyOk) 0 else 1))
                 url == "/api/providers" -> encode(mapOf("providers" to listOf(mapOf("id" to "claude", "kind" to "claude", "name" to "Claude", "ready" to true, "status" to "ok"))))
                 url == "/api/settings/favorites" -> encode(mapOf("favorites" to (s.me["favorites"] ?: emptyList<Any>())))
@@ -316,6 +327,8 @@ object Demo {
             url == "/api/settings/working-chip" -> { s.me["workingChip"] = b["on"] == true; return encode(mapOf("on" to s.me["workingChip"])) }
             url == "/api/settings/voice" -> return encode(mapOf("on" to false))
             url == "/api/settings/favorites" -> { s.me["favorites"] = b["favorites"] ?: emptyList<Any>(); return encode(mapOf("favorites" to s.me["favorites"])) }
+            url == "/api/settings/name" -> { s.me["name"] = (b["name"] as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: s.me["name"]; return encode(mapOf("name" to s.me["name"])) }
+            url == "/api/settings/names-in-app-language" -> { s.me["namesInAppLanguage"] = b["on"] == true; return encode(mapOf("on" to s.me["namesInAppLanguage"])) }
             url == "/api/settings/language" -> { s.me["language"] = if (b["language"] == "de") "de" else "en"; return encode(mapOf("language" to s.me["language"])) }
             // Accounts and connectors: the switch and a key change work here; a sign-in page needs a real Taskdesk.
             url == "/api/accounts/switch" -> { s.active = if (b["account"] == "a2") "a2" else "a1"; return OK }
@@ -380,13 +393,14 @@ object Demo {
             url == "/api/tasks" -> {
                 // "Start with an agent" on an issue (`todo: {id}`): the agent's task does it.
                 @Suppress("UNCHECKED_CAST") val issue = ((b["todo"] as? Map<String, Any?>)?.get("id"))?.let { id -> s.issues.firstOrNull { it["id"] == id } }
-                val prompt = (b["prompt"] as? String).orEmpty().ifBlank { (issue?.get("text") as? String) ?: "New task" }
+                val prompt = (b["prompt"] as? String).orEmpty().ifBlank { (issue?.get("text") as? String) ?: "New task" } // i18n-ignore: demo data, English like the demo's other tasks
                 // The app picks the id (it opens the task at once); the same id again is the same task.
                 (b["id"] as? String)?.let { want -> s.tasks.firstOrNull { it["id"] == want }?.let { return encode(it) } }
-                val cwd = (b["cwd"] as? String)?.takeIf { it.isNotBlank() && it != "auto" } ?: (S + "api")
+                val cwd = (b["cwd"] as? String)?.takeIf { it.isNotBlank() && it != "auto" } ?: s.projects.firstOrNull { it["id"] == b["projectId"] }?.get("cwd") as? String ?: (S + "api")
                 val t: Obj = mutableMapOf("id" to ((b["id"] as? String) ?: "t${++s.n}"), "title" to prompt.lineSequence().first().take(48), "cwd" to cwd, "incognito" to (b["incognito"] == true),
                     "status" to "working", "busy" to true, "pending" to null, "updatedAt" to now, "now" to mutableMapOf("text" to "Reading the code"))
                 s.tasks.add(0, t)
+                (b["projectId"] as? String)?.takeIf { want -> s.projects.any { it["id"] == want } }?.let { s.taskProjects[t["id"] as String] = it }
                 s.events[t["id"] as String] = mutableListOf(mutableMapOf("id" to "u${s.n}", "at" to now, "kind" to "user", "text" to prompt, "by" to "person", "mode" to "continue"))
                 s.workUntil[t["id"] as String] = now + WORK_MS
                 issue?.putAll(mapOf("assignee" to "agent", "status" to "progress", "agentTask" to t["id"], "updatedAt" to now))
@@ -491,6 +505,7 @@ object Demo {
                 t["pins"] = pins
             }
             "model" -> { t["provider"] = b["provider"]; t["model"] = b["model"] }
+            "traits" -> t["traits"] = (b["traits"] as? Map<*, *>)?.takeIf { it.isNotEmpty() }
             "stop" -> { t.putAll(mapOf("busy" to false, "status" to "input", "pending" to "stopped", "now" to null)); s.workUntil.remove(id) }
             "resume" -> work()
             "start-now" -> { t["placeWait"] = null; work() }
@@ -532,7 +547,7 @@ object Demo {
         }
     }
 
-    /** Settings › Usage in the demo: a week of sample numbers (one person, one Claude account on Max). */
+    /** Settings › Usage and costs in the demo: a week of sample numbers (one person, one Claude account on Max). */
     private fun usage(now: Long): String {
         val days = (6 downTo 0).map { i -> java.time.LocalDate.now().minusDays(i.toLong()).toString() }
         val costs = listOf(31.0, 44.5, 27.2, 52.8, 38.1, 61.4, 22.9)
@@ -563,6 +578,7 @@ object Demo {
     private const val OK = "{\"ok\":true}"
 
     /** Settings › Access › Connectors in the demo: one connector of each kind, the Stripe key broken until replaced. */
+    private val CATALOG_TITLES = mapOf("google" to "Google Workspace", "ms365" to "Microsoft 365", "slack" to "Slack", "notion" to "Notion", "github" to "GitHub", "linear" to "Linear", "hubspot" to "HubSpot")
     private fun logins(s: State, now: Long): String {
         fun iso(ago: Long) = java.time.Instant.ofEpochMilli(now - ago).toString()
         val stripe = mapOf("service" to "taskdesk", "name" to "STRIPE_API_KEY", "updatedAt" to iso(40 * 86_400_000L),
@@ -579,6 +595,16 @@ object Demo {
             "secrets" to listOf(stripe, mapOf("service" to "taskdesk", "name" to "CLOUDFLARE_API_TOKEN", "updatedAt" to iso(9 * 86_400_000L),
                 "check" to mapOf("ok" to true, "at" to iso(5 * 3_600_000L)))),
             "broken" to if (s.stripeKeyOk) emptyList<Any>() else listOf(mapOf("kind" to "secret", "id" to "secret:taskdesk/STRIPE_API_KEY", "name" to "STRIPE_API_KEY", "reason" to "The key check failed: 401 expired key")),
+            // Connect a service (server/routes/logins.ts `catalogFor`): the catalog's popular services.
+            "catalog" to listOf(
+                mapOf("id" to "google", "title" to "Google Workspace", "about" to "Gmail, Calendar, Drive, Docs, Sheets", "connected" to "google-work"),
+                mapOf("id" to "ms365", "title" to "Microsoft 365", "about" to "Outlook mail and calendar, OneDrive, To Do", "connected" to null),
+                mapOf("id" to "slack", "title" to "Slack", "about" to "Read, search and post messages as you", "connected" to null),
+                mapOf("id" to "notion", "title" to "Notion", "about" to "Search, read and edit pages and databases", "connected" to null),
+                mapOf("id" to "github", "title" to "GitHub", "about" to "Repos, issues, pull requests and Actions", "connected" to "github"),
+                mapOf("id" to "linear", "title" to "Linear", "about" to "Issues, projects and cycles", "connected" to "linear"),
+                mapOf("id" to "hubspot", "title" to "HubSpot", "about" to "Contacts, deals and companies", "connected" to null),
+            ),
         ))
     }
     private fun model(provider: String, id: String, label: String) = mapOf("provider" to provider, "id" to id, "label" to label)
@@ -607,3 +633,12 @@ object Demo {
         else -> JsonPrimitive(v.toString())
     }
 }
+
+/** Opus's options as the server sends them (web/modeloptions.ts claudeOptions): Reasoning, Fast Mode, Ultracode. */
+private val OPUS_OPTIONS = listOf(
+    mapOf("id" to "effort", "label" to "Reasoning", "type" to "select", "native" to "medium", "promptInjectedValues" to listOf("ultrathink"), // i18n-ignore: the server's words
+        "options" to listOf("low" to "Low", "medium" to "Medium", "high" to "High", "xhigh" to "Extra High", "max" to "Max", "ultrathink" to "Ultrathink") // i18n-ignore: the server's words
+            .map { (id, label) -> mapOf("id" to id, "label" to label) + (if (id == "medium") mapOf("isDefault" to true) else emptyMap()) }),
+    mapOf("id" to "fastMode", "label" to "Fast Mode", "type" to "boolean", "description" to "Faster output, uses more of your limits"), // i18n-ignore: the server's words
+    mapOf("id" to "ultracode", "label" to "Ultracode", "type" to "boolean", "description" to "Extra high effort plus multi-agent workflows"), // i18n-ignore: the server's words
+)

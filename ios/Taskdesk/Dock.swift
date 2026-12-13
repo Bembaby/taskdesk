@@ -56,7 +56,7 @@ struct DockOption: View {
             .foregroundStyle(primary ? Palette.onInk : Palette.ink)
             .contentShape(Rectangle())
         }
-        .buttonStyle(PressStyle())
+        .buttonStyle(PressableStyle())
     }
 }
 
@@ -83,7 +83,7 @@ struct BellChips: View {
                         .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(PressStyle())
+                    .buttonStyle(PressableStyle())
                     .disabled(tap == nil)
                     .accessibilityLabel(tr("{label}, remind {when}", ["label": item.label, "when": when]))
                 }
@@ -130,7 +130,7 @@ struct DockAskCard: View {
             if let c = event.context, !c.isEmpty {
                 Markdown(text: c, card: true).font(.subheadline).foregroundStyle(Palette.inkMuted)
             }
-            if let fields = event.fields, !fields.isEmpty, let answer { CardForm(fields: fields, send: answer) }
+            if let fields = event.fields, !fields.isEmpty, let answer { CardForm(cardId: event.id, fields: fields, send: answer) }
             MediaList(paths: event.mediaPaths)
             if let page = event.browser, !page.isEmpty { LiveBrowserButton(url: page) }
             if let a = event.approval { ApprovalButton(approval: a, open: event.answered != true && event.closed == nil) }
@@ -164,7 +164,7 @@ struct DockAskCard: View {
                                             .foregroundStyle(first ? Palette.onInk : (picked.contains(i) ? Palette.ink : Palette.inkFaint))
                                             .frame(minWidth: 40, minHeight: 40).contentShape(Rectangle())
                                     }
-                                    .buttonStyle(PressStyle())
+                                    .buttonStyle(PressableStyle())
                                     .accessibilityLabel(picked.contains(i) ? tr("Picked") : tr("Pick"))
                                 }
                                 if let explain { ExplainButton(onDark: first) { explain(i) } }
@@ -186,7 +186,7 @@ struct DockAskCard: View {
                                 .background(Palette.ink, in: Capsule())
                                 .foregroundStyle(Palette.onInk)
                         }
-                        .buttonStyle(PressStyle())
+                        .buttonStyle(PressableStyle())
                     }
                 }
             }
@@ -227,7 +227,7 @@ struct DockAskCard: View {
                         .foregroundStyle(Palette.onInk)
                         .fixedSize()
                 }
-                .buttonStyle(PressStyle())
+                .buttonStyle(PressableStyle())
                 .disabled(ran[i] != nil)
             }
         }
@@ -305,7 +305,7 @@ struct DockDoneCard: View {
                                             .foregroundStyle(first ? Palette.onInk : (picked.contains(i) ? Palette.ink : Palette.inkFaint))
                                             .frame(minWidth: 40, minHeight: 40).contentShape(Rectangle())
                                     }
-                                    .buttonStyle(PressStyle())
+                                    .buttonStyle(PressableStyle())
                                     .accessibilityLabel(picked.contains(i) ? tr("Picked") : tr("Pick"))
                                 }
                                 if let explain { ExplainButton(onDark: first) { explain(i) } }
@@ -327,7 +327,7 @@ struct DockDoneCard: View {
                                 .background(Palette.ink, in: Capsule())
                                 .foregroundStyle(Palette.onInk)
                         }
-                        .buttonStyle(PressStyle())
+                        .buttonStyle(PressableStyle())
                     }
                 }
             }
@@ -344,7 +344,7 @@ struct DockDoneCard: View {
                                 .background(Palette.ink, in: Capsule())
                                 .foregroundStyle(Palette.onInk)
                         }
-                        .buttonStyle(PressStyle())
+                        .buttonStyle(PressableStyle())
                         .disabled(remind == nil)
                     }
                     if canArchive {
@@ -355,7 +355,7 @@ struct DockDoneCard: View {
                                 .overlay(Capsule().strokeBorder(archiveMain ? .clear : Palette.line, lineWidth: 1))
                                 .foregroundStyle(archiveMain ? Palette.onInk : Palette.ink)
                         }
-                        .buttonStyle(PressStyle())
+                        .buttonStyle(PressableStyle())
                         if openTodos > 0 { Text(tr("Open to-dos stay in Your to-dos.")).font(.caption).foregroundStyle(Palette.inkFaint) }
                     }
                 }
@@ -429,7 +429,7 @@ struct SuggestBar: View {
                             .overlay(Capsule().strokeBorder(i == 0 ? .clear : Palette.line, lineWidth: 1))
                             .foregroundStyle(i == 0 ? Palette.onInk : Palette.ink)
                     }
-                    .buttonStyle(PressStyle())
+                    .buttonStyle(PressableStyle())
                 }
             }
         }
@@ -542,7 +542,7 @@ struct FoldedCard: View {
                 .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Palette.line, lineWidth: 1))
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableStyle())
             .accessibilityHint(tr("Shows the card"))
         }
     }
@@ -568,7 +568,7 @@ struct FoldedCard: View {
                 .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Palette.line, lineWidth: 1))
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableStyle())
             .accessibilityHint(tr("Shows the card"))
         }
     }
@@ -612,7 +612,7 @@ struct ApprovalButton: View {
                 .background(Palette.ink, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .contentShape(Rectangle())
             }
-            .buttonStyle(PressStyle())
+            .buttonStyle(PressableStyle())
             .disabled(!open || gone || URL(string: approval.url) == nil)
             .opacity(gone ? 0.45 : 1)
             if gone {
@@ -641,6 +641,8 @@ struct PastAnswerLine: View {
         } else if event.approval?.done != nil {
             (Text(Image(systemName: "checkmark")).font(.caption2.weight(.bold)) + Text(" " + tr("Approved with your passkey")).font(.footnote.weight(.semibold)))
                 .foregroundStyle(Palette.ink)
+        } else if event.byOrchestrator == true {
+            Text(tr("Answered by Taskdesk")).font(.footnote).foregroundStyle(Palette.inkMuted)
         } else if let a = answer, !a.picked.isEmpty {
             let labels = a.picked.compactMap { opts[safe: $0]?.label }.joined(separator: " · ")
             (Text(Image(systemName: "checkmark")).font(.caption2.weight(.bold)) + Text(" " + labels).font(.footnote.weight(.semibold))
@@ -727,7 +729,7 @@ struct DockLine: View {
             .background(Palette.surface, in: RoundedRectangle(cornerRadius: 14))
             .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Palette.line))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableStyle())
     }
 }
 
@@ -741,7 +743,7 @@ struct ExplainButton: View {
                 .foregroundStyle(onDark ? Palette.onInk.opacity(0.75) : Palette.inkFaint)
                 .frame(minWidth: 40, minHeight: 40).contentShape(Rectangle())
         }
-        .buttonStyle(PressStyle())
+        .buttonStyle(PressableStyle())
         .accessibilityLabel(tr("Explain this"))
     }
 }
@@ -767,9 +769,19 @@ enum CardFold {
     }
 }
 
+/// The open done card (web/dock.ts `movesOn`): a person's message after it moves the work on, unless it is a question
+/// only ("wait"), an Explain, one the agent only answered, or a voice message in which nothing was said (the service
+/// gives it to nobody). The phone's events leave out rewound ones.
+enum DockRules {
+    static func movesOn(_ e: ChatEvent) -> Bool {
+        e.kind == "user" && (e.handover == true || (e.by != "system" && e.by != "orchestrator")) && e.explain != true && e.asks != true && e.mode != "wait" && e.voice?.state != "empty"
+    }
+}
+
 /// A card's small form (ask_user `fields`): one field per value, one Send for all. The message says "label: value"
 /// per line (CardParts.fieldsReply), like the web's CardFields.
 struct CardForm: View {
+    let cardId: String
     let fields: [CardFieldItem]
     let send: (String) -> Void
     @State private var values: [String] = []
@@ -809,10 +821,18 @@ struct CardForm: View {
                         .background(ready ? Palette.ink : Palette.surfaceStrong, in: Capsule())
                         .foregroundStyle(ready ? Palette.onInk : Palette.inkFaint)
                 }
-                .buttonStyle(PressStyle())
+                .buttonStyle(PressableStyle())
                 .disabled(!ready)
             }
         }
-        .onAppear { if values.count != fields.count { values = fields.map { $0.value ?? "" } } }
+        .onAppear {
+            guard values.count != fields.count else { return }
+            // What was typed stays as a draft of this card (CardDrafts): leaving the task never loses it.
+            if let kept = CardDrafts.load(cardId, "fields", as: [String].self), kept.count == fields.count { values = kept } else { values = fields.map { $0.value ?? "" } }
+        }
+        .onChange(of: values) { _, v in
+            guard v.count == fields.count else { return }
+            CardDrafts.save(cardId, "fields", v.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ? v : nil)
+        }
     }
 }

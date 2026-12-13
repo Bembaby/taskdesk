@@ -1,5 +1,5 @@
 // Slack: the person talks to their Taskdesk agent in a direct message with a Slack app of their own (channels.ts is
-// the chat). The person makes the app from our manifest (Settings › Personal assistant › Slack has the link), adds an app-level token
+// the chat). The person makes the app from our manifest (Settings › Chat apps › Slack has the link), adds an app-level token
 // (Socket Mode) and installs it to their workspace; Taskdesk keeps a WebSocket to Slack, so nothing needs a public
 // address. Only Slack users on the person's allowlist reach the agent: a new user joins by sending the bot a one-time
 // code (TD-…) in a direct message. Channels, group DMs, other users and other bots are ignored without an answer.
@@ -15,7 +15,7 @@ import path from 'node:path';
 import { MEDIA_MAX, readMediaFor } from './routes/media.ts';
 import { addChannelApi } from './routes/channels.ts';
 import { getPerson, isMultiplayer } from './people.ts';
-import { botTaken, claimCode, dropCodes, inOrder, inbound, keyOf, linkCode, personOfKey, registerChannel, saveFile, say, store, type Channel } from './channels.ts';
+import { botTaken, claimCode, clip, dropCodes, inOrder, inbound, keyOf, linkCode, personOfKey, registerChannel, saveFile, say, store, type Channel } from './channels.ts';
 
 /** `names`: how each allowed user is called ("Ada Lovelace"), shown next to their id in Settings. */
 type Config = { allow: string[]; names?: Record<string, string>; chatId: string | null; bot: string | null; botUserId: string | null; team: string | null; teamName: string | null; appId: string | null };
@@ -70,7 +70,7 @@ const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 /** Markdown as Slack mrkdwn: *bold*, _italic_, ~strike~, code, code blocks, <url|label> links; the rest escaped. */
 export function toSlack(md: string): string {
   const blocks: string[] = [];
-  let s = md.replace(/\r/g, '').replace(/```[a-zA-Z0-9]*\n?([\s\S]*?)```/g, (_m, code: string) => `\u0000${blocks.push('```' + esc(code.replace(/\n$/, '')) + '```') - 1}\u0000`);
+  let s = md.replace(/\r/g, '').replace(/```(?:[^\s`]*[ \t]*\n)?([\s\S]*?)```/g, (_m, code: string) => `\u0000${blocks.push('```' + esc(code.replace(/\n$/, '')) + '```') - 1}\u0000`);
   s = s.replace(/`([^`\n]+)`/g, (_m, code: string) => `\u0000${blocks.push('`' + esc(code) + '`') - 1}\u0000`);
   s = esc(s)
     .replace(/^#{1,6}\s+(.+)$/gm, '\u0001$1\u0001')
@@ -384,8 +384,8 @@ export const slackChannel: Channel = {
       const body: Record<string, unknown> = { channel: chat, text: part, unfurl_links: false, unfurl_media: false };
       if (last && msg.choices?.length) {
         body.blocks = [
-          { type: 'section', text: { type: 'mrkdwn', text: part.slice(0, 3000) } },
-          { type: 'actions', elements: msg.choices.slice(0, 25).map((c, n) => ({ type: 'button', action_id: `pick_${n + 1}`, value: msg.card ? `${msg.card}:${n + 1}` : String(n + 1), text: { type: 'plain_text', text: `${n + 1}. ${c.label}`.slice(0, 75), emoji: true } })) },
+          { type: 'section', text: { type: 'mrkdwn', text: clip(part, 3000) } },
+          { type: 'actions', elements: msg.choices.slice(0, 25).map((c, n) => ({ type: 'button', action_id: `pick_${n + 1}`, value: msg.card ? `${msg.card}:${n + 1}` : String(n + 1), text: { type: 'plain_text', text: clip(`${n + 1}. ${c.label}`, 75), emoji: true } })) },
         ];
       }
       await call(sec.bot, 'chat.postMessage', body);

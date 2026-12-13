@@ -1,4 +1,4 @@
-// The Taskdesk network (mesh.ts): join codes, devices, and mesh logins as people.
+// The Taskdesk network (mesh.ts): invite links, devices, and mesh logins as people.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -241,7 +241,7 @@ test('sshHostKeys: the server\'s public host keys (type + key, no comment), noth
   }
 });
 
-test('notAPersonText: on the Taskdesk network the way in is a join code, Tailscale only as the other way', () => {
+test('notAPersonText: on the Taskdesk network the way in is an invite link, Tailscale only as the other way', () => {
   for (const api of [true, false]) {
     assert.match(notAPersonText(api, true), /Taskdesk network/);
     assert.match(notAPersonText(api, true), /^Forbidden: /);

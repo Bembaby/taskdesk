@@ -70,6 +70,16 @@ function serverArg(argv) {
   return null;
 }
 
+/**
+ * The arguments the app starts itself again with on a restart (main.cjs `restart`): the ones it was started with,
+ * but never `--server=…` or a `taskdesk://…` link. On Windows and Linux a link arrives as an argument and an invite
+ * link is used up by the join it ran once, so kept it would open again after every restart (a saved server, the mesh
+ * port retry, Update Now on Linux).
+ */
+function restartArgs(args) {
+  return (args || []).filter((a) => !String(a).startsWith('--server=') && !/^taskdesk:\/\//i.test(String(a)));
+}
+
 /** Windows: the PowerShell script that presses Ctrl+V in the app in front (dictated text into another app). */
 const PASTE_SCRIPT = "(New-Object -ComObject WScript.Shell).SendKeys('^v')";
 
@@ -78,4 +88,4 @@ function powershellArgs(script) {
   return ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')];
 }
 
-module.exports = { chromeCandidates, findChrome, chromeAppArgs, accel, keyLabel, serverArg, PASTE_SCRIPT, powershellArgs };
+module.exports = { chromeCandidates, findChrome, chromeAppArgs, accel, keyLabel, serverArg, restartArgs, PASTE_SCRIPT, powershellArgs };

@@ -15,12 +15,12 @@ test('the phone item: not applicable only with neither the phone listener nor th
   assert.equal(resolveOne('iphone', phoneState({ listener: false, mesh: true, phones: [], seen: false }), empty).state, 'todo');
 });
 
-test('the phone item on a server only on the Taskdesk network opens Settings › Places (its phone join code), not the QR code', () => {
+test('the phone item on a server only on the Taskdesk network opens Settings › Environments (its phone invite link), not the QR code', () => {
   const server = itemsFor('server');
   const phone = (l: typeof server) => l.find((i) => i.id === 'iphone')!;
   const mesh = phone(phoneItemFor(server, { listener: false, mesh: true }));
   assert.equal(mesh.manual.open, 'places');
-  assert.equal(mesh.manual.label, 'Show phone join code');
+  assert.equal(mesh.manual.label, 'Show phone invite link');
   assert.ok(mesh.manual.steps.some((s) => s.includes('Taskdesk network')));
   assert.ok(!mesh.manual.steps.some((s) => s.includes('QR code')), 'no QR code step: it needs a Tailscale address');
   // With the Tailscale listener (also next to the network) or without the network: unchanged.
@@ -172,7 +172,7 @@ test('a local install offers a server of its own (recommended, not required); a 
   assert.ok(local.optional && local.recommended);
   assert.ok(!('server' in local));
   // The walkthrough: the setup token and docs/deploy.md, what moves over, the join.
-  for (const w of ['Make a setup token', 'docs/deploy.md', 'Hetzner', 'Hostinger', 'private sessions', 'Join', 'No, keep this computer']) assert.ok(local.agent.how.includes(w), w);
+  for (const w of ['Make a setup token', 'docs/deploy.md', 'Hetzner', 'Hostinger', 'private sessions', 'Connect to <host>?', 'No, keep this computer']) assert.ok(local.agent.how.includes(w), w);
   const server = itemsFor('server').find((i) => i.id === 'place')!;
   assert.equal(server.title, 'Where agents run');
   assert.ok(server.optional && !server.recommended);
@@ -217,7 +217,11 @@ test('setup session: own server first on a computer, GitHub only for software de
   const { setupAgentPrompt } = await import('./setupPrompt.ts');
   const p = setupAgentPrompt({ platform: 'mac', items: everyday.ask, later: everyday.later, name: 'Alice' });
   // The done card names the later items from the live checklist only, never from a list fixed at the start.
-  assert.match(p, /Set up the rest later" step\. For it, call `GET \/api\/setup-items` right before report_done/);
+  assert.match(p, /For it, call `GET \/api\/setup-items` right before report_done/);
+  // Its click starts the rest at once, so the button never says "later" (it did, and a click started the very items
+  // the person had just put off).
+  assert.match(p, /then one "Set up the rest" step\. A click on it starts those items at once/);
+  assert.doesNotMatch(p, /Set up the rest later/);
   assert.match(p, /like GitHub and Notifications/);
   assert.match(p, /Never name an item from this message or from memory/);
   assert.match(p, /started on this computer only/);
@@ -230,7 +234,7 @@ test('computer use on a server: about the person\'s computer, back on the list a
   assert.match(cua.agent.how, /run_on_mac/);
   assert.equal(itemsFor('mac').find((i) => i.id === 'cua')!.title, 'Computer use (Cua Driver)');
   assert.deepEqual(serverCuaState({ allowed: false, computer: true, cua: true }), { ok: false, detail: 'Waiting for your yes to computer use' });
-  assert.deepEqual(serverCuaState({ allowed: true, computer: false, cua: false }), { ok: false, detail: 'Needs your computer: join this server with the desktop app' });
+  assert.deepEqual(serverCuaState({ allowed: true, computer: false, cua: false }), { ok: false, detail: 'Needs your computer: connect it to this server with the desktop app' });
   assert.deepEqual(serverCuaState({ allowed: true, computer: true, cua: false }), { ok: false, detail: 'Install and allow it on your computer' });
   assert.deepEqual(serverCuaState({ allowed: true, computer: true, cua: true }), { ok: true, detail: 'Ready on your computer' });
   // A yes with Cua Driver not installed yet: an open item the setup agent offers, not gone.
@@ -286,4 +290,21 @@ test('itemsFor: keep awake only on macOS itself, not on the Linux desktop app\'s
   assert.ok(itemsFor('mac', undefined, 'darwin').some((i) => i.id === 'awake'));
   assert.ok(!itemsFor('mac', undefined, 'linux').some((i) => i.id === 'awake'));
   assert.ok(itemsFor('mac', undefined, 'linux').some((i) => i.id === 'chrome'));
+});
+
+test('phone: only what a computer must do is marked companion; the rest works from the phone (TAS-291)', () => {
+  const companion = SETUP_ITEMS.filter((i) => i.phone).map((i) => i.id).sort();
+  assert.deepEqual(companion, ['awake', 'chrome', 'cua', 'desktop', 'import', 'mac']);
+  for (const id of ['model', 'github', 'security', 'logins', 'iphone', 'folders', 'connectors', 'mail', 'whatsapp', 'notify'] as const) {
+    assert.equal(SETUP_ITEMS.find((i) => i.id === id)?.phone, undefined, id);
+  }
+  // The server's list keeps the reason (itemsFor only swaps in the `server` words).
+  assert.ok(itemsFor('server').find((i) => i.id === 'import')?.phone);
+
+});
+
+test('the setup agent writes in the app language until the person writes', async () => {
+  const { setupAgentPrompt } = await import('./setupPrompt.ts');
+  assert.match(setupAgentPrompt({ platform: 'server', items: SETUP_ITEMS, name: 'Jan Example', language: 'de' }), /write in German, the language of Jan's Taskdesk app/);
+  assert.match(setupAgentPrompt({ platform: 'server', items: SETUP_ITEMS, name: 'Jan Example' }), /write in English, the language of Jan's Taskdesk app/);
 });

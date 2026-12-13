@@ -11,7 +11,7 @@ export function plainText(out: string): string {
   return out.replace(ANSI, '').replace(/\r\n?/g, '\n');
 }
 
-const URL_RE = /https?:\/\/[^\s"'<>`\]\)]+/g;
+const URL_RE = /https?:\/\/(?:\[[0-9a-f:.]+\]|[^\s"'<>`\]\)])[^\s"'<>`\]\)]*/gi;
 
 /** Every web link in the text, in order, without a trailing period or comma. */
 export function linksIn(text: string): string[] {
@@ -26,10 +26,20 @@ const withoutCommands = (text: string) => text.split('\n').filter((l) => !/^\$ /
 /** A script to download (install.sh and the like) is never a sign-in page. */
 const isScript = (u: string) => /\.(sh|ps1|py|rb)(?:[?#]|$)/i.test(u);
 
+/** A loopback callback is not a sign-in page. URL normalizes host case and IPv6 address spelling. */
+function isSignInLink(link: string): boolean {
+  try {
+    const { hostname } = new URL(link);
+    return hostname !== 'localhost' && hostname !== 'localhost.' && hostname !== '[::1]' && !/^127(?:\.\d{1,3}){3}$/.test(hostname);
+  } catch {
+    return false;
+  }
+}
+
 /** The last sign-in link in the output (the newest one counts), and the one-time code shown after the word "code". */
 export function signInFrom(out: string, accept: (url: string) => boolean = () => true): SignIn | null {
   const text = withoutCommands(plainText(out));
-  const urls = linksIn(text).filter((u) => !/^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(u) && !isScript(u) && accept(u));
+  const urls = linksIn(text).filter((u) => isSignInLink(u) && !isScript(u) && accept(u));
   if (!urls.length) return null;
   const url = urls[urls.length - 1];
   // "Enter this one-time code (expires in 15 minutes)\n   ABCD-12345", or GitHub's "one-time code: 1A2B-3C4D" before its

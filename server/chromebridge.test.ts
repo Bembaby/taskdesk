@@ -419,6 +419,39 @@ test('v2 over the relay: the token never goes on the wire; only a proof for the 
   cb._resetChromeBridges();
 });
 
+test('v2 handshake tolerates malformed WebSocket frames without crashing', async () => {
+  cb._resetChromeBridges();
+  cb.getOrCreateBridgeToken('vera');
+  const srv = http.createServer((_req, res) => res.writeHead(404).end());
+  srv.on('upgrade', (req, sock, head) => cb.handleChromeBridgeUpgrade(req, sock, head, { person: 'vera', actor: { kind: 'person', person: 'vera' } } as never));
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+  const port = (srv.address() as import('node:net').AddressInfo).port;
+  const net = await import('node:net');
+  const crypto = await import('node:crypto');
+  const wsKey = crypto.randomBytes(16).toString('base64');
+  await new Promise<void>((resolve, reject) => {
+    const raw = net.connect(port, '127.0.0.1', () => {
+      raw.write(
+        `GET /chromebridge?v=2 HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n` +
+        `Sec-WebSocket-Key: ${wsKey}\r\nSec-WebSocket-Version: 13\r\n` +
+        `Origin: chrome-extension://abcdefghijklmnopabcdefghijklmnop\r\nx-taskdesk-chrome-relay-port: 41000\r\n\r\n`,
+      );
+    });
+    let upgraded = false;
+    raw.on('data', (chunk) => {
+      if (!upgraded && chunk.toString().includes('101 Switching Protocols')) {
+        upgraded = true;
+        // Send a masked frame with RSV1=1 (protocol error) during the pre-auth window.
+        raw.write(Buffer.from([0xc1, 0x80, 0x00, 0x00, 0x00, 0x00]));
+      }
+    });
+    raw.on('close', () => resolve());
+    raw.on('error', reject);
+  });
+  await new Promise<void>((r) => srv.close(() => r()));
+  cb._resetChromeBridges();
+});
+
 test('a pair code made for the relay counts only through that relay\'s port', () => {
   cb._resetPairCodes();
   const offer = cb.pairOffer('wim', 'ws://127.0.0.1:41000/chromebridge/v2');

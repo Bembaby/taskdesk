@@ -7,12 +7,16 @@ import { createElement, useEffect, useMemo, useRef, useState } from "react";
 import { api, type Link } from "./api.ts";
 import { I } from "./icons.tsx";
 import { Button, Dot, Empty, IconButton, Select, Kbd } from "./ui.tsx";
+import { Omnibox } from "./Omnibox.tsx";
+import { matches, recordVisit, type HistEntry } from "./omnibox.ts";
 import { Button as UiButton } from "./components/ui/button.tsx";
 import { Textarea } from "./components/ui/textarea.tsx";
 import { linkTarget } from "./mode.ts";
 import { openLink, PREVIEW_OK, previewNavKey } from "./links.ts";
 import { previewUrlHere } from "./netlinks.ts";
-import { FrameHost, framePlace, frameShot, frameSrc, isFilePreview } from "./framehost.ts";
+import { canCapture, FrameHost, framePlace, frameShot, frameSrc, frameViewShot, isFilePreview, shownAddress } from "./framehost.ts";
+import { attachShot, flashNote, shotName } from "./shot.ts";
+import { AreaSelect, type Rect } from "./AreaSelect.tsx";
 import { pickScript, type Picked } from "./picker.ts";
 import { isTyping } from "./typing.ts";
 import { t, useT, useTN } from "./i18n.ts";
@@ -23,11 +27,16 @@ import { devFixAsk, devServerFor, logTail, type DevServer } from "./devservers.t
 export const PICKED_EVENT = "taskdesk:picked";
 /** P, ⌘K "Pick an element in the preview": the shown preview starts or stops picking. */
 export const ELEMENT_PICK = "taskdesk:element-pick";
+/** ⇧⌘S, ⌘K "Screenshot of the preview": the shown preview takes a screenshot. */
+export const PREVIEW_SHOT = "taskdesk:preview-shot";
 /** ⌥⇧R, ⌘K "Restart the preview's dev server": the shown preview restarts the dev server its page belongs to. */
 export const DEV_RESTART = "taskdesk:dev-restart";
 /** The key of DEV_RESTART: ⌥⇧R (by key code: ⌥ changes the letter on a Mac). */
 export const isDevRestartKey = (e: { altKey: boolean; shiftKey: boolean; metaKey: boolean; ctrlKey: boolean; code: string }) => e.altKey && e.shiftKey && !e.metaKey && !e.ctrlKey && e.code === "KeyR";
 export type PickedDetail = { taskId: string; pick: Picked; file: File | null; note?: string };
+/** A comment typed after the pick was already in the reply box: `{ taskId, pick, note }` (the same `pick` object). */
+export const PICK_NOTE_EVENT = "taskdesk:pick-note";
+export type PickNoteDetail = { taskId: string; pick: Picked; note: string };
 
 export const inElectron = navigator.userAgent.includes("Electron");
 
@@ -186,6 +195,7 @@ export const PREVIEW_FULL = "taskdesk:preview-full";
 type WebviewEl = HTMLElement & {
   reload: () => void;
   getURL: () => string;
+  getTitle: () => string;
   canGoBack: () => boolean;
   goBack: () => void;
   canGoForward: () => boolean;
@@ -219,7 +229,7 @@ async function shotOf(wv: WebviewEl, p: Picked, n: number): Promise<File | null>
 
 
 /** `onFail`: whether the page failed to load (App forgets such a preview on close, so no chip points to a dead page). */
-export function ArtifactPane({ preview: given, onClose, hidden, onFail, taskId }: { preview: Preview; onClose: () => void; hidden?: boolean; onFail?: (failed: boolean) => void; taskId: string }) {
+export function ArtifactPane({ preview: given, onClose, hidden, onFail, taskId, onList }: { preview: Preview; onClose: () => void; hidden?: boolean; onFail?: (failed: boolean) => void; taskId: string; /** Shows the task's list of pages and dev servers (PreviewList.tsx). */ onList?: () => void }) {
   // A share link (taskdesk://netshare/<id>, web/netlinks.ts) shows at this client's own address for it.
   const preview = useMemo(() => ({ ...given, url: previewUrlHere(given.url, location.origin) }), [given]);
   const tr = useT();
@@ -232,6 +242,9 @@ export function ArtifactPane({ preview: given, onClose, hidden, onFail, taskId }
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const [frameUrl, setFrameUrl] = useState("");
   const [frameKey, setFrameKey] = useState(0);
+  // The frame's own history (a sandboxed frame's history is not readable from here): the pages it showed, and where
+  // Back and Forward stand in it. `jump` is the page a Back or Forward is loading, so its arrival is no new step.
+  const hist = useRef<{ list: string[]; at: number; jump: string | null }>({ list: [], at: -1, jump: null });
   const host = useRef<FrameHost | null>(null);
   // The page has Taskdesk's script (an HTML page; not a PDF or an image): only then can it pick.
   const [talks, setTalks] = useState(false);
@@ -241,6 +254,8 @@ export function ArtifactPane({ preview: given, onClose, hidden, onFail, taskId }
   const [done, setDone] = useState("");
   // Where the page is: Back, Forward and Start page (the page the agent opened) are on only when they lead somewhere.
   const [nav, setNav] = useState({ back: false, forward: false, away: false });
+  // The address bar (like a browser's): the page's address, or what the person types until ↵ or Esc.
+  const [here, setHere] = useState("");
   // The page did not load (its server is down, a wrong port): say so instead of a blank pane.
   const [failed, setFailed] = useState("");
   // Electron throws when reload() runs before the webview emitted dom-ready. Each new webview (a new address) starts
@@ -273,8 +288,9 @@ export function ArtifactPane({ preview: given, onClose, hidden, onFail, taskId }
   const [picking, setPicking] = useState(false);
   const run = useRef(0);
   const picked = useRef(0);
-  // After each pick: the comment field right at it (like a comment on a design). ↵ adds the pick with the comment to the
-  // reply box (the comment may stay empty), esc drops this pick. Picking goes on until Done, P or esc in the page.
+  // After each pick (already in the reply box): the comment field right at it (like a comment on a design). ↵ puts the
+  // comment next to the element in the reply box, esc or an empty ↵ leaves it without one. Picking goes on until Done,
+  // P or esc in the page.
   const [ask, setAsk] = useState<{ pick: Picked; done: (note: string | null) => void } | null>(null);
   const askRef = useRef(ask);
   askRef.current = ask;
@@ -300,12 +316,12 @@ export function ArtifactPane({ preview: given, onClose, hidden, onFail, taskId }
         const got = (await wv.executeJavaScript(pickScript(), true)) as Picked | null;
         if (run.current !== mine || !got) break;
         const file = await shotOf(wv, got, picked.current + 1);
+        // Into the reply box at once; the comment field after it is optional (its text goes next to the element).
+        picked.current++;
+        window.dispatchEvent(new CustomEvent<PickedDetail>(PICKED_EVENT, { detail: { taskId, pick: got, file } }));
         const note = await askNote(got);
         if (run.current !== mine) break;
-        if (note !== null) {
-          picked.current++;
-          window.dispatchEvent(new CustomEvent<PickedDetail>(PICKED_EVENT, { detail: { taskId, pick: got, file, note } }));
-        }
+        if (note) window.dispatchEvent(new CustomEvent<PickNoteDetail>(PICK_NOTE_EVENT, { detail: { taskId, pick: got, note } }));
         // The keys go back to the page (↑ ↓, Enter, Esc) for the next pick.
         setTimeout(() => run.current === mine && wv.focus(), 60);
       }
@@ -332,12 +348,12 @@ export function ArtifactPane({ preview: given, onClose, hidden, onFail, taskId }
         if (run.current !== mine || !got) break;
         // The picture first: frameShot takes it from the window, the comment field must not be in it.
         const file = await frameShot(f, got, picked.current + 1);
+        // Into the reply box at once; the comment field after it is optional (its text goes next to the element).
+        picked.current++;
+        window.dispatchEvent(new CustomEvent<PickedDetail>(PICKED_EVENT, { detail: { taskId, pick: got, file } }));
         const note = await askNote(got);
         if (run.current !== mine) break;
-        if (note !== null) {
-          picked.current++;
-          window.dispatchEvent(new CustomEvent<PickedDetail>(PICKED_EVENT, { detail: { taskId, pick: got, file, note } }));
-        }
+        if (note) window.dispatchEvent(new CustomEvent<PickNoteDetail>(PICK_NOTE_EVENT, { detail: { taskId, pick: got, note } }));
         setTimeout(() => run.current === mine && h.focus(), 60);
       }
     } finally {
@@ -357,7 +373,15 @@ export function ArtifactPane({ preview: given, onClose, hidden, onFail, taskId }
         const u = framePlace(preview.url, said);
         if (!u) return;
         setTalks(true);
+        rememberPreview(u, t);
         if (t) setTitle(t.slice(0, 200));
+        const hs = hist.current;
+        const page = u.split("#")[0];
+        if (hs.jump === page) hs.jump = null;
+        else if (hs.list[hs.at] !== page) {
+          hs.list = [...hs.list.slice(0, hs.at + 1), page];
+          hs.at = hs.list.length - 1;
+        }
         setFrameUrl((old) => {
           if (old && old.split("#")[0] !== u.split("#")[0] && run.current) {
             run.current = 0;
@@ -376,12 +400,60 @@ export function ArtifactPane({ preview: given, onClose, hidden, onFail, taskId }
   }, [framed, preview.url]);
   useEffect(() => {
     if (!framed) return;
-    setNav({ back: false, forward: false, away: !!frameUrl && frameUrl.split("#")[0] !== new URL(frameSrc(preview.url), location.href).href.split("#")[0] });
+    const hs = hist.current;
+    setNav({ back: hs.at > 0, forward: hs.at < hs.list.length - 1, away: !!frameUrl && frameUrl.split("#")[0] !== new URL(frameSrc(preview.url), location.href).href.split("#")[0] });
   }, [framed, frameUrl, preview.url]);
 
+  // The screenshot button (⇧⌘S): the person drags over an area (a click takes the whole view); its picture goes
+  // straight into the reply box, and a short note at the bottom says so.
+  const [marking, setMarking] = useState(false);
+  const [flashKey, setFlashKey] = useState(0);
+  const [shooting, setShooting] = useState(false);
+  const takeShot = async (area: Rect) => {
+    setMarking(false);
+    if (shooting) return;
+    setShooting(true);
+    try {
+      // The layer is gone before the picture: let the window paint once more.
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const name = shotName(new Date());
+      let file: File | null = null;
+      if (framed) {
+        if (frameRef.current) file = await frameViewShot(frameRef.current, name, area);
+      } else if (ref.current) {
+        const v = (ref.current as unknown as HTMLElement).getBoundingClientRect();
+        const rect = { x: Math.round(area.x - v.left), y: Math.round(area.y - v.top), width: Math.round(area.width), height: Math.round(area.height) };
+        const img = await ref.current.capturePage(rect);
+        if (!img.isEmpty()) file = new File([await (await fetch(img.toDataURL())).blob()], name, { type: "image/png" });
+      }
+      if (file) {
+        setFlashKey((k) => k + 1);
+        attachShot(taskId, file, flashNote, t);
+      } else flashNote(t("No screenshot: this page cannot be captured here."));
+    } catch {
+      flashNote(t("No screenshot: this page cannot be captured here."));
+    } finally {
+      setShooting(false);
+    }
+  };
+  const startShot = () => {
+    if (!ready || shooting) return;
+    if (run.current) pickRef.current.stopPick();
+    setMarking((m) => !m);
+  };
+  const canShot = framed ? canCapture() : !!desktop;
+  const shotRef = useRef(startShot);
+  shotRef.current = startShot;
+  useEffect(() => {
+    if (hidden) return;
+    const on = () => shotRef.current();
+    window.addEventListener(PREVIEW_SHOT, on);
+    return () => window.removeEventListener(PREVIEW_SHOT, on);
+  }, [hidden]);
+  useEffect(() => setMarking(false), [preview.url, hidden]);
   const pickRef = useRef({ startPick, stopPick });
   pickRef.current = { startPick, stopPick };
-  const togglePick = () => (run.current ? pickRef.current.stopPick() : void pickRef.current.startPick());
+  const togglePick = () => (setMarking(false), run.current ? pickRef.current.stopPick() : void pickRef.current.startPick());
   // P (App) toggles it on the shown preview; Esc in Taskdesk's own page stops it too (in the page the picker has its own).
   useEffect(() => {
     if (hidden || !shown) return;
@@ -423,6 +495,7 @@ export function ArtifactPane({ preview: given, onClose, hidden, onFail, taskId }
     pending.current = false;
     if (framed) {
       setFrameUrl("");
+      hist.current = { list: [], at: -1, jump: null };
       return;
     }
     const wv = ref.current;
@@ -456,6 +529,10 @@ export function ArtifactPane({ preview: given, onClose, hidden, onFail, taskId }
       try {
         const url = wv.getURL();
         setNav({ back: wv.canGoBack(), forward: wv.canGoForward(), away: !!url && url !== preview.url });
+        if (url) {
+          setHere(url);
+          rememberPreview(url, wv.getTitle());
+        }
       } catch {
         // not attached yet
       }
@@ -498,7 +575,14 @@ export function ArtifactPane({ preview: given, onClose, hidden, onFail, taskId }
 
   const go = (to: "back" | "forward" | "start") => {
     if (framed) {
-      if (to === "start") setFrameKey((k) => k + 1);
+      if (to === "start") return setFrameKey((k) => k + 1);
+      const hs = hist.current;
+      const at = hs.at + (to === "back" ? -1 : 1);
+      const f = frameRef.current;
+      if (!f || at < 0 || at >= hs.list.length) return;
+      hs.at = at;
+      hs.jump = hs.list[at];
+      f.src = hs.list[at];
       return;
     }
     const wv = ref.current;
@@ -590,33 +674,8 @@ export function ArtifactPane({ preview: given, onClose, hidden, onFail, taskId }
       window.removeEventListener(DEV_RESTART, onEv);
     };
   }, [hidden, dev]);
-  // Full screen (the expand button, ⇧V): the pane covers the whole window; Esc or the button again ends it.
-  const [full, setFull] = useState(false);
-  useEffect(() => {
-    if (hidden) setFull(false);
-  }, [hidden, preview.url]);
-  useEffect(() => {
-    if (hidden) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (isTyping(e)) return;
-      if (e.key === "V" && e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        setFull((f) => !f);
-      } else if (e.key === "Escape" && full && !document.querySelector("dialog[open], .modal, .palette")) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        setFull(false);
-      }
-    };
-    const onToggle = () => setFull((f) => !f);
-    window.addEventListener("keydown", onKey, true);
-    window.addEventListener(PREVIEW_FULL, onToggle);
-    return () => {
-      window.removeEventListener("keydown", onKey, true);
-      window.removeEventListener(PREVIEW_FULL, onToggle);
-    };
-  }, [hidden, full]);
+  // Full screen is the side panel's (RightPanel.tsx, ⇧V): its tabs stay on screen.
+  const full = false;
   useEffect(() => {
     if (hidden || !shown) return;
     const onKey = (e: KeyboardEvent) => {
@@ -630,6 +689,31 @@ export function ArtifactPane({ preview: given, onClose, hidden, onFail, taskId }
     return () => window.removeEventListener("keydown", onKey);
   }, [hidden, shown]);
 
+  /** ↵ in the address bar: a task's file page opens in the pane (a path is read in the preview's folder); a web page
+   *  opens in the desktop app's webview, else in the person's browser (a sandboxed frame cannot show other sites). */
+  const openAddress = (text: string) => {
+    const want = text.trim();
+    if (!want) return;
+    if (framed) {
+      const start = new URL(frameSrc(preview.url), location.href);
+      const scope = /^\/preview\/[\w-]+\//.exec(start.pathname)?.[0] ?? "/";
+      const inside = /^[a-z]+:\/\//i.test(want) ? want : new URL(want.replace(/^\/+/, ""), new URL(scope, start)).href;
+      const u = framePlace(preview.url, inside);
+      if (u && frameRef.current) {
+        frameRef.current.src = u;
+        return;
+      }
+      if (/^https?:\/\//i.test(want)) window.open(want, "_blank");
+      return;
+    }
+    const url = /^[a-z]+:\/\//i.test(want) ? want : /^(localhost|127\.|\[::1\])/.test(want) ? `http://${want}` : `https://${want}`;
+    if (!/^https?:\/\//i.test(url)) return;
+    try {
+      void ref.current?.loadURL(url).catch(() => {});
+    } catch {
+      // not attached yet
+    }
+  };
   const current = () => {
     if (framed) return frameUrl || new URL(frameSrc(preview.url), location.href).href;
     try {
@@ -642,12 +726,35 @@ export function ArtifactPane({ preview: given, onClose, hidden, onFail, taskId }
   return (
     <aside className={`preview${full ? " full" : ""}`} hidden={hidden}>
       <div className="preview-head">
-        <span className="artifact-icon sm">
-          <I.artifact />
-        </span>
-        <span className="preview-title" title={preview.url}>
-          {title}
-        </span>
+        {onList ? (
+          <IconButton size="sm" onClick={onList} tip={tr("All pages and dev servers of this task")} label={tr("All pages and dev servers of this task")}>
+            <I.listView />
+          </IconButton>
+        ) : (
+          <span className="artifact-icon sm">
+            <I.artifact />
+          </span>
+        )}
+        {shown ? (
+          <Omnibox
+            className="preview-address"
+            value={framed ? frameUrl || new URL(frameSrc(preview.url), location.href).href : here || preview.url}
+            show={(u) => shownAddress(u, preview.url)}
+            title={title}
+            placeholder={tr("Type an address")}
+            history={(q) => {
+              // A task's files: only pages under this preview's folder; else only pages that are no task's files.
+              const scope = framed ? new URL(/^\/preview\/[\w-]+\//.exec(new URL(frameSrc(preview.url), location.href).pathname)?.[0] ?? "/", location.href).href : null;
+              return matches(previewHistory().filter((e) => (scope ? e.url.startsWith(scope) : !isFilePreview(e.url))), q, Date.now());
+            }}
+            onGo={(text) => openAddress(text)}
+            onForget={forgetPreview}
+          />
+        ) : (
+          <span className="preview-title" title={preview.url}>
+            {title}
+          </span>
+        )}
         {loading && <span className="art-loading td-shimmer" role="status" aria-label={tr("Loading")} />}
         <IconButton disabled={!nav.back} onClick={() => go("back")} tip={tr("Back · ⌘[ or ⌘←")} label={tr("Back")}>
           <I.back />
@@ -674,10 +781,22 @@ export function ArtifactPane({ preview: given, onClose, hidden, onFail, taskId }
             className={picking ? "on" : undefined}
             disabled={!ready || (framed && !talks)}
             onClick={togglePick}
-            tip={picking ? tr("Stop picking · esc") : tr("Pick an element for your reply · P")}
-            label={picking ? tr("Stop picking") : tr("Pick an element for your reply")}
+            tip={picking ? tr("Stop picking · esc") : tr("Pick an element · P")}
+            label={picking ? tr("Stop picking") : tr("Pick an element")}
           >
             <I.pick />
+          </IconButton>
+        )}
+        {shown && canShot && (
+          <IconButton
+            on={marking}
+            className={marking ? "on" : undefined}
+            disabled={!ready || shooting}
+            onClick={startShot}
+            tip={marking ? tr("Cancel the screenshot · esc") : tr("Screenshot of an area, into the chat · ⇧⌘S")}
+            label={tr("Screenshot")}
+          >
+            <I.camera />
           </IconButton>
         )}
         {dev && (
@@ -699,18 +818,6 @@ export function ArtifactPane({ preview: given, onClose, hidden, onFail, taskId }
           tip={tr("Open in your browser")} label={tr("Open in your browser")}
         >
           <I.external />
-        </IconButton>
-        <IconButton
-          on={full}
-          className={full ? "on" : undefined}
-          onClick={() => setFull((f) => !f)}
-          tip={full ? tr("Back next to the chat · ⇧V or Esc") : tr("Full screen · ⇧V")}
-          label={full ? tr("Exit full screen") : tr("Full screen")}
-        >
-          {full ? <I.shrink /> : <I.expand />}
-        </IconButton>
-        <IconButton onClick={onClose} tip={tr("Close preview · V")} label={tr("Close preview")}>
-          <I.close />
         </IconButton>
       </div>
       {picking && (
@@ -844,6 +951,8 @@ export function ArtifactPane({ preview: given, onClose, hidden, onFail, taskId }
         allowpopups: "true",
         className: dead ? "preview-view is-dead" : "preview-view",
       })}
+      {flashKey > 0 && <div key={flashKey} className="shot-flash" onAnimationEnd={() => setFlashKey(0)} />}
+      {marking && <AreaSelect target={(framed ? frameRef.current : ref.current) as HTMLElement | null} onDone={(r) => void takeShot(r)} onCancel={() => setMarking(false)} />}
     </aside>
   );
 }
@@ -882,7 +991,7 @@ function PickComment({ pick, view, onDone }: { pick: Picked; view: HTMLElement |
           ref={input}
           rows={1}
           value={text}
-          placeholder={tr("Comment on {what} (optional)", { what })}
+          placeholder={tr("In the chat. Comment on {what} (optional)", { what })}
           aria-label={tr("Comment for the agent")}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
@@ -896,10 +1005,41 @@ function PickComment({ pick, view, onDone }: { pick: Picked; view: HTMLElement |
             }
           }}
         />
-        <IconButton size="sm" className="pick-comment-send" onClick={send} tip={tr("Add to your reply · ↵")} label={tr("Add to your reply")}>
+        <IconButton size="sm" className="pick-comment-send" onClick={send} tip={tr("Add the comment · ↵")} label={tr("Add the comment")}>
           <I.arrowUp />
         </IconButton>
       </div>
     </div>
   );
+}
+
+/** The preview's address bar history, on this device (pages the preview showed, newest first). */
+const PREVIEW_HISTORY = "previewHistory";
+function previewHistory(): HistEntry[] {
+  try {
+    const list = JSON.parse(localStorage.getItem(PREVIEW_HISTORY) ?? "[]");
+    return Array.isArray(list) ? (list as HistEntry[]) : [];
+  } catch {
+    return [];
+  }
+}
+function savePreviewHistory(list: HistEntry[]) {
+  try {
+    localStorage.setItem(PREVIEW_HISTORY, JSON.stringify(list.slice(0, 500)));
+  } catch {
+    // storage full or off: no history
+  }
+}
+function rememberPreview(url: string, title: string) {
+  const list = previewHistory();
+  // The same page again within a minute (a reload, a title change) is one visit.
+  const old = list.find((e) => e.url === url.split("#")[0]);
+  if (old && Date.now() - old.last < 60_000) {
+    if (title && old.title !== title) savePreviewHistory(list.map((e) => (e === old ? { ...e, title } : e)));
+    return;
+  }
+  savePreviewHistory(recordVisit(list, url, title, Date.now()));
+}
+function forgetPreview(url: string) {
+  savePreviewHistory(previewHistory().filter((e) => e.url !== url));
 }

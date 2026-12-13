@@ -6,7 +6,7 @@ import UIKit
 /// a website login, a card payment, a change in 1Password, an SMS code, your Mac) pops up over whatever is on screen,
 /// one at a time, with what it is, who asks and why, and two big buttons: Approve with Face ID and Deny. It opens
 /// from the request's push, when the app comes to the front, and while the app is open. "Later" hides that request
-/// here; it stays on Settings › Protected / Your Mac until it is decided or runs out. The decisions run the same code
+/// here; it stays on Settings › Passwords and keys / Your computer until it is decided or runs out. The decisions run the same code
 /// as those pages (ApproveActions.swift).
 @MainActor
 final class ApprovalCenter: ObservableObject {
@@ -47,6 +47,17 @@ final class ApprovalCenter: ObservableObject {
 
     func stop() {
         poll = nil
+    }
+
+    /// Another server became current (Store.connect), or the last one went: nothing of the old server's requests stays.
+    func reset() {
+        vaultEtag = nil
+        loadedAt = nil
+        if vault != nil { vault = nil }
+        if !items.isEmpty { items = [] }
+        if !later.isEmpty { later = [] }
+        if result != nil { result = nil }
+        update()
     }
 
     /// Reads the open requests from Taskdesk and shows or hides the popup. `force`: a push or a tap asked for it, so a
@@ -193,6 +204,9 @@ extension ApprovalCenter {
         switch kind {
         case "card":
             let g: LoginGrantItem = decode(#"{"id":"d1","taskTitle":"Book the train to Munich","reason":"Pay the ICE ticket Berlin to Munich on 12 Dec, seat 42","sites":["bahn.de"],"items":[{"vault":"private","id":"x","title":"Visa •••• 4242","host":"bahn.de"}],"vaults":["private"],"vaultNames":{"private":"Private"},"minutes":10,"state":"pending","fills":[],"kind":"card","amount":"€89.90","submit":false}"#)
+            return [.login(g, logins)]
+        case "store-card": // the App Store screenshots (SHOTS_ONLY=store): the same payment as Android's demo
+            let g: LoginGrantItem = decode(#"{"id":"d6","taskTitle":"Renew the domain","reason":"Renew the company domain for one year","sites":["registrar.example"],"items":[{"vault":"private","id":"x","title":"Company Visa •••• 4242","host":"registrar.example"}],"vaults":["private"],"vaultNames":{"private":"Private"},"minutes":10,"state":"pending","fills":[],"kind":"card","amount":"$12.00","submit":true}"#)
             return [.login(g, logins)]
         case "mac":
             let g: MacGrantItem = decode(#"{"id":"d2","taskId":"t","taskTitle":"Build the iOS app","mac":"m","scopes":["shell"],"minutes":120,"reason":"xcodebuild -scheme Taskdesk test","state":"pending"}"#)
@@ -499,6 +513,7 @@ struct ApprovalPrompt: View {
         }
         // Face ID cancelled: the request stays, nothing happened.
         guard let note else { return }
+        Haptics.decided(ok: note.ok)
         center.finished(a.id, note, failed: note.ok ? nil : a)
     }
 

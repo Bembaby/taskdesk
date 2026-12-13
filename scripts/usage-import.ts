@@ -36,11 +36,11 @@ for (const f of fs.readdirSync(USAGE).filter((f) => /^\d{4}-\d\d-\d\d\.jsonl$/.t
   }
 
 // ---- tasks, sessions, scheduled-run windows ----
-type Task = { id: string; owner?: string; title: string; sessionId?: string; freshRun?: { sessionId?: string }; freshCards?: { sessionId?: string }; workflow?: { jobs?: { prompt?: string }[] } };
+type Task = { id: string; owner?: string; title: string; sessionId?: string; freshRun?: { sessionId?: string }; freshCards?: { sessionId?: string }[] | null; workflow?: { jobs?: { prompt?: string }[] } };
 const tasks = JSON.parse(fs.readFileSync(path.join(DATA, 'tasks.json'), 'utf8')) as Task[];
 const byId = new Map(tasks.map((t) => [t.id, t]));
 const sess2task = new Map<string, string>();
-for (const t of tasks) for (const s of [t.sessionId, t.freshRun?.sessionId, t.freshCards?.sessionId]) if (s) sess2task.set(s, t.id);
+for (const t of tasks) for (const s of [t.sessionId, t.freshRun?.sessionId, ...(t.freshCards ?? []).map((c) => c.sessionId)]) if (s) sess2task.set(s, t.id);
 const FRESH = '[Taskdesk: a scheduled run';
 const NOTICE = /^(The Taskdesk service restarted|Taskdesk can go on|The Claude account was switched|\[A note from|\[Reminder)/;
 /** Per task: [start, end) of scheduled runs in the task's own session. */

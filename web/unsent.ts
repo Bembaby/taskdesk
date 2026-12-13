@@ -55,14 +55,22 @@ export function isLost(e: unknown): boolean {
 
 /**
  * The local messages that still show, given the service's events of the task. `synced`: when the last full load of
- * the chat finished (null: none since). An echoed message goes (any state: a send that failed on the way back reached
- * the service); a `sent` one goes after a full load that came later than its OK, or after SENT_KEEP_MS while online.
+ * the chat finished (null: none since). Each service echo settles at most one local send, in send order. An echoed
+ * message goes in any state; a `sent` one also goes after a full load that came later than its OK, or after
+ * SENT_KEEP_MS while online.
  */
 export function settle(msgs: PendingMsg[], evs: ChatEvent[], now: number, synced: number | null, online: boolean): PendingMsg[] {
-  return msgs.filter((m) => {
-    if (evs.some((e) => isEcho(e, m))) return false;
+  const consumed = new Set<string>();
+  const remaining = msgs.filter((m) => {
+    const echo = evs.find((e) => !consumed.has(e.id) && isEcho(e, m));
+    if (echo) {
+      consumed.add(echo.id);
+      return false;
+    }
     if (m.state !== "sent") return true;
     if (synced !== null && synced - m.at >= SYNC_GRACE_MS) return false;
     return !(online && now - m.at > SENT_KEEP_MS);
   });
+  // Once the matched bubble is gone, a reconnect may still show its echo to the remaining sends.
+  return consumed.size ? remaining.map((m) => ({ ...m, seen: new Set([...m.seen, ...consumed]) })) : remaining;
 }

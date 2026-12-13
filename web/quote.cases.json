@@ -106,6 +106,16 @@
       "name": "files only: nothing to quote",
       "text": "Attached files (open them with the Read tool):\n- /data/uploads/a.png (image #1)",
       "excerpt": ""
+    },
+    {
+      "name": "picked elements are not quoted",
+      "text": "Bigger please\n\nElements picked in the preview (each one's screenshot is the image named):\n- [image #1]: <a class=\"btn primary\"> \"Open B live\"\n  page: https://example.com/p\n  selector: section > a.btn\n\nAttached files (open them with the Read tool):\n- /data/uploads/a.png (image #1)",
+      "excerpt": "Bigger please"
+    },
+    {
+      "name": "picked elements, no files",
+      "text": "Make this green\n\nElements picked in the preview (each one's screenshot is the image named):\n- [image #1]: <button> \"Close\"\n  selector: button",
+      "excerpt": "Make this green"
     }
   ]
 }

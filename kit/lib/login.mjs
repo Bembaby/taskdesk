@@ -7,7 +7,7 @@ import path from 'node:path'
 import { loadConnectors, pinMs365Client } from './connectors.mjs'
 import { ms365Pin } from './msclient.mjs'
 import { recordSignin, tokenFile } from './signin.mjs'
-import { BIN, HOME, NODE } from './util.mjs'
+import { BIN, CONFIG_DIR, HOME, NODE } from './util.mjs'
 
 const PROBES = {
   // recipe → [tool, arguments, what to print from the answer]
@@ -15,8 +15,10 @@ const PROBES = {
   ms365: ['list-mail-folders', {}, 'mail folders'],
 }
 
-/** The connector's own environment, with ${HOME} filled in (as `taskdesk run` does). */
-const envOf = c => Object.fromEntries(Object.entries(c.env ?? {}).map(([k, v]) => [k, String(v).replaceAll('${HOME}', HOME)]))
+/** The connector's own environment, with ${HOME} and ${TASKDESK_KIT_HOME} filled in (as `taskdesk run` does). */
+export const envOf = c => Object.fromEntries(
+  Object.entries(c.env ?? {}).map(([k, v]) => [k, String(v).replaceAll('${HOME}', HOME).replaceAll('${TASKDESK_KIT_HOME}', CONFIG_DIR)]),
+)
 
 /** Microsoft (ms365 recipe): the server's own device-code login, into the token cache the connector reads. */
 async function deviceLogin(name, c) {
@@ -95,7 +97,7 @@ export async function login(name, { fresh = false } = {}) {
   const [tool, args, what] = probe
   if (c.recipe === 'ms365') await deviceLogin(name, c)
   const email = c.email ?? c.env?.USER_GOOGLE_EMAIL
-  const credFile = tokenFile(c) ?? (email && path.join((c.env?.WORKSPACE_MCP_CREDENTIALS_DIR ?? '').replace('${HOME}', HOME), `${email}.json`))
+  const credFile = tokenFile(c) ?? (email && path.join((c.env?.WORKSPACE_MCP_CREDENTIALS_DIR ?? '').replaceAll('${HOME}', HOME).replaceAll('${TASKDESK_KIT_HOME}', CONFIG_DIR), `${email}.json`))
   const aside = fresh && credFile && fs.existsSync(credFile) ? `${credFile}.before-login` : null
   if (aside) fs.renameSync(credFile, aside)
   let signedIn = false

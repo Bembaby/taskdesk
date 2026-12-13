@@ -4,6 +4,8 @@
 // Windows CI job, where the command really goes through PowerShell.
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
+const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -312,4 +314,85 @@ test('on the Taskdesk network the channel carries the proxy\'s secret', async ()
     agent.stop();
     ch.close();
   }
+});
+
+test("commands find the app's own command line first (Linux, Mac); Windows keeps its PATH", () => {
+  const env = a.baseEnv('/home/ann', ['/opt/Taskdesk/resources/service/bin']);
+  if (process.platform === 'win32') return;
+  assert.deepEqual(env.PATH.split(':').slice(0, 2), ['/opt/Taskdesk/resources/service/bin', '/home/ann/.local/bin']);
+  assert.equal(a.baseEnv('/home/ann').PATH.split(':')[0], '/home/ann/.local/bin');
+  assert.equal(env.CLAUDE_CONFIG_DIR, undefined);
+});
+
+test('openFolder spawns the platform opener, unrefs it, and handles async and sync spawn errors', async () => {
+  const calls = [];
+  const fakeChild = () => {
+    const child = new EventEmitter();
+    child.unreffed = false;
+    child.unref = () => {
+      child.unreffed = true;
+    };
+    return child;
+  };
+
+  // Linux: xdg-open + async 'error' event (e.g. ENOENT when xdg-open is missing) must not crash.
+  const linuxErrors = [];
+  let linuxChild;
+  const retLinux = a.openFolder('/tmp/ext', {
+    platform: 'linux',
+    spawnFn: (bin, args, opts) => {
+      calls.push({ bin, args, opts });
+      linuxChild = fakeChild();
+      return linuxChild;
+    },
+    onError: (e) => linuxErrors.push(e),
+  });
+  assert.equal(retLinux, linuxChild);
+  assert.equal(linuxChild.unreffed, true);
+  assert.deepEqual(calls[0], { bin: 'xdg-open', args: ['/tmp/ext'], opts: { detached: true, stdio: 'ignore' } });
+  const enoent = Object.assign(new Error('spawn xdg-open ENOENT'), { code: 'ENOENT' });
+  assert.doesNotThrow(() => linuxChild.emit('error', enoent));
+  assert.deepEqual(linuxErrors, [enoent]);
+
+  // Windows: explorer.exe
+  let winChild;
+  a.openFolder('C:\\ext', {
+    platform: 'win32',
+    spawnFn: (bin, args, opts) => {
+      calls.push({ bin, args, opts });
+      winChild = fakeChild();
+      return winChild;
+    },
+  });
+  assert.equal(winChild.unreffed, true);
+  assert.deepEqual(calls[1], { bin: 'explorer.exe', args: ['C:\\ext'], opts: { detached: true, stdio: 'ignore' } });
+
+  // macOS: no-op
+  let macCalled = false;
+  assert.equal(a.openFolder('/tmp/ext', { platform: 'darwin', spawnFn: () => (macCalled = true) }), null);
+  assert.equal(macCalled, false);
+
+  // Sync throw from spawnFn is caught and passed to onError.
+  const syncErrors = [];
+  assert.equal(
+    a.openFolder('/tmp/ext', {
+      platform: 'linux',
+      spawnFn: () => {
+        throw new Error('sync fail');
+      },
+      onError: (e) => syncErrors.push(e.message),
+    }),
+    null,
+  );
+  assert.deepEqual(syncErrors, ['sync fail']);
+
+  // Real ChildProcess ENOENT: async 'error' event is caught cleanly instead of crashing the process.
+  const realErr = await new Promise((resolve) => {
+    a.openFolder('/tmp/ext', {
+      platform: 'linux',
+      spawnFn: (_bin, args, opts) => spawn('/nonexistent-taskdesk-open-binary', args, opts),
+      onError: resolve,
+    });
+  });
+  assert.equal(realErr.code, 'ENOENT');
 });

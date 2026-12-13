@@ -72,10 +72,10 @@ test('linked: the vaults first, the old copy while a key is not moved, never a d
   sec.getItem('taskdesk', 'IN_VAULT')
   assert.equal(calls.filter((c) => c.p === '/kitapi/secret/get' && c.body.name === 'IN_VAULT').length, 1)
 
-  // Deleted in Settings › Secrets after the move: the old copy does not come back.
+  // Deleted in Settings › Keys after the move: the old copy does not come back.
   fake({}, { archived: ['taskdesk/GONE'] })
   sec.keychainWrite('taskdesk', 'GONE', 'old-copy')
-  assert.throws(() => sec.readValueOrThrow('taskdesk', 'GONE'), /deleted in Settings › Secrets/)
+  assert.throws(() => sec.readValueOrThrow('taskdesk', 'GONE'), /deleted in Settings › Keys/)
   assert.equal(sec.listItems().some((i) => i.name === 'GONE'), false)
   assert.equal(sec.hasSecret('GONE'), false)
 })

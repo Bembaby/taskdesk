@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { test } from 'node:test'
-import { grantOf, readOnlyTool } from '../lib/protected.mjs'
+import { fileURLToPath } from 'node:url'
+import { grantDir, grantOf, readOnlyTool } from '../lib/protected.mjs'
+
+const BIN = fileURLToPath(new URL('../bin/taskdesk', import.meta.url))
 
 test('readOnlyTool: only an exact readOnlyHint of true passes', () => {
   const cache = { tools: [{ name: 'read_thing', annotations: { readOnlyHint: true } }, { name: 'write_thing', annotations: { readOnlyHint: false } }, { name: 'plain_thing' }] }
@@ -39,4 +46,40 @@ test('grantOf: short or missing id/token is no grant', () => {
   assert.equal(grantOf(req({ ...good, 'x-taskdesk-grant': 'abc' })), null)
   assert.equal(grantOf(req({ ...good, 'x-taskdesk-grant': 'abc!23' })), null)
   assert.equal(grantOf(req({ ...good, 'x-taskdesk-grant-token': 'short' })), null)
+})
+
+test('grantDir: the grant lives under the person folder', () => {
+  assert.ok(grantDir('alice', 'abc123').endsWith(path.join('alice', 'abc123')))
+  assert.ok(grantDir('bob-smith', 'grant-42').endsWith(path.join('bob-smith', 'grant-42')))
+})
+
+test('grantDir: characters outside a-z0-9_- never reach the path', () => {
+  assert.ok(grantDir('alice', '../etc/passwd').endsWith(path.join('alice', 'etcpasswd')))
+  assert.equal(path.basename(grantDir('alice', 'Ab_C-d9')), 'Ab_C-d9')
+})
+
+test('CLI protect move --never keeps the moved connector at level never', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'td-protect-move-'))
+  try {
+    const kitHome = path.join(tmp, 'kit')
+    fs.mkdirSync(kitHome, { recursive: true })
+    const connectorsFile = path.join(kitHome, 'connectors.json')
+    fs.writeFileSync(
+      connectorsFile,
+      JSON.stringify({
+        connectors: {
+          work: { type: 'stdio', protected: { provider: 'microsoft', email: 'alice@example.com' } },
+          personal: { type: 'stdio', protected: { provider: 'microsoft', email: 'bob@example.com' } },
+        },
+      }),
+    )
+    const env = { ...process.env, HOME: tmp, TASKDESK_KIT_HOME: kitHome, TASKDESK_KIT_SECRETS: 'file', TASKDESK_NO_COMPAT: '1' }
+    execFileSync(process.execPath, [BIN, 'protect', 'move', 'work', '--never'], { env, stdio: 'pipe' })
+    execFileSync(process.execPath, [BIN, 'protect', 'move', 'personal'], { env, stdio: 'pipe' })
+    const saved = JSON.parse(fs.readFileSync(connectorsFile, 'utf8')).connectors
+    assert.equal(saved.work.level, 'never')
+    assert.equal(saved.personal.level, 'approval')
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
 })

@@ -50,4 +50,12 @@ test('German: exact texts, templates and translated parts', () => {
   assert.equal(serverTextIn('de', 'Free up disk and memory on this server'), 'Speicherplatz und Arbeitsspeicher auf diesem Server freigeben');
   assert.equal(serverTextIn('de', 'Budget stays $40/month'), 'Budget bleibt bei $40/Monat');
   assert.equal(serverTextIn('de', 'Error: Claude rejected the token of this account.'), 'Fehler: Claude hat das Token dieses Kontos abgelehnt.');
+  assert.equal(
+    serverTextIn('de', 'Claude Code cannot run the model gemma4:e4b: Ollama does not have it. Download it (ollama pull gemma4:e4b) or pick another model: ⌘⇧M (⌘K → Model…).'),
+    'Claude Code kann das Modell gemma4:e4b nicht ausführen: Ollama hat es nicht. Lade es herunter (ollama pull gemma4:e4b) oder wähle ein anderes Modell: ⌘⇧M (⌘K → Modell…).',
+  );
+  assert.equal(
+    serverTextIn('de', 'Claude Code cannot run the model gemma4:e4b on Claude: it runs Claude models only. Pick a Claude model, or the same model on Ollama: ⌘⇧M (⌘K → Model…).'),
+    'Claude Code kann das Modell gemma4:e4b nicht mit Claude ausführen: Claude führt nur Claude-Modelle aus. Wähle ein Claude-Modell oder dasselbe Modell bei Ollama: ⌘⇧M (⌘K → Modell…).',
+  );
 });

@@ -9,15 +9,24 @@ import dev.taskdesk.mobile.api.TaskItem
 object TaskListMerge {
     /** The loaded list replaces the one the app has; archived tasks it loaded in pages stay, unless the list has them. */
     fun loaded(have: List<TaskItem>, loaded: List<TaskItem>): List<TaskItem> {
-        val ids = loaded.mapTo(HashSet()) { it.id }
-        return loaded + have.filter { it.status == "archived" && it.id !in ids }
+        val seen = HashSet<String>(loaded.size)
+        val out = ArrayList<TaskItem>(loaded.size)
+        for (t in loaded) if (seen.add(t.id)) out.add(t)
+        for (t in have) if (t.status == "archived" && seen.add(t.id)) out.add(t)
+        return out
     }
 
     /** Tasks loaded on their own (a page of the archive): added, or in place of an older copy. */
     fun some(have: List<TaskItem>, got: List<TaskItem>): List<TaskItem> {
         if (got.isEmpty()) return have
         val byId = LinkedHashMap<String, TaskItem>().apply { got.forEach { putIfAbsent(it.id, it) } }
-        val out = have.map { t -> byId.remove(t.id)?.let { g -> if (g.updatedAt >= t.updatedAt) g else t } ?: t }
-        return out + byId.values
+        val seen = HashSet<String>(have.size + got.size)
+        val out = ArrayList<TaskItem>(have.size + got.size)
+        for (t in have) if (seen.add(t.id)) {
+            val g = byId.remove(t.id)
+            out.add(if (g != null && g.updatedAt >= t.updatedAt) g else t)
+        }
+        for (g in byId.values) if (seen.add(g.id)) out.add(g)
+        return out
     }
 }

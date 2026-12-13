@@ -1,10 +1,12 @@
 // The Inbox's sync in code (lib/inboxsync.mjs): Gmail and Slack read with the person's own sign-ins, no agent. Pure
 // parts with fixtures, then runSync end to end against a fake Gmail and a fake Slack. HOME / TASKDESK_KIT_HOME are temp.
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
+import { pathToFileURL } from 'node:url'
 
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ckinbox-')))
 process.env.HOME = root
@@ -33,6 +35,66 @@ test('parseAddress and stripQuoted', () => {
 test('bodyOf: text/plain first, html as text', () => {
   assert.equal(s.bodyOf({ mimeType: 'multipart/alternative', parts: [{ mimeType: 'text/html', body: { data: enc('<p>Hi</p>') } }, { mimeType: 'text/plain', body: { data: enc('Hi plain') } }] }), 'Hi plain')
   assert.equal(s.bodyOf({ mimeType: 'text/html', body: { data: enc('<p>Hi &amp; bye</p><br>x') } }).trim(), 'Hi & bye\n\nx')
+})
+
+test('decodeWords: RFC 2047 encoded-words in header values read as text', () => {
+  assert.equal(s.decodeWords('=?UTF-8?Q?J=C3=BCrgen_M=C3=BCller?= <j@example.com>'), 'Jürgen Müller <j@example.com>')
+  assert.equal(s.decodeWords('=?UTF-8?B?5bCP5p6X?= <x@example.com>'), '小林 <x@example.com>')
+  assert.equal(s.decodeWords('=?ISO-8859-1?Q?Gr=FC=DFe_aus_K=F6ln?='), 'Grüße aus Köln')
+  // Whitespace between two encoded-words belongs to the encoding, not the text.
+  assert.equal(s.decodeWords('=?UTF-8?Q?J=C3=BCrgen?= =?UTF-8?Q?_M=C3=BCller?='), 'Jürgen Müller')
+  // Plain text, a charset we do not read and a malformed word stay as they came.
+  assert.equal(s.decodeWords('Jane <j@example.com>'), 'Jane <j@example.com>')
+  assert.equal(s.decodeWords('=?windows-1252?Q?x?='), '=?windows-1252?Q?x?=')
+  assert.equal(s.decodeWords('=?UTF-8?X?not-a-word?='), '=?UTF-8?X?not-a-word?=')
+})
+
+test('gmailThread: encoded-word senders and subjects read as text', () => {
+  const th = {
+    id: 't7',
+    messages: [
+      {
+        id: 'm7',
+        threadId: 't7',
+        labelIds: ['INBOX'],
+        internalDate: '1700000000000',
+        payload: {
+          mimeType: 'text/plain',
+          headers: [
+            { name: 'From', value: '=?UTF-8?Q?J=C3=BCrgen_M=C3=BCller?= <j@example.com>' },
+            { name: 'Subject', value: '=?UTF-8?Q?Gr=C3=BC=C3=9Fe_aus_K=C3=B6ln?=' },
+            { name: 'To', value: 'me@example.com' },
+          ],
+          body: { data: enc('hi') },
+        },
+      },
+    ],
+  }
+  const t = s.gmailThread(th, 'me@example.com')
+  assert.equal(t.subject, 'Grüße aus Köln')
+  assert.deepEqual(t.people, ['Jürgen Müller'])
+  assert.equal(t.messages[0].from, 'Jürgen Müller')
+  assert.equal(t.messages[0].addr, 'j@example.com')
+})
+
+test('decodeEntities: named, decimal and hex references', () => {
+  assert.equal(s.decodeEntities('&amp; &lt; &gt; &quot; &apos;'), '& < > " \'')
+  assert.equal(s.decodeEntities('&eacute;'), 'é')
+  assert.equal(s.decodeEntities('&#65;&#x1F600;'), 'A😀')
+  assert.equal(s.decodeEntities('&unknown; &#0;'), '&unknown; &#0;')
+  assert.equal(s.decodeEntities('&#xD800;'), '&#xD800;')
+  assert.equal(s.decodeEntities('&#55296;'), '&#55296;')
+})
+
+test('tidyText: invisible characters and blank runs go', () => {
+  assert.equal(s.tidyText('  a\u200d b  \n\n\n\n c\u00a0d '), 'a b\n\nc d')
+  assert.equal(s.tidyText('\ufeffhello\u200bworld'), 'helloworld')
+})
+
+test('splitAddresses: quoted commas stay in one entry', () => {
+  assert.deepEqual(s.splitAddresses('"Doe, John" <john@example.com>, jane@example.com, "Şirket, A.Ş." <info@sirket.example>'), ['"Doe, John" <john@example.com>', 'jane@example.com', '"Şirket, A.Ş." <info@sirket.example>'])
+  assert.deepEqual(s.splitAddresses('a@example.com,, b@example.com,'), ['a@example.com', 'b@example.com'])
+  assert.deepEqual(s.splitAddresses(''), [])
 })
 
 test('gmailThread: the whole thread, own mail marked, the whole Gmail inbox mirrored (promotions as automatic mail), automatic mail flagged', () => {
@@ -852,4 +914,65 @@ test('readAgenda: one day of the primary calendar, trimmed (no description, only
   assert.equal(calls.length, 1)
   // Through the command's entry, like the service calls it.
   assert.equal((await s.runSync({ agenda: { connector: 'google-work', from: '2026-12-10T23:00:00Z', to: '2026-12-11T23:00:00Z' } }, { fetcher, dir })).ok, true)
+})
+
+test('parseUtcExpiry and googleToken: naive UTC expiry from google-auth refreshes in non-UTC timezones', () => {
+  assert.equal(s.parseUtcExpiry('2026-12-13T10:00:00'), Date.parse('2026-12-13T10:00:00Z'))
+  assert.equal(s.parseUtcExpiry('2026-12-13T10:00:00.123456'), Date.parse('2026-12-13T10:00:00.123456Z'))
+  assert.equal(s.parseUtcExpiry('2026-12-13T10:00:00Z'), Date.parse('2026-12-13T10:00:00Z'))
+  assert.equal(s.parseUtcExpiry('2026-12-13T10:00:00+02:00'), Date.parse('2026-12-13T08:00:00Z'))
+  assert.ok(Number.isNaN(s.parseUtcExpiry('')))
+  assert.ok(Number.isNaN(s.parseUtcExpiry(null)))
+
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ckinbox-tz-')))
+  const kitDir = path.join(tmp, 'kit')
+  fs.mkdirSync(path.join(kitDir, 'google'), { recursive: true })
+  const expiredNaiveUtc = new Date(Date.now() - 60_000).toISOString().replace('Z', '')
+  fs.writeFileSync(path.join(kitDir, 'connectors.json'), JSON.stringify({
+    connectors: {
+      'google-work': { recipe: 'google', type: 'stdio', email: 'me@example.com', env: { USER_GOOGLE_EMAIL: 'me@example.com', WORKSPACE_MCP_CREDENTIALS_DIR: '${TASKDESK_KIT_HOME}/google' } },
+    },
+  }))
+  fs.writeFileSync(path.join(kitDir, 'google', 'me@example.com.json'), JSON.stringify({
+    token: 'ya29.expired',
+    expiry: expiredNaiveUtc,
+    refresh_token: 'r',
+    client_id: 'c',
+    client_secret: 'x',
+    token_uri: 'https://oauth2.googleapis.com/token',
+  }))
+  const modUrl = pathToFileURL(path.resolve(import.meta.dirname, '../lib/inboxsync.mjs')).href
+  const script = `
+    import assert from 'node:assert/strict'
+    const { parseUtcExpiry, syncGmail } = await import(${JSON.stringify(modUrl)})
+    assert.equal(parseUtcExpiry(${JSON.stringify(expiredNaiveUtc)}), Date.parse(${JSON.stringify(`${expiredNaiveUtc}Z`)}))
+    let refreshed = 0
+    const auths = []
+    const fetcher = async (url, init = {}) => {
+      const u = new URL(url)
+      const ok = j => new Response(JSON.stringify(j), { status: 200 })
+      if (u.hostname === 'oauth2.googleapis.com') {
+        refreshed++
+        return ok({ access_token: 'ya29.refreshed', expires_in: 3600 })
+      }
+      if (u.hostname === 'gmail.googleapis.com') {
+        auths.push(init.headers?.Authorization)
+        if (u.pathname.endsWith('/profile')) return ok({ emailAddress: 'me@example.com', historyId: '500' })
+        if (u.pathname.endsWith('/threads')) return ok({ threads: [] })
+      }
+      return new Response('{}', { status: 404 })
+    }
+    const c = { recipe: 'google', type: 'stdio', email: 'me@example.com', env: { USER_GOOGLE_EMAIL: 'me@example.com', WORKSPACE_MCP_CREDENTIALS_DIR: '\${TASKDESK_KIT_HOME}/google' } }
+    await syncGmail({ id: 'g', channel: 'email', connector: 'google-work', account: 'me@example.com' }, c, { fetcher, dir: process.env.TASKDESK_KIT_HOME })
+    assert.equal(refreshed, 1, 'expired naive UTC token must trigger a refresh in America/New_York')
+    assert.ok(auths.length > 0 && auths.every(a => a === 'Bearer ya29.refreshed'), 'Gmail requests must use the refreshed token')
+  `
+  try {
+    execFileSync(process.execPath, ['--input-type=module', '-e', script], {
+      env: { ...process.env, TZ: 'America/New_York', HOME: tmp, TASKDESK_KIT_HOME: kitDir },
+      stdio: 'pipe',
+    })
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
 })

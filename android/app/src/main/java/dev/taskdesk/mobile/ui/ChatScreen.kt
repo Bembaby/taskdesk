@@ -76,7 +76,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -121,6 +120,8 @@ class TaskActions(
     val rename: (String) -> Unit,
     /** The model picker: `provider` "auto" for Automatic. */
     val model: (provider: String, model: String?) -> Unit,
+    /** The model's options (reasoning, speed, …): the whole set of picks (the task action `traits`). */
+    val traits: (Map<String, kotlinx.serialization.json.JsonPrimitive>) -> Unit = {},
     val loadModels: () -> Unit,
     /** Report a bug about this task (its steps can go along). */
     val reportBug: () -> Unit = {},
@@ -192,6 +193,8 @@ fun ChatScreen(
     loadError: String? = null,
     /** Tapped "Try again" after a failed first load (#1417). */
     onRetryLoad: () -> Unit = {},
+    /** The setup session's checklist (setup/SetupChecklist.kt): its top bar action, shown only in that task's chat. */
+    setupAction: (@Composable () -> Unit)? = null,
 ) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val p = LocalPalette.current
@@ -304,7 +307,7 @@ fun ChatScreen(
     val folded = dock.card?.let { Cards.cardFolded(it.id, sent = sentAfter, fold = cardFold, opened = cardOpened, openedAt = cardOpenedAt) } ?: false
     val openCards = remember(cards, chatLinks) {
         // An Explain folds the card at once, before the service has the click.
-        CardActions(cards.pick, { id, i -> cardFold = id; cards.explain(id, i) }, cards.remindOption, cards.remindStep, cards.run, cards.next, cards.todo, cards.archive, { url -> if (PreviewTap.of(url, task?.previews.orEmpty()) == PreviewTap.Result.Other) cards.openUrl(url) else chatLinks.openUri(url) }, cards.openBrowser, cards.answer)
+        CardActions(cards.pick, { id, i -> cardFold = id; cards.explain(id, i) }, cards.remindOption, cards.remindStep, cards.run, cards.next, cards.todo, cards.archive, { url -> if (PreviewTap.of(url, task?.previews.orEmpty()) == PreviewTap.Result.Other) cards.openUrl(url) else chatLinks.openUri(url) }, cards.openBrowser, cards.answer, cards.stackPick, cards.stackUndo)
     }
     val total = rows.size + (if (dock.card != null) 1 else 0)
     // New rows scroll to the end; a fold, an unfold or a turn of the screen (the same rows) keeps where the chat was.
@@ -347,6 +350,7 @@ fun ChatScreen(
                     else IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, tr("Back")) }
                 },
                 actions = {
+                    setupAction?.invoke()
                     if (task != null && openPreview != null) PreviewsButton(task.previews.orEmpty(), unseen != null) { pv -> showPreview(pv) }
                     openBrowser?.let { IconButton(onClick = it) { Icon(Glyphs.Globe, tr("Server browser")) } }
                     if (task != null) {
@@ -474,6 +478,7 @@ fun ChatScreen(
                 when (e.kind) {
                     "ask" -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { PastAskCard(e, answers[e.id]); MediaList(Media.of(e)) }
                     "done" -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { PastDoneCard(e, doneAnswers[e.id]); MediaList(Media.of(e)) }
+                    "stack" -> StackRow(e)
                     else -> EventRow(
                         e,
                         // Shared server: the name above a message someone else typed.
@@ -557,7 +562,11 @@ fun ChatScreen(
                     if (folded) FoldedOpenCard(Cards.foldLineText(c)) { cardFold = null; cardOpened = c.id; cardOpenedAt = sentAfter }
                     else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         MediaList(Media.of(c))
-                        if (c.kind == "done") OpenDoneCard(c, openCards) else OpenAskCard(c, openCards)
+                        when (c.kind) {
+                            "done" -> OpenDoneCard(c, openCards)
+                            "stack" -> StackDockCard(c, StackActions(openCards.stackPick, openCards.stackUndo, openCards.openUrl))
+                            else -> OpenAskCard(c, openCards)
+                        }
                     }
                 }
             }
@@ -568,7 +577,7 @@ fun ChatScreen(
     if (working && task != null) botSheet?.invoke { working = false }
     if (remindAt && task != null) RemindAtDialog(onPick = { at -> remindAt = false; actions.later(at) }, onDismiss = { remindAt = false })
     if (picking && task != null) {
-        ModelSheet(task, models, providers, favorites, onToggleFavorite, onDismiss = { picking = false }) { prov, m -> picking = false; actions.model(prov, m) }
+        ModelSheet(currentOf(task), models, providers, favorites, onToggleFavorite, onDismiss = { picking = false }, traits = task.traits, onTraits = actions.traits) { prov, m -> picking = false; actions.model(prov, m) }
     }
     if (renaming && task != null) {
         var title by rememberSaveable(task.id) { mutableStateOf(task.title) }
@@ -610,7 +619,7 @@ private fun ReplyMenu(text: String, onReply: (() -> Unit)?, content: @Composable
     var open by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
     val clipboard = LocalClipboardManager.current
-    Box(Modifier.pointerInput(Unit) { detectTapGestures(onLongPress = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); open = true }) }) {
+    Box(Modifier.pointerInput(Unit) { detectTapGestures(onLongPress = { dev.taskdesk.mobile.Haptics.longPress(haptic); open = true }) }) {
         content()
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             DropdownMenuItem(text = { Text(tr("Reply")) }, leadingIcon = { Icon(Glyphs.Reply, null) }, onClick = { open = false; onReply() })

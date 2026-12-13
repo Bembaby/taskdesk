@@ -1,9 +1,11 @@
 // Small helpers shared by the taskdesk commands.
 import { execFileSync, spawnSync } from 'node:child_process'
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { spellLetters } from './letters.mjs'
 
 export const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 export const HOME = os.homedir()
@@ -36,9 +38,16 @@ export function readJson(file, fallback) {
 /** Writes atomically (temp file + rename), mode 600 unless told otherwise. */
 export function writeJson(file, data, { indent = 2, mode = 0o600 } = {}) {
   fs.mkdirSync(path.dirname(file), { recursive: true })
-  const tmp = `${file}.taskdesk.tmp`
-  fs.writeFileSync(tmp, `${JSON.stringify(data, null, indent)}\n`, { mode })
-  fs.renameSync(tmp, file)
+  const tmp = `${file}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`
+  try {
+    fs.writeFileSync(tmp, `${JSON.stringify(data, null, indent)}\n`, { mode })
+    fs.renameSync(tmp, file)
+  } catch (err) {
+    try {
+      fs.rmSync(tmp, { force: true })
+    } catch {}
+    throw err
+  }
 }
 
 export function run(cmd, args, opts = {}) {
@@ -61,7 +70,7 @@ export function has(cmd) {
 }
 
 export const slug = s =>
-  s
+  spellLetters(s)
     .toLowerCase()
     .normalize('NFKD')
     .replace(/\p{M}/gu, '')

@@ -2,6 +2,7 @@
 // of web/ui.tsx in all its states, in the theme the computer uses (light or dark). It is the page the design audit
 // (scripts/design-audit.mjs) and the screenshot check run on first, and the place to look before building new UI:
 // docs/design-system.md.
+import { ariaKeys } from "./keys.ts";
 import { useEffect, useState } from "react";
 import { inOverlay } from "./typing.ts";
 import { Page } from "./Page.tsx";
@@ -56,7 +57,7 @@ function SegDemo() {
   const [b, setB] = useState<"backlog" | "doing" | "done">("doing");
   return (
     <>
-      <Segmented label={tr("Automatic leans to")} value={a} onChange={setA} options={[{ value: "economy", label: tr("Economy") }, { value: "balanced", label: tr("Balanced") }, { value: "quality", label: tr("Quality") }]} />
+      <Segmented label={tr("Automatic choice prefers")} value={a} onChange={setA} options={[{ value: "economy", label: tr("Economy") }, { value: "balanced", label: tr("Balanced") }, { value: "quality", label: tr("Quality") }]} />
       <Segmented tabs label={tr("Bot work")} value={b} onChange={setB} options={[{ value: "backlog", label: tr("Backlog"), count: 4 }, { value: "doing", label: tr("Now"), count: 1 }, { value: "done", label: tr("Done"), count: 12 }]} />
     </>
   );
@@ -75,8 +76,8 @@ function MenuDemo() {
         <DropdownMenuContent align="start" aria-label={tr("Actions")}>
           <DropdownMenuLabel>{tr("Show")}</DropdownMenuLabel>
           <DropdownMenuItem><Icon name="pin" /> {tr("Pin")}</DropdownMenuItem>
-          <DropdownMenuItem><Icon name="pencil" /> {tr("Rename")} <DropdownMenuShortcut>R</DropdownMenuShortcut></DropdownMenuItem>
-          <DropdownMenuItem disabled><Icon name="folder" /> {tr("Move to folder…")}</DropdownMenuItem>
+          <DropdownMenuItem aria-keyshortcuts={ariaKeys("R")}><Icon name="pencil" /> {tr("Rename")} <DropdownMenuShortcut aria-hidden="true">R</DropdownMenuShortcut></DropdownMenuItem>
+          <DropdownMenuItem disabled><Icon name="folder" /> {tr("Move to project…")}</DropdownMenuItem>
           <DropdownMenuCheckboxItem checked={shown} onCheckedChange={setShown}>{tr("Show archived")}</DropdownMenuCheckboxItem>
           <DropdownMenuSub>
             <DropdownMenuSubTrigger>{tr("Sort by")}</DropdownMenuSubTrigger>
@@ -101,9 +102,9 @@ function MenuDemo() {
         <ContextMenuContent aria-label={tr("Context menu")}>
           <ContextMenuLabel>{tr("Task")}</ContextMenuLabel>
           <ContextMenuItem><Icon name="pin" /> {tr("Pin")}</ContextMenuItem>
-          <ContextMenuItem><Icon name="archive" /> {tr("Archive##verb")} <Kbd>E</Kbd></ContextMenuItem>
+          <ContextMenuItem aria-keyshortcuts={ariaKeys("E")}><Icon name="archive" /> {tr("Archive##verb")} <Kbd hint>E</Kbd></ContextMenuItem>
           <ContextMenuSub>
-            <ContextMenuSubTrigger>{tr("Move to folder…")}</ContextMenuSubTrigger>
+            <ContextMenuSubTrigger>{tr("Move to project…")}</ContextMenuSubTrigger>
             <ContextMenuSubContent>
               <ContextMenuItem>taskdesk</ContextMenuItem>
               <ContextMenuItem>website</ContextMenuItem>
@@ -229,7 +230,7 @@ function FormDemo() {
           <Label htmlFor="dg-cb-off">{tr("Disabled")}</Label>
         </span>
       </div>
-      <RadioGroup value={radio} onValueChange={setRadio} aria-label={tr("Automatic leans to")} className="dg-line">
+      <RadioGroup value={radio} onValueChange={setRadio} aria-label={tr("Automatic choice prefers")} className="dg-line">
         {(["economy", "balanced", "quality"] as const).map((v) => (
           <span key={v} className="dg-check">
             <RadioGroupItem id={`dg-r-${v}`} value={v} />
@@ -490,7 +491,7 @@ export function DesignGallery({ onBack }: { onBack: () => void }) {
           </Card>
           <UiCard>
             <CardHeader>
-              <CardTitle>{tr("Nightly care")}</CardTitle>
+              <CardTitle>{tr("Nightly check-up")}</CardTitle>
               <CardDescription>{tr("Every night at 03:30")}</CardDescription>
             </CardHeader>
             <CardContent className="muted">{tr("Checks the failed runs of the day and fixes what it can.")}</CardContent>

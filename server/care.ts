@@ -1,5 +1,5 @@
 // Care: every install keeps itself healthy in the background (docs/care.md). One process per person, managed in
-// Settings › Care:
+// Settings › Maintenance:
 //   1. Detect: what fails goes into the person's failure log (<data>/care/<person>.json): a scheduled run that ends
 //      with `Failed:`, a gate that errors or times out, a job Taskdesk paused, a stuck Bot, a turn that ended in an
 //      error. GET /api/care reads it.

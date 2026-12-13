@@ -8,7 +8,6 @@ const norm = <T>(v: T): T =>
   (typeof v === 'string' ? v.replaceAll('\u00A0', ' ') : Array.isArray(v) ? v.map(norm) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, norm(x)])) : v) as T;
 const insertRef = (...a: Parameters<typeof R.insertRef>) => norm(R.insertRef(...a));
 const dropRef = (...a: Parameters<typeof R.dropRef>) => norm(R.dropRef(...a));
-const deleteRef = (...a: Parameters<typeof R.deleteRef>) => norm(R.deleteRef(...a));
 const moveRef = (...a: Parameters<typeof R.moveRef>) => norm(R.moveRef(...a));
 const refParts = (t: string) => R.refParts(t).map((p) => (typeof p === 'string' ? p : { n: p.n }));
 
@@ -38,11 +37,12 @@ test('refParts splits text around labels', () => {
   assert.deepEqual(refParts('plain'), ['plain']);
 });
 
-test('deleteRef takes a whole label next to the cursor, else leaves the key alone', () => {
-  assert.deepEqual(deleteRef('see [image #1] x', 14, true), { text: 'see  x', caret: 4 });
-  assert.deepEqual(deleteRef('see [image #12]', 4, false), { text: 'see ', caret: 4 });
-  assert.equal(deleteRef('see [image #1] x', 15, true), null);
-  assert.equal(deleteRef('plain', 5, true), null);
+test('refNextTo finds the whole label next to the cursor, else leaves the key alone', () => {
+  assert.deepEqual(R.refNextTo('see [image #1] x', 14, true), [4, 14]);
+  assert.deepEqual(R.refNextTo('see [image\u00A0#12]', 4, false), [4, 15]);
+  assert.equal(R.refNextTo('see [image #1] x', 15, true), null);
+  assert.equal(R.refNextTo('see [image #1] x', 14, false), null);
+  assert.equal(R.refNextTo('plain', 5, true), null);
 });
 
 test('dropSpot lands on a word edge, never inside a word or a label', () => {
@@ -134,7 +134,7 @@ test('labels in the box never wrap: a no-break space there, a plain one when sen
   // Both spellings are labels, and the chip covers the label exactly as written.
   assert.deepEqual(R.refParts('a [image #1] b [image\u00A0#2]'), ['a ', { n: 1, raw: '[image #1]' }, ' b ', { n: 2, raw: '[image\u00A0#2]' }]);
   assert.equal(R.dropRef('a [image #1] b [image\u00A0#2]', 1), 'a b [image\u00A0#1]');
-  assert.deepEqual(R.deleteRef('x [image\u00A0#3]', 14, true), { text: 'x ', caret: 2 });
+  assert.deepEqual(R.refNextTo('x [image\u00A0#3]', 12, true), [2, 12]);
 });
 
 test('promptFirstLine strips [image #n] chips and skips image-only lines', () => {

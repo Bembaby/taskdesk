@@ -2,6 +2,7 @@
 // above the reply box. Which ones, given the task's events. Pure, tested in dock.test.ts.
 import type { ChatEvent, NextStep } from './api.ts';
 import { isPagedAnswer } from './multiask.ts';
+import { openStackOf, type StackEv } from './stack.ts';
 import { proposalShown } from './takeover.ts';
 
 type Ev<K extends ChatEvent['kind']> = Extract<ChatEvent, { kind: K }>;
@@ -16,6 +17,8 @@ export type Dock = {
   proposal: AskEv | null;
   /** The open done card, shown only when nothing else is open. */
   done: DoneEv | null;
+  /** A decision stack with cards that wait (stack.ts), shown when no question is open: before a proposal or a done card. */
+  stack?: StackEv | null;
 };
 
 /** An ask card that waits for the person: not answered, not closed, not still with the orchestrator, not rewound. */
@@ -23,10 +26,12 @@ export const isOpenAsk = (e: ChatEvent): e is AskEv => e.kind === 'ask' && askIs
 export const askIsOpen = (e: AskEv): boolean => !e.answered && !e.closed && !e.hidden && !(e as { deciding?: boolean }).deciding;
 
 /** A person's message that moves the work on (the done card is then no longer open): not a question only (wait), not
- *  an Explain, and not a question the agent only answered. Taskdesk's note of a person's act (`handover`: a merge) counts as theirs (`asks`, stamped by the service when the turn ends: the task
- *  went back to its done card, server runner.ts). */
+ *  an Explain, not a question the agent only answered, and not a voice message in which nothing was said (the service
+ *  gives it to nobody, as for the open question card: `closesCard`). Taskdesk's note of a person's act (`handover`: a
+ *  merge) counts as theirs (`asks`, stamped by the service when the turn ends: the task went back to its done card,
+ *  server runner.ts). */
 export const movesOn = (e: ChatEvent): boolean =>
-  e.kind === 'user' && !e.hidden && (e.by === 'person' || e.by === 'coordinator' || !!e.handover) && !e.explain && !e.asks && e.mode !== 'wait';
+  e.kind === 'user' && !e.hidden && (e.by === 'person' || e.by === 'coordinator' || !!e.handover) && !e.explain && !e.asks && e.mode !== 'wait' && e.voice?.state !== 'empty';
 
 /** The newest done card when no person message moved on after it and none of its next steps was chosen. */
 export function openDoneOf(events: ChatEvent[]): DoneEv | null {
@@ -61,6 +66,8 @@ export function dockOf(events: ChatEvent[], live: boolean, me: string | null = n
   const open = events.filter((e): e is AskEv => isOpenAsk(e) && !byMsg.has(e.id) && proposalShown(e.proposal, me));
   const asks = open.filter((a) => !a.proposal);
   if (asks.length) return { asks: asks.slice(-1), proposal: null, done: null };
+  const stack = openStackOf(events);
+  if (stack) return { asks: [], proposal: null, done: null, stack };
   const proposal = open.findLast((a) => !!a.proposal) ?? null;
   if (proposal) return { asks: [], proposal, done: null };
   return { asks: [], proposal: null, done: openDoneOf(events) };
@@ -73,7 +80,7 @@ export function dockOf(events: ChatEvent[], live: boolean, me: string | null = n
  *  still with the orchestrator, which come back as cards). Same rule on the iPhone and Android (`replyArchive`). */
 export function replyArchiveOf(events: ChatEvent[], dock: Dock, task: { busy?: boolean; status: string; pending?: string | null }, unanswered: number): string | null {
   if (task.busy || task.status !== 'input') return null;
-  if (unanswered || openCardOf(dock)) return null;
+  if (unanswered || openCardOf(dock) || dock.stack) return null;
   const last = events.findLast((e) => !e.hidden && (e.kind === 'user' || e.kind === 'ask' || e.kind === 'done' || e.kind === 'assistant'));
   return last?.kind === 'assistant' ? last.id : null;
 }
@@ -155,9 +162,10 @@ export const withNoteLabel = (label: string, note: string): string => (note.trim
 
 /** The done card's buttons: the next steps (not reminders) as one list, the first one the recommendation,
  *  reminders as bell chips. `keys`: the step index of number key n is keys[n - 1]. */
-export function doneSteps(steps: NextStep[]): { primary: number | null; more: number[]; remind: number[]; keys: number[]; main: 'step' | 'remind' | 'archive' } {
+export function doneSteps(steps: NextStep[], reminded: number[] = []): { primary: number | null; more: number[]; remind: number[]; keys: number[]; main: 'step' | 'remind' | 'archive' } {
   const plain = steps.flatMap((s, i) => (s.kind === 'remind' ? [] : [i]));
-  const remind = steps.flatMap((s, i) => (s.kind === 'remind' ? [i] : []));
+  // A reminder that is already set is not offered again.
+  const remind = steps.flatMap((s, i) => (s.kind === 'remind' && !reminded.includes(i) ? [i] : []));
   return {
     primary: plain[0] ?? null,
     more: plain.slice(1),
@@ -218,7 +226,7 @@ export function cardAnswers(events: ChatEvent[]): Record<string, CardAnswer> {
   let waiting: AskEv[] = [];
   for (const e of events) {
     if (e.hidden) continue;
-    if (e.kind === 'ask' && e.answered && !e.closed && !e.proposal) waiting.push(e);
+    if (e.kind === 'ask' && e.answered && !e.byOrchestrator && !e.closed && !e.proposal) waiting.push(e);
     else if (e.kind === 'user' && (e.by === 'person' || e.by === 'coordinator') && !e.explain && waiting.length) {
       // A side question the card stayed open for (stamped `asks`) answers no card: the pick after it does.
       const left: AskEv[] = [];

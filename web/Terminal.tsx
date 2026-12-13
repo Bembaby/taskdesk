@@ -15,7 +15,9 @@ const openUrl = (url: string) => window.open(url, '_blank', 'noopener');
 /** id "": the service is still starting it (the pane shows at once). token: which start this pane waits for. */
 export type TermSpec = { id: string; label: string; autoClose?: boolean; token?: string };
 
-export function TerminalPane({ spec, onClose }: { spec: TermSpec; onClose: () => void }) {
+/** `docked`: a tab of the right panel (a task's shell, T), else the sheet along the bottom of the chat (sign-ins).
+ *  `hidden`: another tab shows; the session and its output stay. */
+export function TerminalPane({ spec, onClose, docked = false, hidden = false }: { spec: TermSpec; onClose: () => void; docked?: boolean; hidden?: boolean }) {
   const tr = useT();
   const ref = useRef<HTMLDivElement>(null);
   const [exit, setExit] = useState<number | null>(null);
@@ -108,7 +110,7 @@ export function TerminalPane({ spec, onClose }: { spec: TermSpec; onClose: () =>
   }, [exit, spec.autoClose, onClose]);
 
   return (
-    <div className="term">
+    <div className={docked ? "term docked" : "term"} hidden={hidden}>
       <div className="term-head">
         <span className="term-title">{spec.label}</span>
         {!spec.id && <span className="term-starting">{tr("Starting…")}</span>}

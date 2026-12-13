@@ -1,0 +1,120 @@
+{
+  "about": "One Settings for every Taskdesk app. The desktop/web Settings is the basis: the same groups, sections, order and labels on web, iPhone and Android. Each app keeps its own list in code (web/settingstree.ts, ios/Taskdesk/SettingsTree.swift, android/.../SettingsTree.kt) and a test in each app checks it against this file, so a change here fails every app until all of them follow. `on` lists the apps that show a section or row; one that is left out says why in `why` (`later`: not built there yet, see `.claude/rules/settings-parity.md`). Runtime conditions (shared server, admin, a feature switch, the demo) are not part of this file: an app may hide an entry at runtime, never move or rename it. Labels are the English source texts (tr keys).",
+  "groups": ["Preferences", "AI", "Access", "Devices", "Taskdesk"],
+  "profile": { "id": "profile", "label": "Profile", "sub": "Profile and notifications", "on": ["web", "ios", "android"] },
+  "sections": [
+    { "id": "behavior", "label": "Tasks and replies", "group": "Preferences", "on": ["web", "ios", "android"] },
+    { "id": "voice", "label": "Dictation", "group": "Preferences", "on": ["web", "ios", "android"] },
+    { "id": "features", "label": "Optional features", "group": "Preferences", "on": ["web"], "why": "later" },
+    { "id": "accounts", "label": "AI models", "group": "AI", "on": ["web", "ios", "android"] },
+    { "id": "memory", "label": "Memory", "group": "AI", "on": ["web"], "why": "later" },
+    { "id": "chats", "label": "Chat apps", "group": "AI", "on": ["web"], "why": "later" },
+    { "id": "connectors", "label": "Connectors", "group": "Access", "on": ["web", "ios", "android"] },
+    { "id": "passwords", "label": "Passwords and keys", "group": "Access", "on": ["web", "ios", "android"] },
+    { "id": "secrets", "label": "Keys", "group": "Access", "on": ["web"], "why": "later" },
+    { "id": "webhooks", "label": "Webhooks", "group": "Access", "on": ["web"], "why": "later" },
+    { "id": "browser", "label": "Agent browser", "group": "Access", "on": ["web"], "why": "later" },
+    { "id": "mac", "label": "Your computer", "group": "Devices", "on": ["web", "ios", "android"] },
+    { "id": "places", "label": "Environments", "group": "Devices", "on": ["web", "ios", "android"] },
+    { "id": "phone", "label": "Phone app", "group": "Devices", "on": ["web"], "why": "pairs a phone; the phone is the other end" },
+    { "id": "general", "label": "Updates and system", "group": "Taskdesk", "on": ["web", "ios", "android"] },
+    { "id": "usage", "label": "Usage and costs", "group": "Taskdesk", "on": ["web", "ios", "android"] },
+    { "id": "care", "label": "Maintenance", "group": "Taskdesk", "on": ["web", "ios", "android"] },
+    { "id": "people", "label": "Team", "group": "Taskdesk", "on": ["web"], "why": "later" }
+  ],
+  "pages": {
+    "profile": [
+      { "title": "", "rows": [
+        { "label": "Your name", "on": ["web", "ios", "android"] },
+        { "label": "Profile picture", "on": ["web"], "why": "later" },
+        { "label": "Signed in as", "on": ["web", "ios", "android"] },
+        { "label": "Language", "on": ["web", "ios", "android"] },
+        { "label": "Task names in the app's language", "on": ["web", "ios", "android"] }
+      ] },
+      { "title": "Notifications", "rows": [
+        { "label": "This browser", "on": ["web"], "why": "the browser's own notifications" },
+        { "label": "With no tab open", "on": ["web"], "why": "the browser's own notifications" },
+        { "label": "Bring Taskdesk to the front when a task needs you", "on": ["web"], "why": "a window on the computer" },
+        { "label": "Sound when a task needs you", "on": ["web"], "why": "a phone uses its own notification sound" },
+        { "label": "Notifications", "on": ["ios", "android"], "why": "push to this phone" }
+      ] },
+      { "title": "What reaches this device", "rows": [], "on": ["ios", "android"], "why": "the kinds of push for this phone" }
+    ],
+    "behavior": [
+      { "title": "Task list", "rows": [
+        { "label": "Sort by urgency", "on": ["web"], "why": "later" },
+        { "label": "Open the next task after a decision", "on": ["web", "ios", "android"] },
+        { "label": "Working tasks in their own tab", "on": ["web", "ios", "android"] },
+        { "label": "Show Bots", "on": ["web"], "why": "later" },
+        { "label": "Only my tasks", "on": ["web"], "why": "later" }
+      ] },
+      { "title": "Agents", "on": ["web"], "why": "later", "rows": [
+        { "label": "Default folder", "on": ["web"], "why": "later" },
+        { "label": "Follow-ups in the same task", "on": ["web"], "why": "later" }
+      ] },
+      { "title": "Input", "rows": [
+        { "label": "Voice input", "on": ["web", "ios", "android"] },
+        { "label": "Undo send", "on": ["web"], "why": "the Inbox is on the computer only" },
+        { "label": "Open links in", "on": ["web", "ios", "android"] }
+      ] },
+      { "title": "This device", "on": ["ios", "android"], "why": "phone screens and touch", "rows": [
+        { "label": "Chat full width on a wide screen", "on": ["ios", "android"] },
+        { "label": "Haptics", "on": ["ios", "android"] },
+        { "label": "Quick link", "on": ["ios", "android"] }
+      ] },
+      { "title": "Advanced", "on": ["web"], "why": "later", "rows": [
+        { "label": "Scheduled runs decide what needs you", "on": ["web"], "why": "later" },
+        { "label": "Shortcut hints", "on": ["web"], "why": "keys on a keyboard" },
+        { "label": "Compact long chats at", "on": ["web"], "why": "later" }
+      ] }
+    ],
+    "voice": [
+      { "title": "", "rows": [
+        { "label": "Speech service", "on": ["web", "ios", "android"] },
+        { "label": "Test dictation", "on": ["web"], "why": "later" },
+        { "label": "Languages", "on": ["web"], "why": "later" },
+        { "label": "Live text", "on": ["ios", "android"], "why": "the phone's own quick preview while you speak" }
+      ] },
+      { "title": "Microphone", "on": ["web"], "why": "the phone has one microphone", "rows": [] },
+      { "title": "Your dictionary", "on": ["web"], "why": "later", "rows": [] },
+      { "title": "Your snippets", "on": ["web"], "why": "later", "rows": [] }
+    ],
+    "care": [
+      { "title": "Automatic repairs", "rows": [
+        { "label": "Updates", "on": ["ios", "android"], "why": "the desktop shows updates in General" },
+        { "label": "Nightly check-up", "on": ["web", "ios", "android"] },
+        { "label": "Last check-up", "on": ["web", "ios", "android"] }
+      ] },
+      { "title": "Bug reports", "rows": [
+        { "label": "Report a bug or share an idea", "on": ["web", "ios", "android"] },
+        { "label": "Show all reported bugs", "on": ["web", "ios", "android"] }
+      ] },
+      { "title": "Failures, last 7 days", "rows": [
+        { "label": "Show all failures", "on": ["web", "ios", "android"] }
+      ] },
+      { "title": "Advanced", "rows": [
+        { "label": "Repair failures at once", "on": ["web", "ios", "android"] },
+        { "label": "Send problems to the Taskdesk team", "on": ["web", "ios", "android"] },
+        { "label": "GitHub", "on": ["web", "ios", "android"] },
+        { "label": "Offer a report when Taskdesk hits an error", "on": ["web", "ios", "android"] }
+      ] }
+    ],
+    "general": [
+      { "title": "", "rows": [
+        { "label": "Updates", "on": ["web", "ios", "android"] }
+      ] },
+      { "title": "Server", "rows": [
+        { "label": "Address", "on": ["web", "ios", "android"] },
+        { "label": "Your servers", "on": ["web", "ios", "android"] }
+      ] },
+      { "title": "Update settings", "rows": [] },
+      { "title": "Private sessions", "on": ["web"], "why": "windows on the computer", "rows": [] },
+      { "title": "Bring in sessions", "on": ["web"], "why": "sessions on the computer", "rows": [] },
+      { "title": "Help", "rows": [
+        { "label": "Keyboard shortcuts", "on": ["web"], "why": "keys on a keyboard" },
+        { "label": "Welcome tour", "on": ["web"], "why": "later" },
+        { "label": "Privacy policy", "on": ["web", "ios", "android"] }
+      ] }
+    ]
+  }
+}

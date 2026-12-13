@@ -1,5 +1,6 @@
 // The Taskdesk network (mesh.ts, meshshare.ts, docs/mesh.md): the person's devices and network-only share links.
-//   GET    /api/mesh                 → { on, control, devices }
+//   GET    /api/mesh                 → { on, control, devices }; a device that is the person's computer running tasks has
+//                                       `place` (its place id, "my-mac"): the apps show it once, as that place
 //   POST   /api/mesh/join {kind}     → { code, control, target, expires }: a one-time code for a new device (the person
 //                                       only, never an agent)
 //   DELETE /api/mesh/devices/:id     → the person's own device leaves the network
@@ -14,6 +15,7 @@ import { createShare, deleteShare, listShares, shareDeepLink, sharePath } from '
 import { isAdmin } from '../authz.ts';
 import { isMultiplayer } from '../people.ts';
 import { mobileToken, mobileTokenFor } from '../mobile.ts';
+import { placeOfDevice } from '../macplace.ts';
 
 const blockedPorts = () => [Number(process.env.TASKDESK_PORT || 5270), Number(process.env.TASKDESK_MOBILE_PORT || 5272)].filter((n) => Number.isInteger(n) && n > 0);
 
@@ -24,7 +26,7 @@ export function register(router: Router) {
     const cfg = meshConfig();
     try {
       if (method === 'GET' && parts.length === 2) {
-        return json(res, 200, { on: !!cfg, control: cfg?.control ?? null, devices: cfg ? await meshDevices(ctx) : [] });
+        return json(res, 200, { on: !!cfg, control: cfg?.control ?? null, devices: cfg ? (await meshDevices(ctx)).map((d) => ({ ...d, place: placeOfDevice(ctx.person, d.name) })) : [] });
       }
       if (method === 'POST' && parts[2] === 'join' && parts.length === 3) {
         const body = (await readBody(req)) as { kind?: unknown };

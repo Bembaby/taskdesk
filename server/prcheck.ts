@@ -7,6 +7,7 @@ import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { cleanEnv } from './env.ts';
+import { GH_OUT_CAP, capOutput } from './capout.ts';
 import type { Person } from './people.ts';
 import { runAs } from './runas.ts';
 
@@ -58,12 +59,11 @@ function prState(person: Person | undefined, ref: PrRef): Promise<'open' | 'clos
       } catch {
         return done(null);
       }
-      let out = '';
-      child.stdout?.on('data', (d: Buffer) => (out += d.toString()));
+      const out = capOutput(child, [child.stdout], GH_OUT_CAP);
       child.stderr?.resume();
       const timer = setTimeout(() => (child.kill(), done(null)), 15_000);
       child.once('error', () => (clearTimeout(timer), done(null)));
-      child.once('exit', (code) => (clearTimeout(timer), done(code === 0 ? parseState(out) : null)));
+      child.once('exit', (code) => (clearTimeout(timer), done(code === 0 && !out.over ? parseState(out.text) : null)));
       return;
     }
     execFile('gh', ['api', api, '--jq', '.state'], { env: cleanEnv(), timeout: 15_000 }, (err, out) => done(err ? null : parseState(String(out))));

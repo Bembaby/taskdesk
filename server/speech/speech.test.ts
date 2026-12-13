@@ -1,5 +1,6 @@
 // The pure rules of server/speech (catalog, prefs, cloud requests, words) and the model store's download (resume,
 // checksum) against a fake fetch.
+import '../testkeychain.ts'; // first: this test keeps its keys in its own files, never in the Keychain (#1883)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
@@ -129,6 +130,24 @@ test('store: downloads with resume, checks the hash, refuses a wrong file', asyn
     assert.match(store.stateOf('test/bad').error ?? '', /checksum/);
   } finally {
     globalThis.fetch = real;
+  }
+});
+
+test('store: fetchInto rejects cleanly when opening the output file fails instead of crashing', async () => {
+  const body = crypto.randomBytes(256);
+  const m = { id: 'test/eisdir', revision: 'r', filename: 'eisdir.gguf', size: 1_000_000, sha256: '0'.repeat(64) };
+  const part = path.join(store.MODELS_DIR, 'eisdir.gguf.part');
+  fs.mkdirSync(part, { recursive: true });
+  const real = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(body, { status: 206 })) as typeof fetch;
+  try {
+    await assert.rejects(
+      store.fetchInto(m, part, { downloaded: 0, abort: new AbortController() }),
+      (err: NodeJS.ErrnoException) => err.code === 'EISDIR',
+    );
+  } finally {
+    globalThis.fetch = real;
+    fs.rmSync(part, { recursive: true, force: true });
   }
 });
 

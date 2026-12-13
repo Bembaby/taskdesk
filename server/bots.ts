@@ -190,7 +190,7 @@ export type BotStats = {
   spent: number;
   budget: number;
   budgetState: BudgetState;
-  /** Claude use of the Bot and its workers this week (list-price equivalent, Settings › Usage); information only. */
+  /** Claude use of the Bot and its workers this week (list-price equivalent, Settings › Usage and costs); information only. */
   aiCost: number;
   /** All its routines: checks, runs started and runs that ended quiet (WorkflowJob.tally). */
   tally?: { checks: number; runs: number; quiet: number };

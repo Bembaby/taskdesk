@@ -49,7 +49,7 @@ enum TodoRules {
     /// The label of a due date already parsed (`d` = `date(due)`).
     static func label(_ due: String, at d: Date, now: Date = Date()) -> (text: String, tone: Tone) {
         let cal = Calendar.current
-        let days = cal.dateComponents([.day], from: cal.startOfDay(for: now), to: cal.startOfDay(for: d)).day ?? 0
+        let days = daysAway(d, now: now)
         // Day and month names in the app's language (English as before: en_US_POSIX, like the web and Android, TodoRules.kt).
         let german = L10n.shared.lang == .de
         let locale = german ? L10n.shared.locale : Locale(identifier: "en_US_POSIX")
@@ -66,12 +66,19 @@ enum TodoRules {
         return ("\(formatter(format, locale).string(from: d))\(time)", .later)
     }
 
+    /// Calendar days from today to `d`: 0 today, 1 tomorrow, -1 yesterday.
+    static func daysAway(_ d: Date, now: Date) -> Int {
+        let cal = Calendar.current
+        return cal.dateComponents([.day], from: cal.startOfDay(for: now), to: cal.startOfDay(for: d)).day ?? 0
+    }
+
+    /// Which heading a to-do sorts under: by calendar day, like its label, so a day is never split in two.
     static func bucket(_ due: String?, now: Date = Date()) -> String {
         guard let due, let d = date(due) else { return "No date" }
         switch label(due, at: d, now: now).tone {
         case .overdue: return "Overdue"
         case .today: return "Today"
-        default: return d.timeIntervalSince(now) < 7 * 86400 ? "Next 7 days" : "Later"
+        default: return daysAway(d, now: now) < 7 ? "Next 7 days" : "Later"
         }
     }
 

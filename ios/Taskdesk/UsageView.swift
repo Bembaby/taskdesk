@@ -171,11 +171,11 @@ struct ProviderUsage: Codable, Identifiable {
     }
 }
 
-/// Every AI provider the person's tasks may use, all as equals (Claude accounts, Google Antigravity, OpenAI Codex,
-/// OpenRouter, …): where each stands at its usage limits, when they reset, and whether tasks can use it now.
-struct UsageView: View {
+/// Settings › AI models: every AI provider the person's tasks may use, all as equals (Claude accounts, Google
+/// Antigravity, OpenAI Codex, OpenRouter, …): where each stands at its usage limits, when they reset, and whether tasks
+/// can use it now; Add an account or key. What the work cost is Settings › Usage and costs (UsageReportView).
+struct AIModelsView: View {
     @EnvironmentObject var store: Store
-    @Environment(\.dismiss) private var dismiss
     @State private var accounts: [AccountUsage]?
     @State private var providers: [ProviderUsage]?
     @State private var loadingProviders = false
@@ -210,92 +210,73 @@ struct UsageView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                LazyVStack(spacing: 12) {
-                    if let error {
-                        Label(error, systemImage: "wifi.exclamationmark").font(.footnote).foregroundStyle(Palette.danger)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+        ScrollView {
+            LazyVStack(spacing: 12) {
+                if let error {
+                    Label(error, systemImage: "wifi.exclamationmark").font(.footnote).foregroundStyle(Palette.danger)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if accounts == nil && error == nil {
+                    ProgressView().padding(.top, 40)
+                } else {
+                    if shown.isEmpty && vendorSections.isEmpty && !loadingProviders {
+                        Text(ProviderUsage.noProvider).font(.subheadline).foregroundStyle(Palette.inkFaint)
+                            .multilineTextAlignment(.center).padding(.top, 40)
                     }
-                    // The web's Settings › Usage: what the work cost (list price, actually paid, subscriptions, breakdowns).
-                    NavigationLink { UsageReportView() } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: "chart.bar.xaxis").foregroundStyle(Palette.inkMuted)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(tr("Cost")).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink)
-                                Text(tr("List price, actually paid, subscriptions, per day, kind and task"))
-                                    .font(.caption).foregroundStyle(Palette.inkFaint).multilineTextAlignment(.leading)
-                            }
-                            Spacer(minLength: 4)
-                            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                    // Claude is a section like the others: shown only with accounts, in the same order (ready first, then by name).
+                    ForEach(sections) { section in
+                        switch section {
+                        case .claude:
+                            SectionHeading(title: "Claude").padding(.top, 6)
+                            ForEach(shown) { a in UsageCard(account: a) }
+                            Text(tr("Your tasks use the first account in your order that has room. Pull down to check every account now."))
+                                .font(.caption).foregroundStyle(Palette.inkFaint)
+                                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4).padding(.top, 4)
+                        case .vendor(let v):
+                            SectionHeading(title: v.label).padding(.top, 6)
+                            ForEach(v.providers) { p in ProviderUsageCard(provider: p) }
                         }
-                        .padding(14)
-                        .raisedCard()
                     }
-                    .buttonStyle(.plain)
-                    if accounts == nil && error == nil {
-                        ProgressView().padding(.top, 40)
-                    } else {
-                        if shown.isEmpty && vendorSections.isEmpty && !loadingProviders {
-                            Text(ProviderUsage.noProvider).font(.subheadline).foregroundStyle(Palette.inkFaint)
-                                .multilineTextAlignment(.center).padding(.top, 40)
-                        }
-                        // Claude is a section like the others: shown only with accounts, in the same order (ready first, then by name).
-                        ForEach(sections) { section in
-                            switch section {
-                            case .claude:
-                                SectionHeading(title: "Claude").padding(.top, 6)
-                                ForEach(shown) { a in UsageCard(account: a) }
-                                Text(tr("Your tasks use the first account in your order that has room. Pull down to check every account now."))
-                                    .font(.caption).foregroundStyle(Palette.inkFaint)
-                                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4).padding(.top, 4)
-                            case .vendor(let v):
-                                SectionHeading(title: v.label).padding(.top, 6)
-                                ForEach(v.providers) { p in ProviderUsageCard(provider: p) }
+                    if store.addsAccounts {
+                        Button { adding = true } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: "plus.circle").foregroundStyle(Palette.inkMuted)
+                                Text(tr("Add an account or key")).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink)
+                                Spacer(minLength: 4)
                             }
+                            .padding(14)
+                            .raisedCard()
                         }
-                        if store.addsAccounts {
-                            Button { adding = true } label: {
-                                HStack(spacing: 10) {
-                                    Image(systemName: "plus.circle").foregroundStyle(Palette.inkMuted)
-                                    Text(tr("Add an account or key")).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink)
-                                    Spacer(minLength: 4)
-                                }
-                                .padding(14)
-                                .raisedCard()
-                            }
-                            .buttonStyle(.plain)
-                            .padding(.top, 6)
+                        .buttonStyle(.plain)
+                        .padding(.top, 6)
+                    }
+                    if loadingProviders && vendorSections.isEmpty && accounts != nil {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text(tr("Checking providers…")).font(.caption).foregroundStyle(Palette.inkFaint)
                         }
-                        if loadingProviders && vendorSections.isEmpty && accounts != nil {
-                            HStack(spacing: 8) {
-                                ProgressView().controlSize(.small)
-                                Text(tr("Checking providers…")).font(.caption).foregroundStyle(Palette.inkFaint)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 4).padding(.top, 6)
-                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 4).padding(.top, 6)
                     }
                 }
-                .padding(16)
             }
-            .background(Palette.bg)
-            .refreshable { await load(refresh: true) }
-            .task { await load(refresh: false) }
-            .navigationTitle(tr("Usage"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                // Add an account or a provider key (AddAccountView.swift); a shared server or a single computer.
-                if store.addsAccounts {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button { adding = true } label: { Image(systemName: "plus") }.accessibilityLabel(tr("Add account"))
-                    }
+            .padding(16)
+        }
+        .background(Palette.bg)
+        .refreshable { await load(refresh: true) }
+        .task { await load(refresh: false) }
+        .navigationTitle(tr(SettingsTree.entry("accounts").key))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            // Add an account or a provider key (AddAccountView.swift); a shared server or a single computer.
+            if store.addsAccounts {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { adding = true } label: { Image(systemName: "plus") }.accessibilityLabel(tr("Add account"))
                 }
-                ToolbarItem(placement: .confirmationAction) { Button(tr("Done")) { dismiss() } }
             }
-            .sheet(isPresented: $adding) {
-                AddAccountsView { Task { await load(refresh: false) } }
-            }
+        }
+        .sheet(isPresented: $adding) {
+            AddAccountsView { Task { await load(refresh: false) } }
         }
     }
 
@@ -475,11 +456,11 @@ private struct UsageCard: View {
                 HStack(spacing: 10) {
                     if let onRelogin {
                         Button(action: onRelogin) { CardButtonLabel(text: tr("Sign in again"), primary: onUse == nil) }
-                            .buttonStyle(PressStyle()).disabled(busy)
+                            .buttonStyle(PressableStyle()).disabled(busy)
                     }
                     if let onUse {
                         Button(action: onUse) { CardButtonLabel(text: busy ? tr("Switching…") : tr("Use this account"), primary: true) }
-                            .buttonStyle(PressStyle()).disabled(busy)
+                            .buttonStyle(PressableStyle()).disabled(busy)
                     }
                     Spacer(minLength: 0)
                 }

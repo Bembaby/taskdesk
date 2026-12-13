@@ -1,5 +1,5 @@
 // Taskdesk setup relay (Cloudflare Worker). A new Taskdesk server set up without SSH (docs/deploy.md, "Without SSH")
-// reports its install's progress and, at the end, a join code for its first person. The person's desktop app or the
+// reports its install's progress and, at the end, an invite link for its first person. The person's desktop app or the
 // website's /setup page reads it here. The report is sealed on the server with a key only the person's claim token holds
 // (electron/setupclaim.cjs, scripts/server/setup-report.mjs), so the relay keeps nothing it can read:
 //   - per setup: the token's id, the hash of a write secret (derived from the key), the newest sealed report, its
@@ -129,6 +129,7 @@ async function put(req, env, id, cors) {
   const now = Date.now();
   const r = await row(env, id);
   if (!r) {
+    if (await isGone(env, id)) return json(410, { ok: false, error: 'gone' });
     // A new setup: the first writer sets the write secret's hash.
     if (await over(env.DB, `new:${ip}`, LIMITS.createPerHour, 3600)) return json(429, { ok: false, error: 'rate_limited' }, { 'retry-after': '3600' });
     const ins = await env.DB.prepare('INSERT INTO setups (id, write_hash, seq, sealed, created, at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING')
@@ -156,6 +157,7 @@ async function del(req, env, id, cors) {
   const write = bearer(req);
   if (!write) return json(401, { ok: false, error: 'unauthorized' });
   if ((await idOf(write)) !== id) return json(403, { ok: false, error: 'forbidden' });
+  if (await over(env.DB, `put:${await ipKey(req, env)}`, LIMITS.putPerHour, 3600)) return json(429, { ok: false, error: 'rate_limited' }, { 'retry-after': '600' });
   const r = await row(env, id);
   if (r && !sameHex(r.write_hash, await sha256(write))) return json(403, { ok: false, error: 'forbidden' });
   // The report goes, the id stays taken for 30 days (a later PUT under it gets 410).

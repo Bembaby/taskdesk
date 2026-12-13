@@ -18,7 +18,7 @@ import { planOf, showPlan } from './plan.ts';
 import { StepsPanel } from './Steps.tsx';
 import { t, uiLocale, useT } from './i18n.ts';
 import { contextPct, loadFolded, loadOrder, moveBy, moveTo, saveFolded, saveOrder, type SectionId, toggleFold } from './panelorder.ts';
-import { Dot, Progress, Segmented, Badge, Button, IconButton, Skeleton } from "./ui.tsx";
+import { Dot, Empty, Progress, Segmented, Badge, Button, IconButton, Skeleton } from "./ui.tsx";
 
 const URL_RE = /\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)|(https?:\/\/[^\s)<>"'`\]]+)/g;
 const MEDIA_RE = /\.(mp4|webm|mov|png|jpe?g|gif|webp)$/i;
@@ -172,7 +172,7 @@ function firstSentence(text: string) {
 }
 
 type PanelProps = { task: Task; events: ChatEvent[] | undefined; info: GitInfo | null; onConnectors: () => void; onPreview?: (l: Link) => void;
-  /** The person's own default (Settings › Behavior › Compact at): 1M instead of 400k. */
+  /** The person's own default (Settings › Tasks and replies › Compact at): 1M instead of 400k. */
   fullContext?: boolean };
 
 type OutKind = 'artifact' | 'pr' | 'local' | 'link' | 'media' | 'doc' | 'file';
@@ -330,7 +330,7 @@ function Env({ task, info, onConnectors }: Omit<PanelProps, 'events'>) {
   );
 }
 
-/** How full the session's context is. Where it compacts is a setting (Settings › Behavior › Compact at; ⇧K for one
+/** How full the session's context is. Where it compacts is a setting (Settings › Tasks and replies › Compact at; ⇧K for one
  *  task), not a control here. Other engines can report their own capacity. */
 function ContextSection({ task, fullContext }: { task: Task; fullContext: boolean }) {
   const tr = useT();
@@ -355,7 +355,8 @@ function TaskBrief({ task }: { task: Task }) {
   useEffect(() => {
     if (!task.brief && task.prompt) api.brief(task.id).catch(() => {});
   }, [task.id, task.brief, task.prompt]);
-  const text = task.brief ?? firstSentence(task.prompt);
+  // A task can come without its prompt (an older or imported one): no brief then, never a crash.
+  const text = task.brief ?? (task.prompt ? firstSentence(task.prompt) : '');
   // The header shows the title already: no second copy of it.
   if (!text || text.trim().replace(/[.!?]$/, '') === task.title.trim()) return null;
   return (
@@ -505,6 +506,18 @@ function Movable({ sections }: { sections: Record<SectionId, ReactNode> }) {
         </div>
       ))}
     </>
+  );
+}
+
+/** The right panel's Background jobs tab: the subagents this task runs (and the finished ones behind a toggle). The
+ *  session's background shells are not in the task's data, so they are not listed here. */
+export function JobsPanel({ task }: { task: Task }) {
+  const tr = useT();
+  const list = task.subagents ?? [];
+  return (
+    <div className="rp-jobs">
+      {list.length ? <RunningCard key={`j${task.id}`} list={list} /> : <Empty size="sm" center icon={<I.orchestrator />} title={tr('No background jobs')}>{tr('Subagents the agent starts show here while they run.')}</Empty>}
+    </div>
   );
 }
 

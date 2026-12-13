@@ -50,9 +50,10 @@ export function normalize(d) {
     if (!rest) break;
     if (/^[a-z]/i.test(rest)) {
       cmd = rest[0];
+      n = counts[cmd.toLowerCase()];
+      if (n === undefined) throw new Error(`unknown path command '${cmd}' at ${i}`);
       i++;
       out.push(cmd);
-      n = counts[cmd.toLowerCase()];
       if (n === 0) continue;
     }
     if (n === 0) throw new Error(`numbers after z at ${i}`);

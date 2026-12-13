@@ -32,7 +32,11 @@ chmod 700 "/Users/$owner"   # the person's home: closed to other users (tdci)
 
 echo "== 3/3 runner as root-owned LaunchDaemon"
 uid="$(id -u "$owner")"
-for l in "$(ls "/Users/$owner/Library/LaunchAgents" | grep -m1 '^actions\.runner\..*\.plist$' || true)" dev.taskdesk.ci-runner-gate.plist; do
+runner_plist=''
+for p in "/Users/$owner/Library/LaunchAgents"/actions.runner.*.plist; do
+  if [ -f "$p" ]; then runner_plist="${p##*/}"; break; fi
+done
+for l in "$runner_plist" dev.taskdesk.ci-runner-gate.plist; do
   [ -n "$l" ] && [ -f "/Users/$owner/Library/LaunchAgents/$l" ] || continue
   launchctl bootout "gui/$uid" "/Users/$owner/Library/LaunchAgents/$l" 2>/dev/null || true
   rm -f "/Users/$owner/Library/LaunchAgents/$l"

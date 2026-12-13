@@ -7,7 +7,7 @@
 // that name as Tailscale-User-Login, and personByLogin (people.ts) maps it to the person. Only Taskdesk makes these
 // users (through Headscale's unix socket, which only root and the service may open), so the name is a fact, not a claim.
 //
-// A join code carries the control URL, the server's name on the mesh and a one-time key of the person's own user,
+// An invite link carries the control URL, the server's name on the mesh and a one-time key of the person's own user,
 // valid for 30 minutes. Only the person may get one (never an agent: an agent could add a machine it controls as the
 // person's device). The key never goes into a log or a task event.
 import { execFile } from 'node:child_process';
@@ -30,12 +30,12 @@ export function meshConfig(env = process.env): { control: string; target: string
 }
 
 /** Why a request that names no person of this server is refused (index.ts): on a server with the Taskdesk network the
- *  way in is a join code, not a Tailscale login (`api`: the JSON error, else the page's text). Pure. */
+ *  way in is an invite link, not a Tailscale login (`api`: the JSON error, else the page's text). Pure. */
 export function notAPersonText(api: boolean, mesh: boolean): string {
   if (mesh)
     return api
-      ? 'Forbidden: this device is not on this server\'s Taskdesk network as one of its people. Join it with a code from Settings › Places › Taskdesk network on a device that is in already (or sign in with a Tailscale login of this server).'
-      : 'Forbidden: open Taskdesk in the desktop app or the phone app after joining this server\'s Taskdesk network with a code from Settings › Places › Taskdesk network on a device that is in already (or through its Tailscale name with a login of this server).';
+      ? 'Forbidden: this device is not on this server\'s Taskdesk network as one of its people. Connect to it with an invite link from Settings › Environments › Taskdesk network on a device that is in already (or sign in with a Tailscale login of this server).'
+      : 'Forbidden: open Taskdesk in the desktop app or the phone app after connecting to this server\'s Taskdesk network with an invite link from Settings › Environments › Taskdesk network on a device that is in already (or through its Tailscale name with a login of this server).';
   return api ? 'Forbidden: sign in with a Tailscale login of this server.' : 'Forbidden: open Taskdesk through its Tailscale name with a login of this server.';
 }
 
@@ -91,12 +91,12 @@ async function userId(name: string, create: boolean): Promise<string | null> {
 
 export type JoinResult = { ok: true; code: string; control: string; target: string; expires: string } | { ok: false; status: number; error: string };
 
-/** A join code for one new device of the person. `kind`: which server address the device needs (the phone apps
+/** An invite link for one new device of the person. `kind`: which server address the device needs (the phone apps
  *  talk to the phone listener). */
 export async function joinCode(ctx: Ctx, kind: 'desktop' | 'phone' = 'desktop', now = Date.now()): Promise<JoinResult> {
   const cfg = meshConfig();
   if (!cfg) return { ok: false, status: 409, error: 'The Taskdesk network is not set up on this server (scripts/server/mesh.sh).' };
-  if (byAgent(ctx)) return { ok: false, status: 403, error: 'Only the person can add a device: Settings › Places › Taskdesk network.' };
+  if (byAgent(ctx)) return { ok: false, status: 403, error: 'Only the person can add a device: Settings › Environments › Taskdesk network.' };
   const user = userFor(ctx);
   if (!user) return { ok: false, status: 403, error: 'Forbidden' };
   const id = await userId(user, true);

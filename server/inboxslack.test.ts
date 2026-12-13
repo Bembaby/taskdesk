@@ -49,3 +49,9 @@ test('sendInput: a Slack reply goes to the channel too only when the person pick
   assert.equal(sendInput(t, s, 'ok', { broadcast: 'yes' }).broadcast, undefined);
   assert.equal(sendInput(t, s, 'ok').broadcast, undefined);
 });
+
+test('doneMirrorActions: Slack threads are marked read while email threads are archived', async () => {
+  const { doneMirrorActions } = await import('./inboxsync.ts');
+  assert.deepEqual(doneMirrorActions('slack'), ['read']);
+  assert.deepEqual(doneMirrorActions('email'), ['archive']);
+});

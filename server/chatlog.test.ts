@@ -59,8 +59,13 @@ test('dates for the tools: a day, a time, the end of a day, junk refused', () =>
   assert.equal(parseWhen('2026-12-03'), at('2026-12-03T00:00'));
   assert.equal(parseWhen('2026-12-03 18:30'), at('2026-12-03T18:30'));
   assert.equal(parseWhen('2026-12-03', true), at('2026-12-04T00:00') - 1);
+  assert.equal(parseWhen('2026-12-03T18:30'), at('2026-12-03T18:30'));
   assert.equal(parseWhen(undefined), undefined);
   assert.throws(() => parseWhen('yesterday'), /Not a date/);
+  // Out-of-range fields roll over inside new Date instead of failing; they are refused too.
+  for (const s of ['2026-02-31', '2026-13-01', '2026-12-03 25:10', '2026-12-03 18:60', '0026-12-03']) {
+    assert.throws(() => parseWhen(s), /Not a date/, s);
+  }
 });
 
 test('new session: only on a new chat day (from 04:00) after 4 h quiet', () => {

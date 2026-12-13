@@ -4,6 +4,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { I } from './icons.tsx';
 import { agoText } from './ago.ts';
 import { api, wsUrl, type MacBrowserStatus, type SiteInfo } from './api.ts';
+import { attachShot, flashNote, shotFile } from './shot.ts';
+import { AreaSelect, type Rect } from './AreaSelect.tsx';
+import { PICK_NOTE_EVENT, PICKED_EVENT, type PickedDetail, type PickNoteDetail } from './Artifact.tsx';
+import type { Picked as PagePick } from './picker.ts';
 import { CloseButton, Surface } from './surface.tsx';
 import { tabForUrl } from './tabpick.ts';
 import { isTyping } from './typing.ts';
@@ -13,6 +17,8 @@ import { Input } from "./components/ui/input.tsx";
 import { Label } from "./components/ui/label.tsx";
 import { Textarea } from "./components/ui/textarea.tsx";
 import { t, uiLocale, useT } from './i18n.ts';
+import { Omnibox } from './Omnibox.tsx';
+import type { HistEntry } from './omnibox.ts';
 
 /** task: the task this tab belongs to (its agent used it, or the person opened it there); at: when, last. */
 type Tab = { id: string; url: string; title: string; task?: string; at?: number; signin?: 'empty' | 'filled' };
@@ -89,6 +95,10 @@ export function ServerBrowser({
   pickingRef.current = picking;
   const [picked, setPicked] = useState<Picked | null>(null);
   const [notes, setNotes] = useState<PickNote[]>([]);
+  // The screenshot button (⇧⌘S): the page in view as a PNG from the server; a note in the corner offers what to do with it.
+  const [marking, setMarking] = useState(false);
+  const [shooting, setShooting] = useState(false);
+  const [flashKey, setFlashKey] = useState(0);
   const pickAt = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   // Take over / hand back: the agents wait while the person has the tab; handing back sends an optional note.
   const [handNote, setHandNote] = useState('');
@@ -239,6 +249,21 @@ export function ServerBrowser({
   const send = useCallback((m: object) => {
     if (ws.current?.readyState === WebSocket.OPEN) ws.current.send(JSON.stringify(m));
   }, []);
+  // The address bar's history: the profile's own (Chrome's history on the server), asked over the live view.
+  const asks = useRef(new Map<number, (list: HistEntry[]) => void>());
+  const closedTabs = useRef<string[]>([]);
+  const shownTabs = useRef<{ id: string; url: string }[]>([]);
+  const askSeq = useRef(0);
+  const historyFor = useCallback(
+    (q: string) =>
+      new Promise<HistEntry[]>((done) => {
+        const id = ++askSeq.current;
+        asks.current.set(id, done);
+        send({ t: 'suggest', id, q });
+        setTimeout(() => asks.current.delete(id) && done([]), 3000);
+      }),
+    [send],
+  );
 
   // On a phone, Fit is the mobile site (the server browser then presents itself as phone Chrome); off is the desktop site.
   const sendFit = useCallback(
@@ -360,12 +385,20 @@ export function ServerBrowser({
               videoEndedOn.current = null;
               startVideo(s);
             }
+            // Tabs that closed (by anyone): ⌘⇧T opens them again, newest first, like a browser.
+            const before = stateRef.current?.tabs ?? [];
+            const now = new Set((m as State).tabs.map((x) => x.id));
+            for (const gone of before) if (!now.has(gone.id) && /^https?:/.test(gone.url)) closedTabs.current = [gone.url, ...closedTabs.current].slice(0, 25);
             stateRef.current = m as State;
             setState(m as State);
-            rememberUrl(taskRef.current, (m as State).url);
-            if (document.activeElement !== addr.current) setAddress(m.url === 'about:blank' ? '' : m.url);
+            setAddress(m.url === 'about:blank' ? '' : m.url);
           } else if (m.t === 'error') setError(m.text);
           else if (m.t === 'pins') setPins(m.list as Pin[]);
+          else if (m.t === 'suggest') {
+            const done = asks.current.get(m.id as number);
+            asks.current.delete(m.id as number);
+            done?.(Array.isArray(m.list) ? (m.list as HistEntry[]) : []);
+          }
           else if (m.t === 'downloads') setDownloads(m.list as Download[]);
           else if (m.t === 'file') saveFile(m.name as string, m.data as string);
           else if (m.t === 'steps') setSteps(m.steps as Step[]);
@@ -375,9 +408,23 @@ export function ServerBrowser({
           } else if (m.t === 'cursor') {
             // The remote page's pointer shape (a hand over links, a text cursor in fields), like Chrome.
             if (stage.current && typeof m.c === 'string' && /^[a-z-]+$/.test(m.c)) stage.current.style.setProperty('--bp-cursor', m.c);
+          } else if (m.t === 'shot') {
+            setShooting(false);
+            if (typeof m.data === 'string' && m.data) {
+              setFlashKey((k) => k + 1);
+              attachShot(taskRef.current, shotFile(m.data), flashNote, tr);
+            } else setError(tr('No screenshot: no page is open.'));
           } else if (m.t === 'picked') {
-            if (m.info) setPicked({ info: m.info as PickInfo, shot: (m.shot as string | null) ?? null, at: pickAt.current });
-            else setError(tr('Nothing to pick there.'));
+            if (!m.info) setError(tr('Nothing to pick there.'));
+            else {
+              // Into the reply box at once (with its picture); the note box after it is optional.
+              const info = m.info as PickInfo;
+              const shot = (m.shot as string | null) ?? null;
+              const task = taskRef.current;
+              const sent = task ? pagePick(info) : undefined;
+              if (task && sent) window.dispatchEvent(new CustomEvent<PickedDetail>(PICKED_EVENT, { detail: { taskId: task, pick: sent, file: shot ? shotFile(shot) : null } }));
+              setPicked({ info, shot, at: pickAt.current, sent });
+            }
           } else if (m.t === 'notice') {
             setError(m.text);
             setTimeout(() => setError((cur) => (cur === m.text ? null : cur)), 8000);
@@ -533,7 +580,7 @@ export function ServerBrowser({
       if (t?.closest?.('.bp-pickbox, .bp-overlay')) return; // the note box and the banners handle their own keys
       if (!inStage) {
         const typing = isTyping(e);
-        if (e.key === 'V' && e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && !typing && onDock) {
+        if (e.key === 'V' && e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && !typing && onDock && !docked) {
           e.preventDefault();
           onDock(!docked);
           return;
@@ -637,6 +684,23 @@ export function ServerBrowser({
     } else send({ t: 'mouse', type: 'mouseReleased', ...pos(e), button: e.button === 2 ? 'right' : 'left', clickCount: e.detail || 1 });
   };
 
+  // The screenshot button (⇧⌘S): drag over an area of the page (a click: the whole view); its picture goes into the
+  // reply box (attachShot), the server takes it sharp from Chrome.
+  const takeShot = () => {
+    if (shooting || !state?.active) return;
+    if (pickingRef.current) togglePickRef.current(false);
+    setMarking((v) => !v);
+  };
+  const shootArea = (r: Rect) => {
+    setMarking(false);
+    const a = pos({ clientX: r.x, clientY: r.y });
+    const b = pos({ clientX: r.x + r.width, clientY: r.y + r.height });
+    setShooting(true);
+    send({ t: 'shot', x: a.x, y: a.y, w: b.x - a.x, h: b.y - a.y });
+    setTimeout(() => setShooting(false), 10_000);
+  };
+  const takeShotRef = useRef(takeShot);
+  takeShotRef.current = takeShot;
   const togglePick = (on = !pickingRef.current) => {
     setPicking(on);
     setPicked(null);
@@ -686,6 +750,32 @@ export function ServerBrowser({
         e.preventDefault();
         e.stopPropagation();
         send({ t: 'closetab', id: stateRef.current.active });
+      } else if (inPane && (e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 't') {
+        // Like Chrome: ⌘T a new tab, ⌘⇧T the last closed tab again (only with the focus in the browser).
+        e.preventDefault();
+        e.stopPropagation();
+        const task = taskRef.current;
+        if (!e.shiftKey) send({ t: 'newtab', task });
+        else {
+          const url = closedTabs.current.shift();
+          if (url) send({ t: 'newtab', url, task });
+        }
+      } else if (inPane && (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && /^[1-9]$/.test(e.key)) {
+        // Like Chrome: ⌘1–⌘8 that tab, ⌘9 the last one.
+        const list = shownTabs.current;
+        const tab = e.key === '9' ? list[list.length - 1] : list[Number(e.key) - 1];
+        if (!tab) return;
+        e.preventDefault();
+        e.stopPropagation();
+        send({ t: 'tab', id: tab.id });
+      } else if (inPane && e.ctrlKey && e.key === 'Tab') {
+        // Like Chrome: ⌃Tab the next tab, ⌃⇧Tab the one before.
+        const list = shownTabs.current;
+        if (list.length < 2) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const at = list.findIndex((x) => x.id === stateRef.current?.active);
+        send({ t: 'tab', id: list[(at + (e.shiftKey ? -1 : 1) + list.length) % list.length].id });
       } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'l' && (inPane || !docked)) {
         e.preventDefault();
         e.stopPropagation();
@@ -697,6 +787,10 @@ export function ServerBrowser({
         e.stopPropagation();
         if (e.key.toLowerCase() === 'y') toggleStepsRef.current();
         else toggleFilesRef.current();
+      } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.code === 'KeyS' && (inPane || !docked)) {
+        e.preventDefault();
+        e.stopPropagation();
+        takeShotRef.current();
       } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'c' && (inPane || !docked)) {
         e.preventDefault();
         e.stopPropagation();
@@ -725,6 +819,7 @@ export function ServerBrowser({
 
   // Only the open task's tabs (all tabs when no task is open); the active tab always shows.
   const tabs = (state?.tabs ?? []).filter((t) => !taskId || t.task === taskId || t.id === state?.active);
+  shownTabs.current = tabs;
   const myDownloads = downloads.filter((d) => !taskId || !d.task || d.task === taskId).reverse();
   const dlNew = myDownloads.filter((d) => !dlSeen.has(d.id)).length;
   const sendDownload = async (d: Download) => {
@@ -761,49 +856,31 @@ export function ServerBrowser({
         <IconButton onClick={() => send({ t: 'back' })} tip={tr('Back · ⌘[')} label={tr('Back')}>
           ←
         </IconButton>
-        <IconButton className="hide-narrow" onClick={() => send({ t: 'forward' })} tip={tr('Forward · ⌘]')} label={tr('Forward')}>
+        <IconButton className="hide-narrow bp-fwd" onClick={() => send({ t: 'forward' })} tip={tr('Forward · ⌘]')} label={tr('Forward')}>
           →
         </IconButton>
         <IconButton onClick={() => send({ t: 'reload' })} tip={tr('Reload')} label={tr('Reload')}>
           ↻
         </IconButton>
-        <Input
-          ref={addr}
+        <Omnibox
+          inputRef={addr}
           className="bp-address"
           value={address}
-          placeholder={tr('Search or type an address')}
-          list="bp-suggest"
-          autoCapitalize="off"
-          autoCorrect="off"
-          spellCheck={false}
-          inputMode="url"
-          onChange={(e) => setAddress(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') {
-              e.preventDefault(); // handled: not also the app's ↵ (it would open the reply box)
-              send({ t: 'nav', url: address, task: taskId });
-              stage.current?.focus({ preventScroll: true });
-            } else if (e.key === 'Escape') {
-              e.preventDefault();
-              setAddress(state?.url ?? '');
-              stage.current?.focus({ preventScroll: true });
-            }
-          }}
+          tabs={tabs}
+          history={historyFor}
+          searchLabel={(q) => tr('Search DuckDuckGo for “{q}”', { q })}
+          onGo={(text, row) => send(row?.tab ? { t: 'tab', id: row.tab } : { t: 'nav', url: text, task: taskId })}
+          onForget={(url) => send({ t: 'forget', url })}
+          onDone={() => stage.current?.focus({ preventScroll: true })}
         />
-        <datalist id="bp-suggest">
-          {[...new Set([...taskHistory(taskId), ...tabs.map((t) => t.url)])]
-            .filter((u) => /^https?:/.test(u))
-            .slice(0, 20)
-            .map((u) => (
-              <option key={u} value={u} />
-            ))}
-        </datalist>
         {/* Only on touch screens: a computer has its own keyboard. */}
         {!docked && coarse && (
           <Button size="sm" onClick={() => kbd.current?.focus()} tip={tr('Open the keyboard (phone)')}>
             {tr('Keys')}
           </Button>
         )}
+        {/* The tools: on a narrow dock they give way before Full screen and Close (styles.css, #1822). */}
+        <div className="bp-tools">
         {myDownloads.length > 0 && (
           <Button
             variant={dlOpen ? 'primary' : 'outline'} size="sm" className="bp-dl-chip"
@@ -823,15 +900,27 @@ export function ServerBrowser({
             {tr('Steps')} <span className="bp-count">{mySteps.length}</span>
           </Button>
         )}
-        <Button
-          variant={picking ? 'primary' : 'outline'} size="sm"
+        <IconButton
+          on={picking}
+          className={picking ? 'on' : undefined}
           onClick={() => togglePick()}
-          tip={tr('Pick an element and tell the agent what to change · ⌘⇧C')}
+          tip={picking ? tr('Stop picking · esc') : tr('Pick an element and tell the agent what to change · ⌘⇧C')}
+          label={picking ? tr('Stop picking') : tr('Pick an element')}
         >
-          {tr('Pick')}
-        </Button>
+          <I.pick />
+        </IconButton>
+        <IconButton
+          on={marking}
+          className={marking ? 'on' : undefined}
+          disabled={shooting || !state?.active}
+          onClick={takeShot}
+          tip={marking ? tr('Cancel the screenshot · esc') : tr('Screenshot of an area, into the chat · ⇧⌘S')}
+          label={tr('Screenshot')}
+        >
+          <I.camera />
+        </IconButton>
         <Button
-          variant={fit ? 'primary' : 'outline'} size="sm"
+          variant={fit ? 'primary' : 'outline'} size="sm" className="bp-opt"
           onClick={() => {
             setFit(!fit);
             sendFit(!fit, true);
@@ -840,7 +929,8 @@ export function ServerBrowser({
         >
           {tr(coarse ? (fit ? 'Desktop site' : 'Mobile site') : 'Fit')}
         </Button>
-        {onDock && (
+        </div>
+        {onDock && !docked && (
           <IconButton onClick={() => onDock(!docked)} tip={tr(docked ? 'Full screen · ⇧V' : 'Dock right of the chat · ⇧V')} label={tr(docked ? 'Full screen' : 'Dock')}>
             {docked ? <I.expand /> : <I.dock />}
           </IconButton>
@@ -900,6 +990,7 @@ export function ServerBrowser({
         }}
         onContextMenu={(e) => e.preventDefault()}
       >
+        {flashKey > 0 && <div key={flashKey} className="shot-flash" onAnimationEnd={() => setFlashKey(0)} />}
         {/* Over the page, never above it: a banner coming and going must not change the page's size (Fit lays it out again). */}
         <div className="bp-overlay top">
           {state?.fileChooser && (
@@ -1021,6 +1112,14 @@ export function ServerBrowser({
             canSend={!!taskId}
             onCancel={() => setPicked(null)}
             onAdd={(note, now) => {
+              if (picked.sent && taskId) {
+                // Already in the reply box: the comment goes next to it there.
+                if (note.trim()) window.dispatchEvent(new CustomEvent<PickNoteDetail>(PICK_NOTE_EVENT, { detail: { taskId, pick: picked.sent, note } }));
+                if (note.trim()) send({ t: 'pin', task: taskId, url: picked.info.url, selector: picked.info.selector, rect: picked.info.rect, note });
+                setPicked(null);
+                stage.current?.focus({ preventScroll: true });
+                return;
+              }
               const all = [...notes, { ...picked, note }];
               setPicked(null);
               if (taskId) send({ t: 'pin', task: taskId, url: picked.info.url, selector: picked.info.selector, rect: picked.info.rect, note });
@@ -1155,6 +1254,7 @@ export function ServerBrowser({
         {error && framed ? <Notice tone="danger" inline as="span">{error}</Notice> : <span>{error ? tr('Not connected') : state && !state.running ? tr('The server browser is not running.') : state?.title || tr(status)}</span>}
         <span className="hint">{tr(docked ? 'Click into the page to type.' : 'Click into the page first. Sign-ins stay in the server’s profile; never in Taskdesk.')}</span>
       </div>
+      {marking && <AreaSelect target={stage.current} onDone={shootArea} onCancel={() => setMarking(false)} />}
     </aside>
   );
 }
@@ -1169,31 +1269,6 @@ export function toolLabel(tool: string | undefined): string {
     list_pages: 'looking at the tabs', handle_dialog: 'answering a dialog', emulate: 'changing the view', resize_page: 'resizing the page',
   };
   return words[name] ? t(words[name]) : name ? name.replace(/_/g, ' ') : t('using this browser');
-}
-
-/** Addresses this task visited (newest first), for the address bar's suggestions. */
-const HISTORY_KEY = 'browserHistory';
-function taskHistory(task: string | null): string[] {
-  try {
-    const all = JSON.parse(localStorage.getItem(HISTORY_KEY) ?? '{}') as Record<string, string[]>;
-    return task ? all[task] ?? [] : [];
-  } catch {
-    return [];
-  }
-}
-function rememberUrl(task: string | null, url: string) {
-  if (!task || !/^https?:/.test(url)) return;
-  try {
-    const all = JSON.parse(localStorage.getItem(HISTORY_KEY) ?? '{}') as Record<string, string[]>;
-    const list = [url, ...(all[task] ?? []).filter((u) => u !== url)].slice(0, 30);
-    all[task] = list;
-    // Keep the 40 most recent tasks.
-    const keys = Object.keys(all);
-    for (const k of keys.slice(0, Math.max(0, keys.length - 40))) if (k !== task) delete all[k];
-    localStorage.setItem(HISTORY_KEY, JSON.stringify(all));
-  } catch {
-    // storage full or off: no suggestions
-  }
 }
 
 /** The tab's sign-in lock: open while the login is empty, closed once filled. */
@@ -1227,7 +1302,29 @@ type Step = { id: number; task: string; tool: string; at: number; url: string; t
 type AgentCursor = { kind: string; x?: number; y?: number; text?: string; task?: string | null };
 
 type PickInfo = { url: string; title: string; name: string; selector: string; text: string; html: string; rect: { x: number; y: number; w: number; h: number }; viewport: { w: number; h: number } };
-type Picked = { info: PickInfo; shot: string | null; at: { x: number; y: number } };
+type Picked = { info: PickInfo; shot: string | null; at: { x: number; y: number }; sent?: PagePick };
+
+/** A server browser pick as the reply box's element (picker.ts's shape), for its "Elements picked" block. */
+export function pagePick(info: PickInfo): PagePick {
+  const m = /^([a-z0-9-]+)(?:#([^.\s]+))?((?:\.[^.\s]+)*)/i.exec(info.name) ?? [];
+  const rect = { x: info.rect.x, y: info.rect.y, width: info.rect.w, height: info.rect.h };
+  return {
+    url: info.url,
+    title: info.title,
+    tag: (m[1] ?? 'element').toLowerCase(),
+    ...(m[2] ? { id: m[2] } : {}),
+    classes: (m[3] ?? '').split('.').filter(Boolean),
+    selector: info.selector,
+    path: info.selector,
+    text: info.text,
+    html: info.html,
+    rect,
+    visible: null,
+    viewport: { width: info.viewport.w, height: info.viewport.h },
+    dpr: 1,
+    styles: {},
+  };
+}
 type PickNote = Picked & { note: string };
 
 /** The message for the agent: per element where it is, what it shows, and what the person wants changed. */
@@ -1274,7 +1371,7 @@ function PickBox({ picked, stage, canSend, onCancel, onAdd }: { picked: Picked; 
         rows={3}
         aria-label={tr('What should change here?')}
         value={note}
-        placeholder={tr('What should change here?')}
+        placeholder={picked.sent ? tr('In the chat. What should change here? (optional)') : tr('What should change here?')}
         onChange={(e) => setNote(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === 'Escape') {
@@ -1284,10 +1381,21 @@ function PickBox({ picked, stage, canSend, onCancel, onAdd }: { picked: Picked; 
           } else if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
             e.stopPropagation();
-            onAdd(note, (e.metaKey || e.ctrlKey) && canSend);
+            onAdd(note, !picked.sent && (e.metaKey || e.ctrlKey) && canSend);
           }
         }}
       />
+      {picked.sent ? (
+        <div className="bp-pickrow">
+          <Button size="sm" onClick={onCancel} tip={tr('Close; the element stays in the chat · esc')}>
+            {tr('Close')}
+          </Button>
+          <span className="spacer" />
+          <Button variant="primary" size="sm" disabled={!note.trim()} onClick={() => onAdd(note, false)} tip={tr('Add the comment · ↵')}>
+            {tr('Add the comment')}
+          </Button>
+        </div>
+      ) : (
       <div className="bp-pickrow">
         <Button size="sm" onClick={onCancel}>
           {tr('Cancel')}
@@ -1300,6 +1408,7 @@ function PickBox({ picked, stage, canSend, onCancel, onAdd }: { picked: Picked; 
           {tr('Send')}
         </Button>
       </div>
+      )}
     </div>
   );
 }
@@ -1364,7 +1473,7 @@ export function MacBrowserDialog({ onClose, onDone }: { onClose: () => void; onD
           }
         }}
       >
-        <h2>{tr('Taskdesk Chrome and the server')}</h2>
+        <h2>{tr('Agent browser')}</h2>
         <p className="hint">
           {tr('A Chrome profile of its own, never your personal one. Sign in there to sites the server browser cannot sign in to (passkeys, fingerprint), then send that one site’s login to the server.')}
         </p>

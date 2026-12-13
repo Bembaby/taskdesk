@@ -1,5 +1,6 @@
 // The Slack adapter against a fake Slack (Web API + a Socket Mode WebSocket): connecting the app, linking a user with a
 // one-time code, strangers ignored, buttons that carry their card, Disconnect; plus the mrkdwn and the text rules.
+import './testkeychain.ts'; // first: this test keeps its keys in its own files, never in the Keychain (#1883)
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { until } from './testuntil.ts';
@@ -114,6 +115,19 @@ test('buttons carry their card; Slack gets form fields, blocks as JSON', async (
   );
 });
 
+test('a section cut at 3000 keeps a whole emoji, never half of one', async () => {
+  calls.length = 0;
+  // 2999 characters, then an emoji right where the section's 3000 limit falls, then the rest of a long part.
+  const part = `${'a'.repeat(2999)}😀${'b'.repeat(500)}`;
+  await sl.slackChannel.send(null, { parts: [part], media: [], choices: [{ label: 'Tea' }] } as never);
+  const blocks = JSON.parse(posted().at(-1)!.body.blocks) as { type: string; text: { text: string } }[];
+  assert.equal(blocks[0].type, 'section');
+  const shown = blocks[0].text.text;
+  assert.ok(shown.length <= 3000, "the section stays inside Slack's 3000");
+  assert.ok(!/[\ud800-\udbff]$/.test(shown), 'no section ends in half a pair');
+  assert.ok(shown.endsWith('a'), 'the cut moved back rather than splitting the emoji');
+});
+
 test('a slash command from another direct message answers in the direct message with the app', async () => {
   calls.length = 0;
   sock!.send(JSON.stringify({ type: 'slash_commands', envelope_id: 'sc1', payload: { user_id: 'UADA00001', channel_id: 'D0000009', text: 'help' } }));
@@ -147,4 +161,16 @@ test('mrkdwn out, plain text in', () => {
   assert.equal(sl.fromSlack('see <https://example.com|the site> &amp; <https://example.org> <@U012AB3CD|ada> &lt;3'), 'see the site (https://example.com) & https://example.org @ada <3');
   assert.equal(sl.reactionName('👍'), '+1');
   assert.equal(sl.reactionName('🦄'), null);
+});
+
+test('mrkdwn: a command keeps its first word, on a card and in a one-line ``` span', async () => {
+  const ch = await import('./channels.ts');
+  for (const command of ['sudo systemctl restart nginx', 'reboot', 'cd app\nnpm test']) {
+    const card = ch.cardAsk({ id: 'a', at: 1, kind: 'ask', question: 'Run it?', options: [], links: [], commands: [{ label: 'Run', command }] } as never);
+    assert.ok(sl.toSlack(card).includes('```' + command + '```'), command);
+  }
+  assert.equal(sl.toSlack('```sudo systemctl restart nginx```'), '```sudo systemctl restart nginx```');
+  assert.equal(sl.toSlack('```reboot```'), '```reboot```');
+  assert.equal(sl.toSlack('```\ncd app\nnpm test\n```'), '```cd app\nnpm test```');
+  assert.equal(sl.toSlack('```c++\nint x;\n```'), '```int x;```');
 });

@@ -1,5 +1,5 @@
 // The server's state in a few words: the Server page of the phone apps (iPhone ServerView, Android ServerPage) and
-// the desktop app's Settings › General › Server. One rule, the same cases everywhere (serverinfo.cases.json, run by
+// the desktop app's Settings › Updates and system › Server. One rule, the same cases everywhere (serverinfo.cases.json, run by
 // web/serverinfo.test.ts, ios/TaskdeskTests/ServerInfoTests.swift and Android's ServerInfoTest): change them together.
 
 /** What the phone and the web know of a server's updates (GET /api/server-update, the fields the words need). */
@@ -68,4 +68,10 @@ export function serverVersionLabel(version: string | null | undefined, commit: s
 /** How the app reaches the server: its own node on the Taskdesk network, or Tailscale. */
 export function connectionWord(mesh: boolean): string {
   return mesh ? tr("Taskdesk network") : "Tailscale";
+}
+
+/** The banner of the release before Tailscale goes (TAS-298): a device that reaches the server over Tailscale is told
+ *  to join the Taskdesk network, the only way in from the next release on. Remove with the Tailscale code (PR B). */
+export function tailscaleNotice(tailscale: boolean): string | null {
+  return tailscale ? tr("Taskdesk stops supporting Tailscale with the next release. Join this server's Taskdesk network now: on a device that is in already, make a code in Settings › Environments › Taskdesk network.") : null;
 }

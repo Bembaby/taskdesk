@@ -195,3 +195,64 @@ func TestParseShareLocalHost(t *testing.T) {
 		}
 	}
 }
+
+// Only the app's own page becomes the server's page. Another page of this computer (another port) must not reach the
+// server with its own loopback Origin, which a loopback check could take for one of its own.
+func TestPageHeadersOnlyTheAppsOwnPage(t *testing.T) {
+	self, origin := "http://127.0.0.1:41000", "http://taskdesk.mesh.internal"
+	for _, c := range []struct{ in, want string }{
+		{self, origin},
+		{"http://127.0.0.1:5173", "null"},
+		{"http://localhost:41000", "null"},
+		{"http://127.0.0.1:5270", "null"},
+		{"https://evil.example", "null"},
+		{"", ""},
+	} {
+		in, out := http.Header{}, http.Header{}
+		if c.in != "" {
+			in.Set("Origin", c.in)
+			out.Set("Origin", c.in) // httputil copies the incoming headers before Rewrite
+		}
+		pageHeaders(in, out, self, origin)
+		if got := out.Get("Origin"); got != c.want {
+			t.Fatalf("Origin %q: got %q, want %q", c.in, got, c.want)
+		}
+	}
+	in, out := http.Header{}, http.Header{}
+	in.Set("Referer", self+"/tasks?x=1")
+	pageHeaders(in, out, self, origin)
+	if got := out.Get("Referer"); got != origin+"/tasks?x=1" {
+		t.Fatalf("Referer: got %q", got)
+	}
+}
+
+// A share's own origin goes to the server's own name with ShareHeader: the server's node answers only its own names,
+// so a Host of `<id>.share.<name>` never reached Taskdesk. The app's own page never carries the header, also when a
+// page sets it itself.
+func TestShareGoesToTheServersNameWithItsHeader(t *testing.T) {
+	n := &Node{Addr: "127.0.0.1:41000"}
+	rewrite := n.rewrite("taskdesk.mesh.internal:80")
+	id := "0123456789abcdef"
+	for _, c := range []struct {
+		host, origin, wantShare, wantOrigin string
+	}{
+		{id + ".share.localhost:41000", "http://" + id + ".share.localhost:41000", id, "http://" + id + ".share.taskdesk.mesh.internal"},
+		{"127.0.0.1:41000", "http://127.0.0.1:41000", "", "http://taskdesk.mesh.internal"},
+	} {
+		in := httptest.NewRequest("GET", "http://"+c.host+"/page", nil)
+		in.Host = c.host
+		in.Header.Set("Origin", c.origin)
+		in.Header.Set(ShareHeader, "fedcba9876543210") // a page's own try: replaced or dropped
+		out := in.Clone(context.Background())
+		rewrite(&httputil.ProxyRequest{In: in, Out: out})
+		if out.Host != "taskdesk.mesh.internal" || out.URL.Host != "taskdesk.mesh.internal:80" {
+			t.Fatalf("%s: went to Host %q, URL %q", c.host, out.Host, out.URL.Host)
+		}
+		if got := out.Header.Get(ShareHeader); got != c.wantShare {
+			t.Fatalf("%s: %s %q, want %q", c.host, ShareHeader, got, c.wantShare)
+		}
+		if got := out.Header.Get("Origin"); got != c.wantOrigin {
+			t.Fatalf("%s: Origin %q, want %q", c.host, got, c.wantOrigin)
+		}
+	}
+}

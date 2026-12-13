@@ -10,7 +10,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { SiteProxy, isLocalHost, splitHostPort } from './browserproxy.ts';
+import { SiteProxy, isLocalHost, proxyPort, splitHostPort } from './browserproxy.ts';
 import { browserNetworkArgs, proxyConfig } from './browsernet.ts';
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'td-browserproxy-test-'));
@@ -154,6 +154,15 @@ const waitFor = async (ok: () => boolean, ms = 5_000) => {
   while (!ok() && Date.now() < end) await new Promise((r) => setTimeout(r, 50));
   return ok();
 };
+
+test('proxyPort falls back to default ports stripped by WHATWG URL', () => {
+  assert.equal(proxyPort(new URL('http://host:80')), 80);
+  assert.equal(proxyPort(new URL('https://host:443')), 443);
+  assert.equal(proxyPort(new URL('http://host:8080')), 8080);
+  assert.equal(proxyPort(new URL('https://host:8443')), 8443);
+  assert.equal(proxyPort(new URL('socks5://host:1080')), 1080);
+  assert.equal(proxyPort(new URL('socks5://host')), 1080);
+});
 
 test('host names, CONNECT targets and local hosts', () => {
   assert.deepEqual(splitHostPort('example.com:443'), { host: 'example.com', port: 443 });

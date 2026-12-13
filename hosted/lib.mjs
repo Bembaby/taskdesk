@@ -77,7 +77,7 @@ const indent = (text, n = 6) =>
 
 /**
  * The server's user data: the same cloud-config as deploy/cloud-init.yaml, plus the setup token (so we never SSH in:
- * the join code comes back sealed through the setup relay), memory limits and the stable update channel. The
+ * the invite link comes back sealed through the setup relay), memory limits and the stable update channel. The
  * provider's metadata service, where the user data stays, answers only root on the server (taskdesk-metadata-guard),
  * and the token ends when the first device joins.
  */
@@ -179,9 +179,6 @@ export const hetzner = {
     const p = PLANS[plan].hetzner;
     const r = await http('POST', '/servers', { name, server_type: p.type, image: 'ubuntu-24.04', location: 'nbg1', user_data: ud, ssh_keys: sshKeys.map(Number), labels: { taskdesk: 'hosted' } });
     return { id: String(r.server.id), eur: p.eur + p.setupEur };
-  },
-  async reinstall() {
-    throw new Error('Hetzner has no warm pool (servers are ready in a minute): create a new one');
   },
   async get(http, id) {
     const s = (await http('GET', `/servers/${id}`)).server;

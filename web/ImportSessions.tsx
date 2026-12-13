@@ -1,5 +1,5 @@
 // "Bring in sessions": the person's Claude Code, Codex and Antigravity sessions from outside Taskdesk, taken over as
-// tasks (server/sessionimport.ts). In the welcome tour (after the agent connection) and in Settings › General
+// tasks (server/sessionimport.ts). In the welcome tour (after the agent connection) and in Settings › Updates and system
 // (⌘K "Bring in sessions").
 //
 // First a simple choice, one line each: bring in all (the default), pick sessions, or skip (the tour only). Only
@@ -14,11 +14,13 @@ import { Shimmer } from './ui.tsx';
 import { Checkbox } from './components/ui/checkbox.tsx';
 import { TourChoice } from './TourChoice.tsx';
 import { useT } from './i18n.ts';
+import type { Foot } from './SetupShell.tsx';
 import { ENGINE_LABEL, ago, enginesFound, folderName, grouped, picksOf, rowsOf } from './sessionpick.ts';
 
 type Choice = 'all' | 'pick' | 'none';
 
-export function ImportSessions({ tour = false, onDone, onSkip, onBack, bindKeys }: { tour?: boolean; onDone?: (count: number) => void; onSkip?: () => void; onBack?: () => void; bindKeys?: (fn: ((e: KeyboardEvent) => boolean) | null) => void }) {
+/** `onFoot`: in the setup wizard its footer (web/SetupShell.tsx) shows this part's Back and main button instead of its own. */
+export function ImportSessions({ tour = false, onDone, onSkip, onBack, bindKeys, onFoot }: { tour?: boolean; onDone?: (count: number) => void; onSkip?: () => void; onBack?: () => void; bindKeys?: (fn: ((e: KeyboardEvent) => boolean) | null) => void; onFoot?: (f: Foot) => void }) {
   const tr = useT();
   const [sources, setSources] = useState<SessionSource[] | null>(null);
   const [error, setError] = useState('');
@@ -41,10 +43,12 @@ export function ImportSessions({ tour = false, onDone, onSkip, onBack, bindKeys 
   useEffect(load, [load]);
 
   const rows = useMemo(() => rowsOf(sources ?? []), [sources]);
-  const groups = useMemo(() => grouped(rows), [rows]);
+  const now = Date.now();
+  const today = new Date(now).setHours(0, 0, 0, 0);
+  const groups = useMemo(() => grouped(rows, today), [rows, today]);
   const errors = (sources ?? []).filter((s) => s.error);
   const computers = (sources ?? []).filter((s) => s.computer);
-  const choices: Choice[] = tour ? ['all', 'pick', 'none'] : ['all', 'pick'];
+  const choices: Choice[] = ['all', 'pick'];
 
   const toggle = useCallback((key: string) => setPicked((p) => {
     const n = new Set(p);
@@ -101,7 +105,7 @@ export function ImportSessions({ tour = false, onDone, onSkip, onBack, bindKeys 
       else if (k === 'ArrowUp' || k === 'k') setCursor((c) => Math.max(c - 1, 0));
       else if ((k === ' ' || k === 'x') && rows[cursor]) toggle(rows[cursor].key);
       else if (k === 'a') allOrNone();
-      else if (k === 'Enter') bring(picked);
+      else if (k === 'Enter' && picked.size) bring(picked);
       else if (k === 'Escape') setPicking(false);
       else return false;
       return true;
@@ -111,7 +115,6 @@ export function ImportSessions({ tour = false, onDone, onSkip, onBack, bindKeys 
     else if (k === 'ArrowUp' || k === 'k') setChoice(choices[Math.max(i - 1, 0)]);
     else if (k === 'a') setChoice('all');
     else if (k === 'p') go('pick');
-    else if (k === 'n' && tour) setChoice('none');
     else if (k === 'Enter') go();
     else return false;
     return true;
@@ -141,6 +144,17 @@ export function ImportSessions({ tour = false, onDone, onSkip, onBack, bindKeys 
     if (picking) box.current?.querySelector('.imp-row.cur')?.scrollIntoView({ block: 'nearest' });
   }, [picking, cursor]);
 
+  const many = rows.length === 1 ? tr('Bring in your {engine} session', { engine: enginesFound(rows) }) : tr('Bring in all {n} sessions from {engines}', { n: rows.length, engines: enginesFound(rows) });
+  // The wizard's footer: the same Back and main button this part shows on its own elsewhere.
+  useEffect(() => {
+    if (!onFoot) return;
+    const back = picking ? () => setPicking(false) : onBack;
+    if (result) return onFoot({ back, primary: { label: tr('Continue'), onClick: () => onDone?.(result.imported) } });
+    if (!rows.length) return onFoot({ back, primary: { label: tr('Continue'), onClick: () => onSkip?.(), disabled: !sources && !error } });
+    if (picking) return onFoot({ back, primary: { label: picked.size ? tr('Bring in {n}', { n: picked.size }) : tr('Tick sessions to bring in'), onClick: () => bring(picked), disabled: !picked.size, busy } });
+    onFoot({ back, primary: { label: choice === 'all' ? tr('Bring in {n}', { n: rows.length }) : choice === 'pick' ? tr('Pick sessions') : tr('Continue'), onClick: () => go(), busy } });
+  });
+
   if (result)
     return (
       <div className="imp" ref={box}>
@@ -153,7 +167,7 @@ export function ImportSessions({ tour = false, onDone, onSkip, onBack, bindKeys 
               : tr('Brought in {n} sessions. They wait in your task list: write to one and it goes on where it stopped.', { n: result.imported })}
         </p>
         {!!result.failed.length && <p className="imp-err">{tr('{n} could not be read: {why}', { n: result.failed.length, why: [...new Set(result.failed.map((f) => f.error))].join('; ') })}</p>}
-        {tour ? (
+        {onFoot ? null : tour ? (
           <div className="tour-foot">
             <span />
             <Button variant="primary" kbd="↵" onClick={() => onDone?.(result.imported)}>
@@ -167,8 +181,6 @@ export function ImportSessions({ tour = false, onDone, onSkip, onBack, bindKeys 
         )}
       </div>
     );
-
-  const many = rows.length === 1 ? tr('Bring in your {engine} session', { engine: enginesFound(rows) }) : tr('Bring in all {n} sessions from {engines}', { n: rows.length, engines: enginesFound(rows) });
 
   return (
     <div className="imp" ref={box} tabIndex={-1}>
@@ -191,8 +203,11 @@ export function ImportSessions({ tour = false, onDone, onSkip, onBack, bindKeys 
         <div className="tour-uses stack imp-choices" role="radiogroup" aria-label={tr('Which sessions to bring in')}>
           <TourChoice on={choice === 'all'} k="A" title={many} onPick={() => setChoice('all')} />
           <TourChoice on={choice === 'pick'} k="P" title={tr('Pick which sessions to bring in')} onPick={() => go('pick')} />
-          {tour && <TourChoice on={choice === 'none'} k="N" title={tr('Skip for now, bring them in later from Settings')} onPick={() => setChoice('none')} />}
         </div>
+      )}
+      {/* The tour's Skip already says "not now"; a third choice for the same would only add a button to wonder about. */}
+      {!!rows.length && !picking && tour && (
+        <p className="tour-note">{tr('You can also bring them in later from Settings.')}</p>
       )}
 
       {!!rows.length && picking && (
@@ -228,7 +243,7 @@ export function ImportSessions({ tour = false, onDone, onSkip, onBack, bindKeys 
                       <span className="imp-title" title={r.title}>{r.title}</span>
                       <span className="imp-meta" title={r.cwd ?? ''}>
                         <i className={`imp-dot e-${r.engine}`} aria-hidden />
-                        {[ENGINE_LABEL[r.engine], folderName(r.cwd), computers.length ? r.fromName : '', ago(r.at)].filter(Boolean).join(' · ')}
+                        {[ENGINE_LABEL[r.engine], folderName(r.cwd), computers.length ? r.fromName : '', ago(r.at, now)].filter(Boolean).join(' · ')}
                       </span>
                     </div>
                   );
@@ -243,7 +258,7 @@ export function ImportSessions({ tour = false, onDone, onSkip, onBack, bindKeys 
         <p key={s.id} className="imp-err">{s.name}: {s.error}</p>
       ))}
 
-      {(tour || !!rows.length) && (
+      {!onFoot && (tour || !!rows.length) && (
         <div className={tour ? 'tour-foot' : 'imp-foot'}>
           {onBack && !picking ? (
             <Button variant="ghost" kbd="←" onClick={onBack}>

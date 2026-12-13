@@ -1,0 +1,55 @@
+/* decision-stack: loaded after styles.css (main.tsx imports every file in web/css). */
+/* The decision stack (web/Stack.tsx, docs/cards.md "Decision stack"): one card at a time, a row of state squares, the
+   overview table, and the folded line in the chat. */
+.stack-card { gap: 10px; }
+.stack-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.stack-title { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stack-meta { flex: 1; min-width: 0; color: var(--ink-faint); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.stack-dots { display: flex; flex-wrap: wrap; gap: 3px; }
+.stack-dot { width: 12px; height: 12px; padding: 0; border: 0; border-radius: var(--radius-2xs); background: var(--line); cursor: pointer; }
+.stack-dot.open { background: var(--surface-strong); box-shadow: inset 0 0 0 1px var(--line); }
+.stack-dot.back { background: var(--warn); }
+.stack-dot.decided { background: var(--ink-muted); }
+.stack-dot.running { background: var(--info); }
+.stack-dot.done { background: var(--live); }
+.stack-dot.failed { background: var(--danger); }
+.stack-dot.cur { outline: 2px solid var(--ink); outline-offset: 1px; }
+
+.stack-kicker { display: flex; align-items: center; gap: 6px; }
+.stack-id { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--ink-faint); }
+.stack-banner { padding: 6px 10px; border-radius: var(--radius-sm); font-size: var(--fs-sm); background: var(--surface-hover); color: var(--ink-muted); }
+.stack-banner.back { background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--ink); }
+.stack-banner.changed { background: var(--info-soft); color: var(--ink); }
+.stack-banner.error { background: var(--danger-soft); color: var(--danger); }
+
+.stack-items { display: flex; flex-direction: column; gap: 4px; padding: 4px 0; }
+.stack-item { display: flex; align-items: center; gap: 8px; font-size: var(--fs-sm); }
+
+.stack-plain { padding: 10px 12px; border-radius: var(--radius-sm); background: var(--surface-hover); font-size: var(--fs-sm); }
+.stack-plain-h { font-size: var(--fs-xs); font-weight: 600; color: var(--ink-muted); margin: 4px 0 2px; }
+.stack-plain ul { margin: 2px 0 0; padding-left: 18px; }
+
+.stack-decided { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; font-size: var(--fs-sm); }
+.stack-note { color: var(--ink-muted); font-size: var(--fs-xs); }
+.stack-note-field { width: 100%; }
+
+.stack-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.stack-foot-hint { flex: 1 1 120px; min-width: 0; text-align: right; color: var(--ink-faint); font-size: var(--fs-xs); }
+.stack-empty { color: var(--ink-muted); font-size: var(--fs-sm); padding: 6px 0; }
+
+/* The overview: a table that scrolls sideways in a narrow pane. */
+.stack-overview { max-height: 360px; overflow: auto; }
+.stack-overview table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
+.stack-overview th { position: sticky; top: 0; background: var(--surface); text-align: left; font-weight: 500; font-size: var(--fs-xs); color: var(--ink-faint); padding: 4px 6px; }
+.stack-overview td { padding: 6px; border-top: 0.5px solid var(--line-soft); vertical-align: top; }
+.stack-overview td.q { min-width: 160px; }
+.stack-overview tr.go { cursor: pointer; }
+.stack-overview tr.go:hover td { background: var(--surface-hover); }
+
+/* Where the stack was put up in the chat: one line, a click shows the overview. */
+.stack-row { margin: 6px 0; border-radius: var(--radius-md); box-shadow: 0 0 0 1px var(--line-soft); background: var(--surface); }
+.stack-row-line { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 12px; border: 0; background: transparent; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.stack-row-title { font-weight: 500; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stack-row-counts { margin-left: auto; flex: none; color: var(--ink-faint); font-size: var(--fs-xs); }
+.stack-row .stack-overview { padding: 0 8px 8px; }

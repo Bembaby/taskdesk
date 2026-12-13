@@ -36,7 +36,7 @@ object TodoRules {
         val d = date(due) ?: return due to Tone.LATER
         val de = I18n.lang == Lang.DE
         val loc = if (de) Locale.GERMAN else Locale.ENGLISH
-        val days = ChronoUnit.DAYS.between(now.toLocalDate(), d.toLocalDate()).toInt()
+        val days = daysAway(d, now)
         val time = if (hasTime(due)) " " + d.format(DateTimeFormatter.ofPattern("HH:mm")) else ""
         val overdue = if (hasTime(due)) d.isBefore(now) else days < 0
         if (overdue) {
@@ -50,12 +50,16 @@ object TodoRules {
         return d.format(DateTimeFormatter.ofPattern(pattern, loc)) + time to Tone.LATER
     }
 
+    /** Calendar days from today to [d]: 0 today, 1 tomorrow, -1 yesterday. */
+    fun daysAway(d: LocalDateTime, now: LocalDateTime): Int = ChronoUnit.DAYS.between(now.toLocalDate(), d.toLocalDate()).toInt()
+
+    /** Which heading a to-do sorts under: by calendar day, like its label, so a day is never split in two. */
     fun bucket(due: String?, now: LocalDateTime = LocalDateTime.now()): String {
         val d = due?.let(::date) ?: return "No date"
         return when (label(due, now).second) {
             Tone.OVERDUE -> "Overdue"
             Tone.TODAY -> "Today"
-            else -> if (ChronoUnit.SECONDS.between(now, d) < 7 * 86_400) "Next 7 days" else "Later"
+            else -> if (daysAway(d, now) < 7) "Next 7 days" else "Later"
         }
     }
 

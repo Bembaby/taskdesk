@@ -23,7 +23,7 @@ test('Developer is off by default, on once a task ran in a git folder, and the o
   assert.deepEqual(featuresOf({ developer: true, inbox: 1 }), { developer: true });
 });
 
-test('Settings › Passwords is always listed on a server, so the first vault can be made there', () => {
+test('Settings › Passwords and keys is always listed on a server, so the first vault can be made there', () => {
   // Off (no vault yet, or turned off): still listed, with "Off"; opening it turns the feature on.
   assert.deepEqual(passwordsEntry(true, false), { state: 'Off' });
   assert.deepEqual(passwordsEntry(true, true), {});

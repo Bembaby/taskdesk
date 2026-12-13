@@ -122,8 +122,9 @@ export function readLog(buf) {
   while (pos < buf.length) {
     const left = BLOCK - (pos % BLOCK)
     if (left < HEADER) {
-      if (buf.subarray(pos, pos + left).some(b => b !== 0)) break
+      if (pos + left > buf.length || buf.subarray(pos, pos + left).some(b => b !== 0)) break
       pos += left
+      if (!parts) end = pos
       continue
     }
     if (pos + HEADER > buf.length) break

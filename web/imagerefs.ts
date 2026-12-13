@@ -71,14 +71,15 @@ export function refParts(text: string): Array<string | { n: number; raw: string 
   return out;
 }
 
-/** Backspace (`back`) or Delete right next to a label removes the whole label, like a chip; null: a normal key press. */
-export function deleteRef(text: string, caret: number, back: boolean): { text: string; caret: number } | null {
+/** The label right before the cursor (Backspace, `back`) or right after it (Delete), as [start, end]: that key takes the
+ *  whole label, like a chip. Null: a normal key press. */
+export function refNextTo(text: string, caret: number, back: boolean): [number, number] | null {
   if (back) {
     const m = /\[image[ \u00A0]#\d+\]$/.exec(text.slice(0, caret));
-    return m ? { text: text.slice(0, m.index) + text.slice(caret), caret: m.index } : null;
+    return m ? [m.index, caret] : null;
   }
   const m = /^\[image[ \u00A0]#\d+\]/.exec(text.slice(caret));
-  return m ? { text: text.slice(0, caret) + text.slice(caret + m[0].length), caret } : null;
+  return m ? [caret, caret + m[0].length] : null;
 }
 
 /** Where a dragged label lands in `text` near `at`: never inside a word or another label (the nearer edge wins). */

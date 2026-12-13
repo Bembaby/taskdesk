@@ -17,7 +17,7 @@
 #
 # Only merged code runs: the copy follows its update channel (scripts/update-channel.sh: stable = the newest release tag,
 # beta = the newest beta or release tag, edge = origin's trunk; the channel is in ~/.taskdesk/update-channel, which
-# Settings › General › Updates writes, or TASKDESK_UPDATE_CHANNEL), refuses local changes and never goes back to an
+# Settings › Updates and system › Updates writes, or TASKDESK_UPDATE_CHANNEL), refuses local changes and never goes back to an
 # older commit.
 # FORCE=1 installs again also when nothing changed. TASKDESK_APP_DIR moves the copy. To run a checkout of your own
 # instead (developing Taskdesk itself): TASKDESK_INSTALL_HERE=1 ./scripts/install.sh in that checkout.
@@ -182,15 +182,20 @@ WHAT="${TARGET#* }"
 [ "$WHAT" = trunk ] && WHAT="origin/$TRUNK"
 SERVES_HERE=0
 grep -qF "<string>$APP_DIR/server/index.ts</string>" "$PLIST" 2>/dev/null && SERVES_HERE=1
+# The first-wait timestamp of an update deferred for a running agent session (below). Every path that installs or
+# leaves nothing pending clears it: a stale timestamp would make the next update's wait read as already over.
+WAIT_FILE="$HOME/.taskdesk/update-waiting"
 
 if [ "$BEFORE" = "$NEW" ] && [ "$SERVES_HERE" = 1 ] && [ "$FIRST" = 0 ] && [ "${FORCE:-0}" != 1 ]; then
   [ "$AUTO" = 1 ] || echo "Already up to date ($(g rev-parse --short HEAD), channel $CHANNEL). FORCE=1 installs again anyway."
   # Cua Driver's own updates do not wait for one of Taskdesk (at most once a day, scripts/cua-maintain.sh).
   [ -x "$APP_DIR/scripts/cua-maintain.sh" ] && "$APP_DIR/scripts/cua-maintain.sh" >/dev/null 2>&1 || true
+  rm -f "$WAIT_FILE"
   progress latest
   exit 0
 fi
 if [ "$FIRST" = 0 ] && [ "$BEFORE" != "$NEW" ] && ! td_update_is_forward g "$BEFORE" "$NEW"; then
+  rm -f "$WAIT_FILE"
   fail_say "$WHAT ($(g rev-parse --short "$NEW")) is not newer than the running copy ($(g rev-parse --short "$BEFORE")): not going back."
   exit 3
 fi
@@ -198,7 +203,6 @@ fi
 if [ "$AUTO" = 1 ] && [ "$SERVES_HERE" = 1 ]; then
   # A restart of the service ends the agent sessions it runs (they resume, but lose the step they were in): an update
   # with server changes waits for a moment without one, at most WAIT_MAX seconds since it first waited.
-  WAIT_FILE="$HOME/.taskdesk/update-waiting"
   WAIT_MAX="${TASKDESK_UPDATE_WAIT:-600}"
   if ! g diff --quiet "$BEFORE" "$NEW" -- server electron/server.cjs package.json pnpm-lock.yaml; then
     SVC_PID="$(launchctl list 2>/dev/null | awk -v l="$LABEL" '$3 == l { print $1 }')"
@@ -212,8 +216,9 @@ if [ "$AUTO" = 1 ] && [ "$SERVES_HERE" = 1 ]; then
       say "update to $(g rev-parse --short "$NEW") waited $(( WAIT_MAX / 60 )) min: restarting now (the sessions resume)"
     fi
   fi
-  rm -f "$WAIT_FILE"
 fi
+# Also when the wait never applied (a --now run, no server here): this run installs, so the wait is over.
+rm -f "$WAIT_FILE"
 
 g checkout --quiet --detach "$NEW"
 rm -f "$HOME/.taskdesk/install-here"   # back to the copy (a checkout run with TASKDESK_INSTALL_HERE=1 is left)

@@ -103,10 +103,10 @@ export function parseMrkdwn(text: string): Block[] {
 
 function lines(src: string): Block[] {
   const out: Block[] = [];
-  const tri = src.indexOf("&gt;&gt;&gt;");
-  if (tri >= 0 && (tri === 0 || src[tri - 1] === "\n")) {
-    out.push(...lines(src.slice(0, tri)));
-    const q = lines(src.slice(tri + 12).replace(/^\s*\n?/, ""));
+  const tri = /(?:^|\n)&gt;&gt;&gt;/.exec(src);
+  if (tri) {
+    out.push(...lines(src.slice(0, tri.index)));
+    const q = lines(src.slice(tri.index + tri[0].length).replace(/^\s*\n?/, ""));
     if (q.length) out.push({ k: "quote", kids: q });
     return out;
   }

@@ -9,7 +9,6 @@ const connect = require('./connect.cjs');
 const netcheck = require('./netcheck.cjs');
 const serverVersion = require('./serverversion.cjs');
 const computerAgent = require('./computeragent.cjs');
-const { setupPage } = require('./setuppage.cjs');
 const install = require('./install.cjs');
 
 const marks = (s) => [...String(s).matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
@@ -34,12 +33,12 @@ test('German keeps every placeholder of its English key', () => {
 });
 
 test('tr: German, English fallback, placeholders filled', () => {
-  assert.equal(i18n.tr('de', 'Change Server…'), 'Server wechseln …');
-  assert.equal(i18n.tr('en', 'Change Server…'), 'Change Server…');
-  assert.equal(i18n.tr('fr', 'Change Server…'), 'Change Server…');
+  assert.equal(i18n.tr('de', 'Add Server…'), 'Server hinzufügen …');
+  assert.equal(i18n.tr('en', 'Add Server…'), 'Add Server…');
+  assert.equal(i18n.tr('fr', 'Add Server…'), 'Add Server…');
   assert.equal(i18n.tr('de', 'Not a known key {x}', { x: 1 }), 'Not a known key 1');
-  assert.equal(i18n.tr('de', 'Join {host}', { host: 'example.com' }), 'example.com beitreten');
-  assert.equal(i18n.tr('en', 'Join {host}', {}), 'Join {host}');
+  assert.equal(i18n.tr('de', 'Connect to {host}', { host: 'example.com' }), 'Mit example.com verbinden');
+  assert.equal(i18n.tr('en', 'Connect to {host}', {}), 'Connect to {host}');
   assert.equal(i18n.langOf('de'), 'de');
   assert.equal(i18n.langOf('xx'), 'en');
   assert.equal(i18n.esc('<a href="x">&</a>'), '&lt;a href=&quot;x&quot;&gt;&amp;&lt;/a&gt;');
@@ -114,12 +113,27 @@ test('the start page, the network check and the dialogs come out in German', () 
 test('the pages: English as before, German in German', () => {
   const state = connect.pageState({ url: 'https://example.com', reason: { kind: 'unreachable' }, mac: false });
   const html = (url) => decodeURIComponent(url.slice(url.indexOf(',') + 1));
-  const pages = both(() => ({ start: html(connect.offlinePage(state)), setup: html(setupPage({ mode: 'start' })) }));
+  const pages = both(() => ({ start: html(connect.offlinePage(state)) }));
   assert.match(pages.en.start, /Retry now/);
   assert.match(pages.en.start, /'Trying again in \{n\} s'|"Trying again in \{n\} s"/);
-  assert.match(pages.en.setup, /Make a setup token/);
   assert.match(pages.de.start, /Jetzt erneut versuchen/);
   assert.match(pages.de.start, /<html lang="de">/);
-  assert.match(pages.de.setup, /Einrichtungs-Token erstellen/);
-  assert.doesNotMatch(pages.de.setup, /Make a setup token/);
+});
+
+// keysUsed sees only literals passed to L()/h(): a template string in main.cjs never reaches it. The menu items and
+// dialogs about a server this app created and the setup watch's notification were English in German that way (#1400).
+test('main.cjs: menu items, dialogs and notifications go through L(), no English template of their own', () => {
+  const src = fs.readFileSync(path.join(__dirname, 'main.cjs'), 'utf8');
+  const raw = [...src.matchAll(/\b(?:label|message|detail|title|body):\s*(['"`])([A-Z][a-z]+ [a-z][^'"`]*)\1?/g)].map((m) => m[2]);
+  assert.deepEqual(raw, []);
+  const buttons = [...src.matchAll(/\bbuttons:\s*\[\s*['"`]/g)].map((m) => src.slice(m.index, m.index + 60));
+  assert.deepEqual(buttons, []);
+});
+
+test('a server this app created: its menu items and dialogs in German', () => {
+  const de = (key, vars) => i18n.tr('de', key, vars);
+  assert.equal(de('Delete This Server at {provider}…', { provider: 'Hetzner' }), 'Diesen Server bei Hetzner löschen …');
+  assert.equal(de('Server at {provider} Not Joined ({server})…', { provider: 'Hetzner', server: 'taskdesk' }), 'Server bei Hetzner nicht verbunden (taskdesk) …');
+  assert.match(de('Created {time}, id {id}. {provider} bills it until you delete it. Connect to it from File › Set Up a New Server…, or delete it in {provider}’s console.', { time: '1.1.2027', id: '42', provider: 'Hetzner' }), /Datei › Neuen Server einrichten …/);
+  assert.equal(de('Your Taskdesk server is ready'), 'Dein Taskdesk-Server ist bereit');
 });

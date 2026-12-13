@@ -13,7 +13,7 @@
 #
 # <from-tag>: the release whose Taskdesk-<arch>.dmg is installed first (desktop-vX.Y.Z, a pointer release
 # desktop-stable / desktop-beta: its build, or `previous`: the Mac build before the newest one). <channel>: stable, beta or edge (the channel file the app reads,
-# ~/.taskdesk/update-channel: a channel switch in Settings › Care writes the same file). <expected-version>: the version
+# ~/.taskdesk/update-channel: a channel switch in Settings › Maintenance writes the same file). <expected-version>: the version
 # it must end on; without it, the newest build of that channel (no newer one: the check only verifies the app as is).
 # --update-now: the app installs through its own menu item Update Now (⇧U: quitAndInstall; ShipIt starts
 # the new app afterwards), not by a plain quit. --mesh: the app is set to a Taskdesk network server (a fake one: its

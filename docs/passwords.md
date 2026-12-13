@@ -10,7 +10,7 @@ Code: `server/pwstore.ts` (vaults, sealing, levels, the manager for the website 
 Passwords). Tests: `server/pwstore.test.ts`, `server/pwimport.test.ts`.
 
 Keys for programs and agents (API keys, tokens, OAuth clients, bot tokens) are items of kind `secret` in the same
-vaults, shown on Settings › Secrets: [secrets.md](secrets.md). They never reach website AutoFill or the phones' vault
+vaults, shown on Settings › Keys: [secrets.md](secrets.md). They never reach website AutoFill or the phones' vault
 lists. Vaults also run on a computer now (the vault tokens in `<data>/secrets`, on a Mac in the Keychain service
 `taskdesk-vault`).
 
@@ -25,17 +25,31 @@ vault's token (`tdv_…`). The level decides where that token is:
 | Level | Where the key is | Agents |
 | --- | --- | --- |
 | Fills at once (`free`) | the service-only store (`tokenstore.ts`), like a free 1Password vault | fill at once |
-| Asks you (`approval`) | only sealed to the person's devices (phone, computer) for `release`, like an on-request vault | after Face ID / Touch ID, for that task and site |
+| Asks you (`approval`) | only sealed to the person's devices (phone, computer) for `release`, like an on-request vault | after the person's approval on a device (Face ID, Touch ID, Windows Hello, the desktop app's confirmation), for that task and site |
 | Never for agents (`never`) | only sealed to the person's devices for `keep` | never; agents can still save new logins into it |
+
+The same sealing keeps a connector's sign-in at "Asks you" (Connectors, `server/connseal.ts`): an item of the person's vault that asks, opened by one of their devices per task (docs/security-model.md).
 
 Each device also gets a `keep` copy of every vault's key (`StoredVault.keep` for the phone, `keepMac` for the
 computer), so it can read all of its person's vaults itself. A vault that asks or never fills needs at least one
-device: the phone app, or this computer set up in Settings › Passwords › Your devices. Linking the two gives each the
+device: the phone app, or this computer set up in Settings › Passwords and keys › Your devices. Linking the two gives each the
 other's vaults (docs/logins.md "Devices").
 
+### Devices
+
+Every computer counts as a device, the same way as the phones: a Mac (its Secure Enclave, Touch ID), a Windows PC and a
+Linux desktop (the desktop app's key: Windows keeps it with its data protection and asks Windows Hello where it is set
+up, else a confirmation; Linux keeps it in the keyring, or a file only that user can read, and asks with a
+confirmation, since Linux has no Touch ID equivalent). A person can set up any number of computers, mixed. Each is set
+up under Settings › Passwords and keys › Your devices (its own row, C), links with the phone through the same pairing, keeps its
+own `keep` copies, approves releases of vaults and of "Asks you" connectors (a request goes to every device, any one
+decides), and is removed on its own: only its copies go, the phone and the other computers keep theirs. docs/logins.md
+"Devices" and "Windows and Linux" have the details and where Windows and Linux are weaker than the Mac.
+
 Free and approval vaults are website-login vaults of `sitelogins.ts` with manager `taskdesk` (`pwmanagers.ts`).
-Because the token is just a token there, `login_fill`, `login_otp`, `login_list`, `card_fill` and both approvals (Face
-ID on the phone, Touch ID on the Mac) work for them unchanged. An approval hands the server the vault's key for the
+Because the token is just a token there, `login_fill`, `login_otp`, `login_list`, `card_fill` and the approvals (Face
+ID on the phone, Touch ID on a Mac, Windows Hello or the desktop app's confirmation on Windows and Linux) work for them
+unchanged. An approval hands the server the vault's key for the
 seconds it reads the approved items, exactly like an on-request 1Password vault.
 
 Moving up (free → approval → never) works on the server: it seals the key to the person's devices and forgets its own copy.
@@ -45,15 +59,15 @@ websites only, and their secret fields can be replaced but not read there.
 
 ## The page
 
-Settings › Passwords (G P) starts with the person's vaults: what they use every day comes first. Below them: "Keys for
-agents and programs" (one row that opens Settings › Secrets; the key vaults are not listed here), Your devices, and
+Settings › Passwords and keys (G P) starts with the person's vaults: what they use every day comes first. Below them: "Keys for
+agents and programs" (one row that opens Settings › Keys; the key vaults are not listed here), Your devices, and
 "Connected password managers" (1Password, Bitwarden, KeePassXC). A manager is added with Connect there; the setup
-choices show only while connecting, never as boxes before the first vault. Keys and tokens are on Settings › Secrets
+choices show only while connecting, never as boxes before the first vault. Keys and tokens are on Settings › Keys
 ([secrets.md](secrets.md)).
 
 ## Names
 
-A vault's id is its slug, made from its first name (`work` for "Work"). Rename (Settings › Passwords › a vault › Rename,
+A vault's id is its slug, made from its first name (`work` for "Work"). Rename (Settings › Passwords and keys › a vault › Rename,
 R; `POST /api/passwords/rename {slug, name}`, the person only) changes only the name: the slug stays, so the sealed fields
 (their AAD names the slug), the tokens, `login_fill`/`login_change` (`vault` is the slug) and the phone apps go on
 unchanged, and the phones show the new name at their next read of `GET /api/vault/passwords`. A new vault that takes a
@@ -95,18 +109,20 @@ versions; the oldest always stays, so many changes in a row never push out the o
 `server/pwimport.ts` reads the export files of 1Password (.1pux, CSV), Bitwarden (JSON, CSV; an encrypted JSON is
 refused), Chrome/Edge/Brave, Firefox, Apple Passwords/Safari, LastPass, Dashlane, KeePass (XML) and KeePassXC (CSV),
 Proton Pass (JSON, zip, CSV), NordPass, Keeper, Enpass, RoboForm, and any CSV with recognisable columns. The format is
-detected from the file name and content. Settings › Passwords shows what a file holds before it imports, and says
+detected from the file name and content. Settings › Passwords and keys shows what a file holds before it imports, and says
 where each app exports its passwords. Importing the same file again updates items instead of adding copies (the
 source's item id, else title + websites + username).
 
 An export file on the person's paired computer imports without a file picker: `preview` and `import` take
 `{ macPath, mac? }` instead of the file's data (`passwordPreviewFromComputer` / `passwordImportFromComputer` in
 `web/api.ts`, so an agent's `api` tool has them). Taskdesk reads the file over the computer channel (`execOnMac`,
-at most 30 MB, Mac guard rules apply; a Mac or Linux computer, never Taskdesk's own `~/.taskdesk` files) and parses it on
+at most 30 MB, Mac guard rules apply; a Mac, Windows or Linux computer: on Windows PowerShell writes it in parts that
+`file.read` takes, `server/winfile.ts`; never Taskdesk's own `.taskdesk` files) and parses it on
 the server; its content never passes through the agent's chat. An agent may do it only where the person lets the
 computer run commands without asking (as `run_on_mac` without a card). An export file holds the passwords in plain
 text, so it should not stay on that disk: with `deleteAfter: true` the import moves the file to the computer's Trash
-once it is complete (nothing failed, something added or updated; macOS `~/.Trash`, Linux `gio trash`) and answers
+once it is complete (nothing failed, something added or updated; macOS `~/.Trash`, Linux `gio trash`, Windows the
+Recycle Bin) and answers
 `trashed` and `trashNote`; the setup agent always sets it and says so in one line, and asks the person to delete the
 file when it stayed. The setup agent also asks for an export of only the logins agents need, not the whole manager.
 
@@ -263,7 +279,7 @@ can fill from Taskdesk:
 
 | Platform | System API | Verdict |
 | --- | --- | --- |
-| iPhone | AutoFill Credential Provider extension (`ASCredentialProviderViewController`, Settings › Passwords › AutoFill) | Built (see "On the phone" above). |
+| iPhone | AutoFill Credential Provider extension (`ASCredentialProviderViewController`, Settings › Passwords and keys › AutoFill) | Built (see "On the phone" above). |
 | Android | `AutofillService` (Android 8+) and Credential Manager's `CredentialProviderService` (Android 14+) | Built (see "On the phone"): both, from the phone's cached vaults, each fill behind the approval. Needs Android 12+ (key agreement in the Keystore). |
 | Mac | the same AutoFill Credential Provider extension, inside a native app bundle | Not simple: the desktop app is Electron, so it would need a native app extension embedded, signed and provisioned with it. Left out for now. |
 | Windows | no system API for third-party password autofill (Windows 11's plugin API covers passkeys only) | Not possible without a browser extension. Left out. |

@@ -35,6 +35,11 @@ test("parseSearch: words, phrases, -words and operators; unknown prefixes stay w
   assert.equal(parseSearch("in:later").in, "snoozed");
   assert.equal(parseSearch("is:starred").starred, true);
   assert.deepEqual(parseSearch("  -  ").terms, [], "nothing to search");
+  assert.deepEqual(parseSearch("-from:jane").notFrom, ["jane"]);
+  assert.deepEqual(parseSearch("-from:jane").from, []);
+  assert.deepEqual(parseSearch("-to:max").notTo, ["max"]);
+  assert.deepEqual(parseSearch("-subject:pilot").notSubject, ["pilot"]);
+  assert.equal(parseSearch("-in:later").in, "not_snoozed");
 });
 
 test("matchThread: all words in any order, case and accents do not count", () => {
@@ -69,6 +74,21 @@ test("matchThread: from:, to:, subject:, is:unread, has:attachment, in:", () => 
   assert.ok(!matchThread(later, parseSearch("in:inbox"), now));
   assert.ok(!matchThread(th("s"), parseSearch("is:starred"), now), "the Inbox does not know stars: Gmail's search finds them");
   assert.ok(matchThread({ ...th("s"), starred: true }, parseSearch("is:starred"), now));
+});
+
+test("matchThread: -from:, -to:, -subject:, -in:later keep their negation", () => {
+  const mine = th("m", { messages: [{ id: "1", from: "Jane Weber", at: now, text: "hi", to: "tim@example.com" }, { id: "2", from: "Tim", fromMe: true, at: now + 1, text: "ok", to: "jane@example.com" }], unread: true });
+  assert.ok(!matchThread(mine, parseSearch("-from:jane"), now), "Jane's thread excluded");
+  assert.ok(matchThread(mine, parseSearch("-from:bob"), now));
+  assert.ok(!matchThread(mine, parseSearch("-from:me"), now), "-from:me: own replies excluded");
+  assert.ok(!matchThread(mine, parseSearch("-to:jane@example.com"), now));
+  assert.ok(matchThread(mine, parseSearch("-to:nobody@example.com"), now));
+  assert.ok(!matchThread(mine, parseSearch("-subject:pilot"), now));
+  assert.ok(matchThread(mine, parseSearch("-subject:invoice"), now));
+  const later = th("l", { snoozeUntil: now + 60_000 });
+  assert.ok(!matchThread(later, parseSearch("-in:later"), now));
+  assert.ok(matchThread(mine, parseSearch("-in:later"), now), "not snoozed: inbox or done");
+  assert.ok(matchThread(th("d", { state: "done" }), parseSearch("-in:later"), now));
 });
 
 test("searchThreads: every view, newest first", () => {

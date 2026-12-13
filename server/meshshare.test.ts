@@ -27,6 +27,7 @@ const {
   servePhoneShare,
   shareTailnetRedirect,
   shareDeepLink,
+  shareIdOf,
   shareOriginUrl,
   sharePath,
   validSharePort,
@@ -46,6 +47,50 @@ after(() => {
 test('the shares live in the test data folder, never in the default ~/.taskdesk', () => {
   createShare({ port: 5173, label: 'Vite', owner: 'alice' });
   assert.ok(fs.existsSync(path.join(dataDir, 'mesh-shares.json')));
+});
+
+// A share list that does not read must not be written over by the next share: it is kept as mesh-shares.json.broken-<time>.
+const sharesFile = path.join(dataDir, 'mesh-shares.json');
+const brokenCopies = () => fs.readdirSync(dataDir).filter((f) => f.startsWith('mesh-shares.json.broken-'));
+const clearBroken = () => {
+  for (const f of brokenCopies()) fs.rmSync(path.join(dataDir, f));
+};
+
+test('a share list that does not read is kept aside, and the next share does not wipe it', () => {
+  createShare({ port: 5173, label: 'Vite', owner: 'alice', people: ['bob'] });
+  createShare({ port: 4000, label: 'Docs', owner: 'alice' });
+  const text = fs.readFileSync(sharesFile, 'utf8');
+  const cut = text.slice(0, Math.floor(text.length * 0.6));
+  fs.writeFileSync(sharesFile, cut);
+  resetShareCache(); // a service restart
+  assert.deepEqual(listShares(null, false), []);
+  const made = createShare({ port: 5000, owner: 'alice' });
+  assert.deepEqual(
+    JSON.parse(fs.readFileSync(sharesFile, 'utf8')).map((s: { id: string }) => s.id),
+    [made.id],
+  );
+  const kept = brokenCopies();
+  assert.equal(kept.length, 1);
+  assert.equal(fs.readFileSync(path.join(dataDir, kept[0]), 'utf8'), cut);
+  clearBroken();
+});
+
+test('a share list that is JSON but not a list is kept aside too', () => {
+  fs.writeFileSync(sharesFile, JSON.stringify({ shares: [] }));
+  resetShareCache();
+  assert.deepEqual(listShares(null, false), []);
+  assert.equal(brokenCopies().length, 1);
+  assert.equal(fs.existsSync(sharesFile), false);
+  clearBroken();
+});
+
+test('a missing share list is a first start: nothing is kept aside', () => {
+  fs.rmSync(sharesFile, { force: true });
+  resetShareCache();
+  assert.deepEqual(listShares(null, false), []);
+  createShare({ port: 5173, owner: 'alice' });
+  assert.equal(brokenCopies().length, 0);
+  assert.equal(listShares(null, false).length, 1);
 });
 
 test('port validation rejects privileged and blocked Taskdesk ports', () => {
@@ -69,6 +114,15 @@ test('share path, per-share host, origin URL and deep link parsing', () => {
   assert.equal(parseShareHost('taskdesk.localhost:5270', null), null);
   assert.equal(parseShareHost('127.0.0.1:5270', null), null);
   assert.equal(parseShareHost('bad!id.share.localhost:5270', null), null);
+
+  // The desktop app's network proxy names the share in a header (the server's node answers only its own names).
+  const mesh = 'taskdesk.mesh.internal';
+  assert.equal(shareIdOf(mesh, id, mesh), id);
+  assert.equal(shareIdOf(mesh, id.toUpperCase(), mesh), id);
+  assert.equal(shareIdOf(`${id}.share.${mesh}`, undefined, mesh), id);
+  assert.equal(shareIdOf(mesh, undefined, mesh), null);
+  assert.equal(shareIdOf(mesh, 'bad!id', mesh), null);
+  assert.equal(shareIdOf(mesh, [id, id], mesh), null);
 
   assert.equal(shareOriginUrl(id, '127.0.0.1:5270', null), `http://${id}.share.localhost:5270`);
   assert.equal(shareOriginUrl(id, 'localhost:23456', null), `http://${id}.share.localhost:23456`);
@@ -284,5 +338,126 @@ test('servePhoneShare: the page at its root for the people who may open it, 404 
   } finally {
     front.close();
     upstream.close();
+  }
+});
+
+test('proxyShare destroys client response on mid-stream upstream reset instead of crashing or truncating cleanly', async () => {
+  const upstream = http.createServer((req, res) => {
+    if (req.url === '/chunked-reset') {
+      res.writeHead(200, { 'content-type': 'text/plain' });
+      res.write('partial-chunk', () => req.socket.destroy());
+      return;
+    }
+    if (req.url === '/length-reset') {
+      res.writeHead(200, { 'content-type': 'text/plain', 'content-length': '1024' });
+      res.write('partial-body', () => req.socket.destroy());
+      return;
+    }
+    if (req.url === '/empty') {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'text/plain' });
+    res.end('ok');
+  });
+  await new Promise<void>((r) => upstream.listen(0, '127.0.0.1', r));
+  const upPort = (upstream.address() as { port: number }).port;
+  const share = createShare({ port: upPort, label: 'Stream', owner: 'alice' });
+
+  const front = http.createServer((req, res) => {
+    const u = new URL(req.url || '/', 'http://127.0.0.1');
+    proxyShare(req, res, share, u.pathname, u.search, { prefix: false });
+  });
+  await new Promise<void>((r) => front.listen(0, '127.0.0.1', r));
+  const frontPort = (front.address() as { port: number }).port;
+
+  const requestStream = (reqPath: string) =>
+    new Promise<{ status: number; body: string; ended: boolean; complete: boolean; errored: boolean }>((resolve) => {
+      let status = 0;
+      let body = '';
+      let ended = false;
+      let complete = false;
+      let errored = false;
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        resolve({ status, body, ended, complete, errored });
+      };
+      const req = http.get({ hostname: '127.0.0.1', port: frontPort, path: reqPath }, (res) => {
+        status = res.statusCode ?? 0;
+        res.on('data', (c) => {
+          body += c.toString('utf8');
+        });
+        res.on('end', () => {
+          ended = true;
+          complete = res.complete;
+        });
+        res.on('error', () => {
+          errored = true;
+        });
+        res.on('close', () => {
+          complete = res.complete;
+          done();
+        });
+      });
+      req.on('error', () => {
+        errored = true;
+        done();
+      });
+    });
+
+  try {
+    const chunked = await requestStream('/chunked-reset');
+    assert.equal(chunked.status, 200);
+    assert.equal(chunked.ended, false, 'truncated chunked response must not end cleanly');
+    assert.equal(chunked.complete, false, 'truncated chunked response must be marked incomplete');
+    assert.equal(chunked.errored, true, 'client must observe stream error on mid-stream reset');
+
+    const lengthMismatch = await requestStream('/length-reset');
+    assert.equal(lengthMismatch.status, 200);
+    assert.equal(lengthMismatch.ended, false, 'truncated content-length response must not end cleanly');
+    assert.equal(lengthMismatch.complete, false, 'truncated content-length response must be marked incomplete');
+    assert.equal(lengthMismatch.errored, true, 'client must observe stream error on content-length truncation');
+
+    // Empty 204 and normal 200 responses still complete cleanly after upstream errors.
+    const empty = await requestStream('/empty');
+    assert.equal(empty.status, 204);
+    assert.equal(empty.ended, true);
+    assert.equal(empty.complete, true);
+    assert.equal(empty.errored, false);
+
+    const ok = await requestStream('/ok');
+    assert.equal(ok.status, 200);
+    assert.equal(ok.body, 'ok');
+    assert.equal(ok.ended, true);
+    assert.equal(ok.complete, true);
+    assert.equal(ok.errored, false);
+  } finally {
+    front.close();
+    upstream.close();
+  }
+});
+
+test('proxyShare returns 502 when upstream is unreachable before headers are sent', async () => {
+  const closed = http.createServer();
+  await new Promise<void>((r) => closed.listen(0, '127.0.0.1', r));
+  const deadPort = (closed.address() as { port: number }).port;
+  await new Promise<void>((r) => closed.close(() => r()));
+
+  const share = createShare({ port: deadPort, label: 'Dead', owner: 'alice' });
+  const front = http.createServer((req, res) => {
+    proxyShare(req, res, share, '/', '', { prefix: false });
+  });
+  await new Promise<void>((r) => front.listen(0, '127.0.0.1', r));
+  const frontPort = (front.address() as { port: number }).port;
+
+  try {
+    const res = await fetch(`http://127.0.0.1:${frontPort}/`);
+    assert.equal(res.status, 502);
+    assert.match(await res.text(), new RegExp(`Nothing is listening on port ${deadPort}`));
+  } finally {
+    front.close();
   }
 });

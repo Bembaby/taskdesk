@@ -112,8 +112,8 @@ class AddCodeActivity : ComponentActivity() {
             Text(tr("Code now: {code}", "code" to runCatching { Totp.code(c.uri, now) }.getOrDefault("—")), fontFamily = FontFamily.Monospace)
             Text(tr("Saved into your vault, sealed on this phone. Taskdesk fills it like a password."), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
             error?.let { Text(it, color = p.danger, style = MaterialTheme.typography.bodyMedium) }
-            if (!Passwords.usable()) { Text(tr("Open Taskdesk › Settings › Protected and set up website logins first."), color = p.inkMuted); return@Column }
-            if (vaults.isEmpty()) { Text(tr("No Taskdesk vault opens on this phone yet. Open Taskdesk › Settings › Protected once while your server is reachable."), color = p.inkMuted); return@Column }
+            if (!Passwords.usable()) { Text(tr("Open Taskdesk › Settings › Passwords and keys and set up website logins first."), color = p.inkMuted); return@Column }
+            if (vaults.isEmpty()) { Text(tr("No Taskdesk vault opens on this phone yet. Open Taskdesk › Settings › Passwords and keys once while your server is reachable."), color = p.inkMuted); return@Column }
             if (keys.isEmpty()) {
                 Button(onClick = {
                     scope.launch {

@@ -91,7 +91,11 @@ async function transcribe(r: Extract<Req, { op: 'transcribe' }>): Promise<{ text
           cur.push([a, b]);
           len += b - a;
         }
-        if (!r.filterSilence && cur.length) cur[cur.length - 1][1] = r.pcm.length;
+        // Without the silence filter the last piece runs to the end of the audio: grow its length with it.
+        if (!r.filterSilence && cur.length) {
+          len += r.pcm.length - cur[cur.length - 1][1];
+          cur[cur.length - 1][1] = r.pcm.length;
+        }
         flush();
       }
     }

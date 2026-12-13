@@ -1,5 +1,5 @@
 // Telegram: the person talks to their Taskdesk agent through a Telegram bot of their own (channels.ts is the chat).
-// The person makes a bot with @BotFather and pastes its token in Settings › Messengers › Telegram. Taskdesk reads the
+// The person makes a bot with @BotFather and pastes its token in Settings › Chat apps › Telegram. Taskdesk reads the
 // bot's messages by long polling (getUpdates), so nothing needs a public address. Only Telegram users on the person's
 // allowlist reach the agent: a new user joins by opening the bot's link with a one-time code (t.me/<bot>?start=TD-…)
 // or by sending the code. Every other sender, group or channel is ignored without an answer.
@@ -53,7 +53,7 @@ const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 /** Markdown as Telegram HTML: bold, italic, strike, code, code blocks, links; everything else escaped. */
 export function toTelegram(md: string): string {
   const blocks: string[] = [];
-  let s = md.replace(/\r/g, '').replace(/```[a-zA-Z0-9]*\n?([\s\S]*?)```/g, (_m, code: string) => `\u0000${blocks.push(`<pre>${esc(code.replace(/\n$/, ''))}</pre>`) - 1}\u0000`);
+  let s = md.replace(/\r/g, '').replace(/```(?:[^\s`]*[ \t]*\n)?([\s\S]*?)```/g, (_m, code: string) => `\u0000${blocks.push(`<pre>${esc(code.replace(/\n$/, ''))}</pre>`) - 1}\u0000`);
   s = s.replace(/`([^`\n]+)`/g, (_m, code: string) => `\u0000${blocks.push(`<code>${esc(code)}</code>`) - 1}\u0000`);
   s = esc(s)
     .replace(/^#{1,6}\s+(.+)$/gm, '<b>$1</b>')

@@ -7,6 +7,7 @@ import { calloutOf, linkLine, linkPlace, siteOf } from './cardparts.ts';
 import { t as tr, useLang } from './i18n.ts';
 import { appPage } from './links.ts';
 import { SHARE_HREF } from './netlinks.ts';
+import { OPEN_FILE_EVENT, chatPath, type OpenFileDetail } from './filetree.ts';
 
 marked.setOptions({ gfm: true, breaks: true });
 DOMPurify.addHook('afterSanitizeAttributes', (node) => {
@@ -87,6 +88,10 @@ function onCodeCopy(e: React.MouseEvent<HTMLDivElement>, onRun?: (command: strin
   const inline = target.closest('code');
   if (!inline || inline.closest('pre') || inline.closest('a')) return;
   if ((window.getSelection()?.toString() ?? '') !== '') return;
+  if (inline.classList.contains('code-path')) {
+    const ask = new CustomEvent<OpenFileDetail>(OPEN_FILE_EVENT, { detail: { text: inline.textContent ?? '' }, cancelable: true });
+    if (!window.dispatchEvent(ask)) return;
+  }
   void navigator.clipboard.writeText(inline.textContent ?? '').then(() => flash(inline, tr('Click to copy')));
 }
 
@@ -230,7 +235,14 @@ export function Md({ text, className, onRun, card }: { text: string; className?:
         if (card) toLinkRow(el);
         if (!el.classList.contains('card-link-line')) toCopyLine(el);
       }
-      for (const code of frag.querySelectorAll('code')) if (!code.closest('pre') && !code.closest('a') && !code.closest('.copy-line')) code.setAttribute('data-tip', tr('Click to copy'));
+      for (const code of frag.querySelectorAll('code')) {
+        if (code.closest('pre') || code.closest('a') || code.closest('.copy-line')) continue;
+        // A file path ("web/App.tsx:120"): a click opens it in the task's Files tab (App.tsx decides; else it copies).
+        const t = code.textContent ?? '';
+        const path = t.startsWith('/') ? /^\/[^\s]+\.[A-Za-z0-9]{1,10}(:\d+){0,2}$/.test(t) : !!chatPath(t, '');
+        if (path) code.classList.add('code-path');
+        code.setAttribute('data-tip', path ? tr('Open in Files') : tr('Click to copy'));
+      }
       const box = document.createElement('div');
       box.appendChild(frag);
       return box.innerHTML;

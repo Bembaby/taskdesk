@@ -6,7 +6,7 @@
 //     threads with new mail, threads.get reads them whole. Promotions and Social stay out; Updates, Forums and
 //     automatic senders come as `auto` (the Inbox shows them as FYI and starts no research).
 //   - Slack (a connector of recipe slack): the connector's user token; search.messages since the cursor, kept to DMs,
-//     group DMs and @mentions of the person from someone else (their own replies too, in conversations the Inbox has);
+//     group DMs and @mentions of the person from someone else, and replies in conversations the Inbox has;
 //     then the DM's recent history or the thread's replies.
 // Tokens stay in this process (a cached Google access token in ~/.cache/taskdesk/inbox-sync, mode 600); nothing logs them.
 import fs from 'node:fs'
@@ -53,7 +53,42 @@ const clip = s => String(s ?? '').replace(/\r/g, '').trim().slice(0, MAX_TEXT)
 
 const b64 = s => Buffer.from(String(s ?? '').replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8')
 
-const header = (p, name) => p?.headers?.find(h => h.name.toLowerCase() === name.toLowerCase())?.value ?? ''
+/** One RFC 2047 encoded-word ("=?charset?B?…?=" / "=?charset?Q?…?=") as text; a word that is malformed or in a
+ * charset we do not read stays as it came. */
+function decodeWord(m) {
+  const w = m.match(/^=\?([^?]+)\?([bq])\?([^?]*)\?=$/i)
+  if (!w) return m
+  try {
+    const raw =
+      w[2].toLowerCase() === 'b'
+        ? Buffer.from(w[3].replace(/\s/g, ''), 'base64')
+        : Buffer.from(
+            w[3].replace(/_/g, ' ').replace(/=([0-9a-f]{2})/gi, (_x, hex) => String.fromCharCode(parseInt(hex, 16))),
+            'latin1',
+          )
+    const cs = w[1].toLowerCase().replace(/[^a-z0-9]/g, '')
+    if (cs === 'utf8') return raw.toString('utf8')
+    if (cs === 'iso88591' || cs === 'latin1' || cs === 'usascii' || cs === 'ascii') return raw.toString('latin1')
+  } catch {
+    /* undecodable: as it came */
+  }
+  return m
+}
+
+/** RFC 2047 encoded-words in a header value as text: the Gmail API keeps them verbatim in `format=full`, so a sender
+ * named "Jürgen Müller" or a subject with non-ASCII letters would reach the Inbox as `=?UTF-8?…?=` markup without
+ * this. Whitespace between two adjacent encoded-words belongs to the encoding, not the text. */
+export function decodeWords(v) {
+  const s = String(v ?? '')
+  if (!s.includes('=?')) return s
+  const words = []
+  const marked = s.replace(/=\?[^?]+\?[bqBQ]\?[^?]*\?=/g, m => `\0${words.push(decodeWord(m)) - 1}\0`)
+  return marked
+    .replace(/(\0\d+\0)\s+(?=\0\d+\0)/g, '$1')
+    .replace(/\0(\d+)\0/g, (_m, i) => words[Number(i)])
+}
+
+const header = (p, name) => decodeWords(p?.headers?.find(h => h.name.toLowerCase() === name.toLowerCase())?.value ?? '')
 
 /** "Jane Weber <jane@example.com>" → { name: "Jane Weber", email: "jane@example.com" }. */
 export function parseAddress(v) {
@@ -69,7 +104,7 @@ export function decodeEntities(t) {
   return String(t).replace(/&(#x[0-9a-f]+|#\d+|[a-z]+\d*);/gi, (m, e) => {
     if (e[0] === '#') {
       const n = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : Number(e.slice(1))
-      return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : m
+      return n > 0 && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff) ? String.fromCodePoint(n) : m
     }
     return NAMED[e] ?? NAMED[e.toLowerCase()] ?? m
   })
@@ -187,6 +222,13 @@ export function gmailThread(th, me, { any = false } = {}) {
   }
 }
 
+/** Parses a Google token expiry timestamp; naive ISO-8601 values (as written by google-auth) are UTC, not local time. */
+export function parseUtcExpiry(s) {
+  const v = String(s ?? '').trim()
+  if (!v) return NaN
+  return Date.parse(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?$/.test(v) ? `${v}Z` : v)
+}
+
 /** A fresh access token for a Google connector: the cached one, the token file's own, or a refresh. */
 async function googleToken(c, fetcher, dir) {
   const file = tokenFile(c, dir)
@@ -197,7 +239,7 @@ async function googleToken(c, fetcher, dir) {
   const cached = readJson(cacheFile, null)
   const now = Date.now()
   if (cached?.token && cached.exp - now > 120_000) return cached.token
-  const own = Date.parse(t.expiry ?? '')
+  const own = parseUtcExpiry(t.expiry)
   if (t.token && Number.isFinite(own) && own - now > 120_000) return t.token
   const r = await fetcher(t.token_uri || 'https://oauth2.googleapis.com/token', {
     method: 'POST',
@@ -487,15 +529,15 @@ export const threadTsOf = hit => {
   }
 }
 
-/** The search hits that are for the person: DMs and group DMs, and @mentions; newer than the cursor. Their own
- *  messages only in a conversation the Inbox already has (`known`, its ext keys): an answer written in Slack itself
- *  must show there too (and lets the Inbox see who wrote last). */
+/** DMs, group DMs and @mentions start conversations. In a known thread, replies from either side count
+ *  without another mention: an answer can close the thread and the next incoming message can reopen it. */
 export function slackHits(matches, me, cursor, known = new Set()) {
   return (matches ?? []).filter(m => {
     if (!m?.ts || !m.channel?.id) return false
     if (cursor && Number(m.ts) <= Number(cursor)) return false
     if (!m.user) return false
-    if (m.user === me) return known.has(slackKey(m)) || (Boolean(m.channel.is_im || m.channel.is_mpim) && known.has(m.channel.id))
+    if (known.has(slackKey(m))) return true
+    if (m.user === me) return Boolean(m.channel.is_im || m.channel.is_mpim) && known.has(m.channel.id)
     return Boolean(m.channel.is_im || m.channel.is_mpim || String(m.text ?? '').includes(`<@${me}>`))
   })
 }

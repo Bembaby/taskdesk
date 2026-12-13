@@ -23,6 +23,9 @@ let extClaims = []
 const clients = new Map() // cid -> { ws, label }
 let nextCid = 1
 const log = (...a) => console.log(new Date().toISOString(), ...a)
+const safeSend = (ws, payload) => {
+  if (ws?.readyState === 1) ws.send(payload, (err) => { if (err) log('ws send error', err.message) })
+}
 
 // --- extension side ---------------------------------------------------------
 const PKG_NONCE = path.join(DIR, 'pkg-nonce'), PKG = path.join(DIR, 'pkg.tgz')
@@ -33,9 +36,15 @@ const extServer = http.createServer((req, res) => {
   }
   res.writeHead(404).end()
 })
+extServer.on('error', (err) => log('extension server error', err.message))
 const extWss = new WebSocketServer({ noServer: true })
+extWss.on('error', (err) => log('extension wss error', err.message))
 extServer.on('upgrade', (req, sock, head) => {
-  const u = new URL(req.url, 'http://x')
+  sock.on('error', () => {})
+  let u
+  try { u = new URL(req.url ?? '/', 'http://x') } catch {
+    sock.write('HTTP/1.1 400 Bad Request\r\n\r\n'); return sock.destroy()
+  }
   const given = Buffer.from(u.searchParams.get('token') ?? '')
   const want = Buffer.from(TOKEN)
   if ((u.pathname !== '/ext' && u.pathname !== '/chromebridge') || given.length !== want.length || !crypto.timingSafeEqual(given, want)) {
@@ -49,13 +58,14 @@ function onExt(ws) {
   log('extension connected')
   ws.on('message', (data) => {
     let m; try { m = JSON.parse(data) } catch { return }
-    if (m.ping) { ws.send(JSON.stringify({ pong: 1 })); return }
+    if (m.ping) { safeSend(ws, JSON.stringify({ pong: 1 })); return }
     if (m.hello) { extInfo = { ...extInfo, ...m.hello }; return }
     if (typeof m.tabs === 'number') { extInfo.tabCount = m.tabs; return }
     if (Array.isArray(m.claims)) { extClaims = m.claims; return }
-    if (m.cid != null) { clients.get(m.cid)?.ws.send(JSON.stringify(strip(m))); return }
-    if (m.broadcast) for (const c of clients.values()) c.ws.send(JSON.stringify(strip(m)))
+    if (m.cid != null) { safeSend(clients.get(m.cid)?.ws, JSON.stringify(strip(m))); return }
+    if (m.broadcast) for (const c of clients.values()) safeSend(c.ws, JSON.stringify(strip(m)))
   })
+  ws.on('error', (err) => log('extension ws error', err.message))
   ws.on('close', () => { if (ext === ws) { ext = null; extClaims = [] } log('extension disconnected') })
   ws.on('ping', () => ws.pong())
 }
@@ -64,7 +74,8 @@ const strip = ({ cid, broadcast, ...rest }) => rest
 // --- client side ------------------------------------------------------------
 const clientServer = http.createServer((req, res) => {
   const j = (o) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(o)) }
-  const u = new URL(req.url, 'http://x')
+  let u
+  try { u = new URL(req.url ?? '/', 'http://x') } catch { res.writeHead(400).end(); return }
   if (u.pathname === '/json/version') {
     if (!ext) { res.writeHead(503); return res.end('extension not connected') }
     return j({
@@ -72,26 +83,33 @@ const clientServer = http.createServer((req, res) => {
       webSocketDebuggerUrl: `ws://127.0.0.1:${CLIENT_PORT}/devtools/browser/relay`,
     })
   }
-  if (u.pathname === '/reload') { ext?.send(JSON.stringify({ reload: true })); return j({ ok: Boolean(ext) }) }
+  if (u.pathname === '/reload') {
+    const ok = ext?.readyState === 1
+    if (ok) safeSend(ext, JSON.stringify({ reload: true }))
+    return j({ ok })
+  }
   if (u.pathname === '/status') return j({ extension: Boolean(ext), clients: clients.size, tabCount: extInfo.tabCount, claims: extClaims })
   res.writeHead(404).end()
 })
+clientServer.on('error', (err) => log('client server error', err.message))
 const clientWss = new WebSocketServer({ server: clientServer, path: '/devtools/browser/relay' })
+clientWss.on('error', (err) => log('client wss error', err.message))
 clientWss.on('connection', (ws, req) => {
   const u = new URL(req.url ?? '/', 'http://x')
   const cid = nextCid++
   const label = u.searchParams.get('label') || u.searchParams.get('task') || `agent #${cid}`
   clients.set(cid, { ws, label })
-  if (ext?.readyState === 1) ext.send(JSON.stringify({ cid, helloClient: { label } }))
+  safeSend(ext, JSON.stringify({ cid, helloClient: { label } }))
   log('client', cid, 'connected', label)
   ws.on('message', (data) => {
     let m; try { m = JSON.parse(data) } catch { return }
-    if (!ext || ext.readyState !== 1) return ws.send(JSON.stringify({ id: m.id, error: { code: -32000, message: 'Chrome extension not connected' } }))
-    ext.send(JSON.stringify({ cid, label, ...m }))
+    if (!ext || ext.readyState !== 1) return safeSend(ws, JSON.stringify({ id: m.id, error: { code: -32000, message: 'Chrome extension not connected' } }))
+    safeSend(ext, JSON.stringify({ cid, label, ...m }))
   })
+  ws.on('error', (err) => log('client ws error', cid, err.message))
   ws.on('close', () => {
     clients.delete(cid)
-    if (ext?.readyState === 1) ext.send(JSON.stringify({ cid, clientGone: true }))
+    safeSend(ext, JSON.stringify({ cid, clientGone: true }))
     log('client', cid, 'gone')
   })
 })

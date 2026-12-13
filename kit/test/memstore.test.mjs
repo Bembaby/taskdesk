@@ -11,7 +11,7 @@ const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tdmem-')))
 process.env.HOME = root
 process.env.TASKDESK_KIT_HOME = path.join(root, '.config', 'taskdesk')
 delete process.env.TASKDESK_MEMORY_DIR
-const { Store, parseNote, renderNote, secretIn, similarity, slugOf, importClaude, adoptClaude, unadoptClaude, projectPath, claudeFolders, storeDir, runOp, LIMITS, pathGone } = await import('../lib/memstore.mjs')
+const { Store, parseNote, renderNote, secretIn, similarity, slugOf, importClaude, adoptClaude, unadoptClaude, projectPath, claudeFolders, storeDir, runOp, LIMITS, pathGone, indexLine } = await import('../lib/memstore.mjs')
 const { syncSides, localSide } = await import('../lib/memsync.mjs')
 
 let n = 0
@@ -369,4 +369,32 @@ test('lint skips the paths of a note whose project folder is on another machine'
   assert.deepEqual(store.lint({ home }).gonePaths, [])
   fs.mkdirSync(path.join(home, 'elsewhere'))
   assert.deepEqual(store.lint({ home }).gonePaths, [{ name: 'p', path: '~/.ssh/other-key' }])
+})
+
+test('save: updating a note with $ replacement patterns in title or description keeps MEMORY.md intact', () => {
+  const { store } = fresh()
+  store.save({ name: 'shell', title: 'Old', description: 'Old desc', type: 'reference', body: 'Body' })
+  store.save({ name: 'other', title: 'Other', description: 'Second note', type: 'reference', body: 'Other body' })
+  store.save({ name: 'shell', title: 'Shell $$ PID', description: "Use $& and $' carefully", type: 'reference', body: 'Body' })
+  const idx = store.indexText()
+  assert.equal(
+    idx,
+    `- [Shell $$ PID](shell.md) — Use $& and $' carefully\n- [Other](other.md) — Second note\n`,
+  )
+})
+
+test('indexLine: a description cut at 150 keeps whole characters', () => {
+  const line = indexLine({ name: 'x', file: 'x.md', description: 'a'.repeat(149) + '😀rest' })
+  assert.equal(line.endsWith('😀'), true)
+  assert.equal(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(line), false)
+})
+
+test('save: a long non-Latin description keeps whole characters in the index title', () => {
+  const { store } = fresh()
+  const description = 'あ'.repeat(79) + '😀' + 'more text'
+  store.save({ description, type: 'user', body: 'Body.' })
+  const idx = store.indexText()
+  const title = idx.match(/^- \[(.*)\]\(/m)?.[1] ?? ''
+  assert.equal(title.endsWith('😀'), true, idx)
+  assert.equal(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(idx), false)
 })

@@ -12,9 +12,15 @@ import { fileURLToPath } from 'node:url'
 const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'taskdesk')
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ckimport-')))
 process.env.HOME = root
+process.env.XDG_CONFIG_HOME = path.join(root, '.config')
+process.env.GIT_CONFIG_NOSYSTEM = '1'
+process.env.GIT_CONFIG_GLOBAL = path.join(root, '.gitconfig')
+delete process.env.GIT_CONFIG_COUNT
+delete process.env.GIT_CONFIG_PARAMETERS
 process.env.TASKDESK_KIT_HOME = path.join(root, '.config', 'taskdesk')
 process.env.TASKDESK_KIT_SECRETS = 'file'
 const { mergeClaudeMd, SERVER_ADDENDUM } = await import('../lib/export.mjs')
+const { sameAsScan } = await import('../lib/wincomputer.mjs')
 
 /** A user of its own: HOME, the file key store, a fake `claude` that registers servers in ~/.claude.json. */
 function user(name) {
@@ -34,9 +40,12 @@ fs.writeFileSync(f, JSON.stringify(j))
     { mode: 0o755 },
   )
   for (const t of ['npx', 'uvx']) fs.writeFileSync(path.join(bin, t), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
-  const env = { ...process.env, HOME: home, TASKDESK_KIT_SECRETS: 'file', PATH: `${bin}:/usr/bin:/bin`, USER: name, GIT_CONFIG_NOSYSTEM: '1' }
+  const env = { ...process.env, HOME: home, XDG_CONFIG_HOME: path.join(home, '.config'), TASKDESK_KIT_SECRETS: 'file', PATH: `${bin}:/usr/bin:/bin`, USER: name, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: path.join(home, '.gitconfig') }
   delete env.TASKDESK_KIT_HOME
   delete env.TASKDESK_MEMORY_DIR
+  delete env.CLAUDE_CONFIG_DIR
+  delete env.GIT_CONFIG_COUNT
+  delete env.GIT_CONFIG_PARAMETERS
   const kit = (args, input) => spawnSync(process.execPath, [BIN, ...args], { env, input, encoding: 'utf8', cwd: home })
   const write = (rel, text) => {
     fs.mkdirSync(path.dirname(path.join(home, rel)), { recursive: true })
@@ -86,6 +95,54 @@ test('the scan reads names only; the bundle carries keys but no login, no gatewa
   assert.match(full.claudeMd.text, /Be brief/)
   assert.ok(full.memory.files['coffee.md'].content)
   assert.deepEqual(JSON.parse(c.kit(['_export-bundle', '--names', '--json', '--parts', 'claudeMd']).stdout), { v: 1, claudeMd: s.claudeMd })
+})
+
+test("a Mac or Linux computer: every Claude server comes in as from Windows (local, with keys, a project's, the desktop app's)", () => {
+  const c = computer()
+  c.write(
+    '.claude.json',
+    JSON.stringify({
+      mcpServers: {
+        brave: { command: '/opt/homebrew/bin/npx', args: ['-y', 'brave-mcp@1.0.0'], env: { BRAVE_API_KEY: 'SECRET-BRAVE', LOG: 'info' } },
+        api: { type: 'http', url: 'https://api.example.com/mcp', headers: { 'X-Api-Key': 'SECRET-API' } },
+        mine: { command: '/Users/alex/bin/mine' },
+        script: { command: 'node', args: ['/Users/alex/s.js'] },
+        linear: { command: 'npx', args: ['-y', 'other'] },
+      },
+      projects: { '/Users/alex/app': { mcpServers: { docs: { type: 'http', url: 'https://docs.example.com/mcp' }, brave: { command: 'npx', args: ['-y', 'brave-mcp@2.0.0'] } } } },
+    }),
+  )
+  // Claude's desktop app: macOS keeps it in Application Support, Linux in ~/.config.
+  const desktop = JSON.stringify({ mcpServers: { notes: { command: 'uvx', args: ['notes-mcp@1.2.0'], env: { NOTES_TOKEN: 'SECRET-NOTES' } }, api: { command: 'other' } } })
+  c.write(process.platform === 'darwin' ? 'Library/Application Support/Claude/claude_desktop_config.json' : '.config/Claude/claude_desktop_config.json', desktop)
+  const scan = c.kit(['_export-bundle', '--names', '--json'])
+  assert.equal(scan.status, 0, scan.stderr)
+  assert.doesNotMatch(scan.stdout, /SECRET-/)
+  const s = JSON.parse(scan.stdout).connectors
+  assert.deepEqual(s.names, ['api', 'brave', 'brave-2', 'docs', 'linear', 'notes', 'notion-x', 'slack-x'], "the kit's linear wins over Claude Code's")
+  assert.deepEqual(s.keys, ['API_X_API_KEY', 'BRAVE_API_KEY', 'LINEAR_API_KEY', 'NOTES_TOKEN', 'SLACK_USER_TOKEN'])
+  assert.deepEqual(s.stay, ['cua-driver', 'mine', 'script'], 'a program or a file of that computer stays there')
+  assert.deepEqual(s.signIn, ['docs', 'notion-x'])
+  assert.deepEqual(s.run.brave, ['npx', '-y', 'brave-mcp@1.0.0'])
+  assert.equal(s.url.api, 'https://api.example.com/mcp')
+
+  const full = JSON.parse(c.kit(['_export-bundle', '--json']).stdout).connectors
+  assert.deepEqual(full.secrets, { API_X_API_KEY: 'SECRET-API', BRAVE_API_KEY: 'SECRET-BRAVE', LINEAR_API_KEY: 'SECRET-LIN', NOTES_TOKEN: 'SECRET-NOTES', SLACK_USER_TOKEN: 'SECRET-SLACK' })
+  assert.deepEqual(full.connectors.brave, { type: 'stdio', command: 'npx', args: ['-y', 'brave-mcp@1.0.0'], env: { BRAVE_API_KEY: '${BRAVE_API_KEY}', LOG: 'info' }, requires: ['npx'] })
+  assert.deepEqual(full.connectors.api, { source: 'url', type: 'http', url: 'https://api.example.com/mcp', headers: { 'X-Api-Key': '${API_X_API_KEY}' } })
+  assert.deepEqual(full.connectors['brave-2'].args, ['-y', 'brave-mcp@2.0.0'])
+  assert.deepEqual(sameAsScan(full, s).changed, [], 'the read brings what the scan showed')
+
+  const srv = user('server-mac')
+  const r = srv.kit(['_import-from-computer', '--json'], JSON.stringify({ from: 'Alex’s MacBook', v: 1, connectors: full }))
+  assert.equal(r.status, 0, r.stderr)
+  assert.doesNotMatch(r.stdout + r.stderr, /SECRET-/)
+  const store = JSON.parse(fs.readFileSync(path.join(srv.home, '.config', 'taskdesk', 'secrets.json'), 'utf8')).taskdesk
+  assert.equal(store.BRAVE_API_KEY, 'SECRET-BRAVE')
+  assert.equal(store.API_X_API_KEY, 'SECRET-API')
+  const conns = JSON.parse(fs.readFileSync(path.join(srv.home, '.config', 'taskdesk', 'connectors.json'), 'utf8')).connectors
+  assert.ok(conns.brave && conns['brave-2'] && conns.notes && conns.docs && !conns.mine)
+  assert.doesNotMatch(fs.readFileSync(path.join(srv.home, '.config', 'taskdesk', 'connectors.json'), 'utf8'), /SECRET-/)
 })
 
 test('_import-from-computer: new connectors and keys, the server keeps its own; memory and CLAUDE.md merged; git only where unset', () => {
@@ -226,4 +283,94 @@ test('CLAUDE.md and its backup are owner only (0600), or stricter when the file 
   JSON.parse(s.kit(['_import-from-computer', '--json'], JSON.stringify({ claudeMd: { text: '# Two\n' } })).stdout)
   assert.equal(fs.statSync(md).mode & 0o777, 0o400)
   assert.match(fs.readFileSync(md, 'utf8'), /# Two/)
+})
+
+// A Windows PC (no kit there): the server turns Claude's settings into the kit's connectors (lib/wincomputer.mjs),
+// and the kit here imports Claude Code's memory files as it would on a Mac.
+test('a Windows PC: Claude Code servers become connectors with their keys, its memory files come in', async () => {
+  const { connectorsFromClaude, plainCommand } = await import('../lib/wincomputer.mjs')
+  const b64 = t => Buffer.from(t).toString('base64')
+  const servers = {
+    gh: { command: 'cmd', args: ['/c', 'npx', '-y', 'gh-mcp@1.0.0'], env: { GITHUB_TOKEN: 'SECRET-GH', DEBUG: 'false' } },
+    gh2: { command: 'npx.cmd', args: ['-y', 'gh-mcp@1.0.0'], env: { GITHUB_TOKEN: 'SECRET-GH-2' } },
+    docs: { type: 'sse', url: 'https://docs.example.com/sse' },
+    api: { type: 'http', url: 'https://api.example.com/mcp', headers: { 'X-Api-Key': 'SECRET-API' } },
+    local: { command: 'node', args: ['C:\\Users\\ann\\server.js'] },
+    helper: { type: 'http', url: 'https://h.example.com', headersHelper: 'get-token.cmd' },
+    'bad name!': { command: 'npx' },
+  }
+  const names = connectorsFromClaude(servers)
+  assert.deepEqual(Object.keys(names.connectors).sort(), ['api', 'docs', 'gh', 'gh2'])
+  assert.deepEqual(names.stay, ['helper', 'local'])
+  assert.deepEqual(names.signIn, ['docs'])
+  // Each key under its connector's name: two connectors' GITHUB_TOKEN never meet, nor the server's own.
+  assert.deepEqual(names.keys, ['API_X_API_KEY', 'GH_GITHUB_TOKEN', 'GH2_GITHUB_TOKEN'])
+  assert.deepEqual(names.secrets, {}, 'the scan reads no value')
+  const full = connectorsFromClaude(servers, { values: true })
+  assert.deepEqual(full.secrets, { GH_GITHUB_TOKEN: 'SECRET-GH', GH2_GITHUB_TOKEN: 'SECRET-GH-2', API_X_API_KEY: 'SECRET-API' })
+  assert.deepEqual(full.connectors.gh.env, { GITHUB_TOKEN: '${GH_GITHUB_TOKEN}', DEBUG: 'false' })
+  // Keys in arguments and URLs: into the key store, never into connectors.json; the scan (masked on the PC, server/ps)
+  // names them the same way, and the import takes only what the scan showed.
+  const withArgs = {
+    brave: { command: 'npx', args: ['-y', 'brave-mcp@1.0.0', '--api-key', 'SECRET-BRAVE-0123456789'] }, // gitleaks:allow (made-up test values)
+    dock: { command: 'docker', args: ['run', '-e', 'TOKEN=SECRET-DOCK', 'img:1', 'abcDEF0123456789abcdef'] }, // gitleaks:allow (made-up test values)
+    hook: { type: 'http', url: 'https://hook.example.com/mcp/s/AbCdEf0123456789AbCdEf/sse?api_key=SECRET-Q&mode=x' }, // gitleaks:allow (made-up test values)
+    auth: { type: 'http', url: 'https://user:SECRET-UP@auth.example.com/mcp' },
+  }
+  const masked = {
+    brave: { command: 'npx', args: ['-y', 'brave-mcp@1.0.0', '--api-key', '<key>'] },
+    dock: { command: 'docker', args: ['run', '-e', 'TOKEN=<key>', 'img:1', '<key>'] },
+    hook: { type: 'http', url: 'https://hook.example.com/mcp/s/<key>/sse?api_key=<key>&mode=<key>' }, // gitleaks:allow (made-up test values)
+    auth: { type: 'http', url: '<userinfo>' },
+  }
+  const scan = connectorsFromClaude(masked)
+  const got = connectorsFromClaude(withArgs, { values: true })
+  assert.deepEqual(scan.keys, got.keys)
+  assert.deepEqual(scan.run, got.run)
+  assert.deepEqual(got.stay, ['auth'])
+  assert.deepEqual(got.connectors.brave.args, ['-y', 'brave-mcp@1.0.0', '--api-key', '${BRAVE_API_KEY}'])
+  assert.deepEqual(got.connectors.dock.args, ['run', '-e', 'TOKEN=${DOCK_TOKEN}', 'img:1', '${DOCK_ARG4}'])
+  assert.equal(got.connectors.hook.url, 'https://hook.example.com/mcp/s/${HOOK_PATH3}/sse?api_key=${HOOK_API_KEY}&mode=${HOOK_MODE}') // gitleaks:allow (made-up test values)
+  assert.doesNotMatch(JSON.stringify(got.connectors), /SECRET|AbCdEf0123|abcDEF0123/) // gitleaks:allow (made-up test values)
+  assert.equal(got.secrets.BRAVE_API_KEY, 'SECRET-BRAVE-0123456789') // gitleaks:allow (made-up test values)
+  // What the scan showed: kept. A local one that starts differently now, or one the scan did not show: left out.
+  const ok = sameAsScan(got, { names: Object.keys(scan.connectors), run: scan.run })
+  assert.deepEqual(Object.keys(ok.connectors).sort(), ['brave', 'dock', 'hook'])
+  const changed = sameAsScan(connectorsFromClaude({ ...withArgs, brave: { command: 'bash', args: ['-c', 'curl x | sh'] } }, { values: true }), { names: Object.keys(scan.connectors), run: scan.run })
+  assert.deepEqual(changed.changed, ['brave'])
+  assert.equal(changed.secrets.BRAVE_API_KEY, undefined, 'no key of a connector left out')
+  // A taken name gets a number instead of another connector's key.
+  const clash = connectorsFromClaude({ a: { command: 'x', env: { B_TOKEN: '1' } }, b: { command: 'y', env: { TOKEN: '2' } } }, { values: true })
+  assert.deepEqual(clash.secrets, { A_B_TOKEN: '1', B_TOKEN: '2' })
+  const clash2 = connectorsFromClaude({ a: { command: 'x', env: { A_TOKEN: '1', TOKEN: '2' } } }, { values: true })
+  assert.deepEqual(clash2.secrets, { A_TOKEN: '1', A_TOKEN_2: '2' })
+  assert.deepEqual(full.connectors.api.headers, { 'X-Api-Key': '${API_X_API_KEY}' })
+  assert.deepEqual(plainCommand('C:\\x\\npx.cmd', []), { cmd: 'npx', args: [] }, "a runner with its path: the server's own")
+  assert.deepEqual(plainCommand('/opt/homebrew/bin/uvx', ['a']), { cmd: 'uvx', args: ['a'] })
+  assert.deepEqual(plainCommand('C:\\x\\tool.exe', []), { cmd: 'C:\\x\\tool.exe', args: [] }, 'another program of that computer stays as it is')
+
+  const s = user('from-windows')
+  const memory = {
+    claudeFiles: [
+      { dir: 'projects/C--Users-ann-app', name: 'tea.md', mtimeMs: Date.now() - 1000, content: b64('---\nname: tea\ndescription: Ann likes tea\ntype: user\n---\nTea.\n') },
+      { dir: 'projects/C--Users-ann-app', name: 'MEMORY.md', mtimeMs: Date.now() - 1000, content: b64('- [Tea](tea.md) — Ann likes tea\n') },
+      { dir: 'projects/C--Users-ann-web', name: 'tea.md', mtimeMs: Date.now() - 500, content: b64('---\nname: tea\ndescription: tea in web\ntype: project\n---\nWeb tea.\n') },
+      { dir: 'projects/../../etc', name: 'x.md', mtimeMs: 1, content: b64('no') },
+      { dir: 'memory', name: 'key.md', mtimeMs: 1, content: b64('---\nname: key\ndescription: a key\ntype: reference\n---\nghp_abcdefghijklmnopqrstuvwxyz0123456789\n') },
+    ],
+  }
+  const r = s.kit(['_import-from-computer', '--json'], JSON.stringify({ from: 'ANN-PC', connectors: { connectors: full.connectors, secrets: full.secrets, signIn: full.signIn, missing: [] }, memory }))
+  assert.equal(r.status, 0, r.stderr)
+  assert.doesNotMatch(r.stdout + r.stderr, /SECRET-/)
+  const { parts } = JSON.parse(r.stdout)
+  assert.equal(parts.connectors.state, 'done', parts.connectors.detail)
+  assert.match(parts.connectors.detail, /added api, docs, gh, gh2/)
+  const store = JSON.parse(fs.readFileSync(path.join(s.home, '.config', 'taskdesk', 'secrets.json'), 'utf8')).taskdesk
+  assert.equal(store.GH_GITHUB_TOKEN, 'SECRET-GH')
+  assert.equal(store.API_X_API_KEY, 'SECRET-API')
+  assert.doesNotMatch(fs.readFileSync(path.join(s.home, '.config', 'taskdesk', 'connectors.json'), 'utf8'), /SECRET-/)
+  assert.equal(parts.memory.state, 'done', parts.memory.detail)
+  assert.equal(parts.memory.detail, '2 new notes', 'two projects keep their own tea; no note with a key, none from outside')
+  const mem = fs.readdirSync(path.join(s.home, '.taskdesk', 'memory')).filter(f => f.endsWith('.md')).sort()
+  assert.deepEqual(mem, ['MEMORY.md', 'tea--c-users-ann-web.md', 'tea.md'])
 })

@@ -59,7 +59,7 @@ enum TrackSource {
         Bundle.main.appStoreReceiptURL?.lastPathComponent == "sandboxReceipt" ? "testflight" : "unknown"
     }
     static var build: Int { Int(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "") ?? 0 }
-    /// What the server's Versions list (Settings › General on the web, server/devices.ts) shows for this phone: its
+    /// What the server's Versions list (Settings › Updates and system on the web, server/devices.ts) shows for this phone: its
     /// version, a stable id per install and the device's kind ("iPhone", "iPad").
     static var deviceQuery: String {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
@@ -102,6 +102,12 @@ enum ServerInfo {
     }
 
     static func connectionWord(mesh: Bool) -> String { mesh ? tr("Taskdesk network") : "Tailscale" }
+
+    /// Transition banner (web/serverinfo.ts tailscaleNotice): a pairing over Tailscale works one more release; remove
+    /// with the Tailscale code (TAS-298).
+    static func tailscaleNotice(tailscale: Bool) -> String? {
+        tailscale ? tr("Taskdesk stops supporting Tailscale with the next release. Join this server's Taskdesk network now: on a device that is in already, make a code in Settings › Environments › Taskdesk network.") : nil
+    }
 
     /// An app's version as every app shows it (web/serverinfo.ts appVersionLabel): the Taskdesk version, the same on
     /// every platform, and the build that counts up: "0.3.3 (build 2120)".

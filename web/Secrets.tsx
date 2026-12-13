@@ -1,4 +1,4 @@
-// Settings › Secrets (G K; docs/secrets.md, server/routes/secrets.ts): the keys programs and agents use, in the
+// Settings › Keys (G K; docs/secrets.md, server/routes/secrets.ts): the keys programs and agents use, in the
 // person's vaults. Built like Passwords: a list sorted by what needs the person (a connector waits for a key, a check
 // failed, Taskdesk cannot open a key it uses at its level), then the keys in use, then the ones only agents and
 // scripts use; the open one's detail sits on the right (below its row on a narrow screen): the masked value, revealed
@@ -116,9 +116,9 @@ export function SecretsPage({ flash, onSection }: { flash: (text: string) => voi
 
   return (
     <div className="sec-page" ref={rootRef}>
-      <SetTitle title="Secrets" /* i18n-ignore: SetTitle translates it */ sub={tr("Keys and tokens your agents, connectors and models use. Website logins are on Passwords.")}>
-        <Button variant="primary" size="sm" kbd="N" onClick={() => (setCreating(true), setOpen(null))} tip={tr("A new secret · N")}>
-          {tr("New secret")}
+      <SetTitle title={tr("Keys##api keys")} sub={tr("Keys and tokens your agents, connectors and models use.")}>
+        <Button variant="primary" size="sm" kbd="N" onClick={() => (setCreating(true), setOpen(null))} tip={tr("A new key · N")}>
+          {tr("New key")}
         </Button>
       </SetTitle>
       {error && <Notice tone="danger" inline>{error}</Notice>}
@@ -129,7 +129,7 @@ export function SecretsPage({ flash, onSection }: { flash: (text: string) => voi
       )}
       <div className={`sec-split ${wide && detail ? "with-detail" : ""}`}>
         <div className="sec-list">
-          <Input ref={filterRef} className="plain sec-filter" value={q} onChange={(e) => setQ(e.target.value)} placeholder={tr("Filter {n} secrets", { n: page?.secrets.length ?? 0 })} aria-label={tr("Filter secrets")} data-tip={tr("Filter · /")} spellCheck={false} />
+          <Input ref={filterRef} className="plain sec-filter" value={q} onChange={(e) => setQ(e.target.value)} placeholder={tr("Filter {n} keys", { n: page?.secrets.length ?? 0 })} aria-label={tr("Filter keys")} data-tip={tr("Filter · /")} spellCheck={false} />
           {!page && !error && (
             <div className="mgroup">
               <SkeletonRows rows={4} label={tr("Loading…")} className="set-skel" />
@@ -138,7 +138,7 @@ export function SecretsPage({ flash, onSection }: { flash: (text: string) => voi
           {!wide && creating && detail}
           {page && page.secrets.length === 0 && !creating && (
             <div className="mgroup">
-              <div className="mrow muted">{tr("No secrets yet. Agents store keys here with “taskdesk secret set”, and connectors ask for theirs.")}</div>
+              <div className="mrow muted">{tr("No keys yet. Agents store keys here with “taskdesk secret set”, and connectors ask for theirs.")}</div>
             </div>
           )}
           {page && rows.length === 0 && page.secrets.length > 0 && <div className="mrow muted">{tr("Nothing matches “{q}”.", { q: q.trim() })}</div>}
@@ -209,13 +209,13 @@ function NewSecret({ page, onDone, flash }: { page: Page | null; onDone: (id?: s
       .finally(() => (setBusy(false), setValue("")));
   };
   return (
-    <div className="sec-detail td-enter" role="group" aria-label={tr("New secret")}>
+    <div className="sec-detail td-enter" role="group" aria-label={tr("New key")}>
       <div className="sec-detail-head">
-        <span className="sec-detail-title">{tr("New secret")}</span>
+        <span className="sec-detail-title">{tr("New key")}</span>
       </div>
       <div className="sec-field">
-        <span className="sec-label">{tr("Name for scripts")}</span>
-        <Input className="plain mono" autoFocus value={name} onChange={(e) => setName(e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, "_"))} placeholder="EXAMPLE_API_KEY" /* i18n-ignore */ spellCheck={false} aria-label={tr("Name for scripts")} />
+        <span className="sec-label">{tr("Environment variable name")}</span>
+        <Input className="plain mono" autoFocus value={name} onChange={(e) => setName(e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, "_"))} placeholder="EXAMPLE_API_KEY" /* i18n-ignore */ spellCheck={false} aria-label={tr("Environment variable name")} />
       </div>
       <div className="sec-field">
         <span className="sec-label">{tr("Value")}</span>
@@ -295,7 +295,7 @@ function SecretDetail({ row: r, page, wide, flash, reload, onClose, onSection }:
         </span>
         <span className="sec-names">
           <span className="sec-detail-title">{r.title !== r.name ? r.title : r.name}</span>
-          <span className="sec-sub">{r.vaultName ? tr("Secret · vault {vault}", { vault: r.vaultName }) : tr("A connector waits for this key")}</span>
+          <span className="sec-sub">{r.vaultName ? tr("Key · vault {vault}", { vault: r.vaultName }) : tr("A connector waits for this key")}</span>
         </span>
         {wide && (
           <Button variant="ghost" size="sm" onClick={onClose} tip={tr("Close · esc")} aria-label={tr("Close")}>
@@ -373,7 +373,7 @@ function SecretDetail({ row: r, page, wide, flash, reload, onClose, onSection }:
         </div>
       )}
       <div className="sec-field stack">
-        <span className="sec-label">{tr("Name for scripts")}</span>
+        <span className="sec-label">{tr("Environment variable name")}</span>
         <span className="sec-value">
           <span className="mono small">{r.name}</span>
           <Button size="sm" onClick={() => copy(`"$(taskdesk secret get ${r.name}${svc ? ` --service ${svc}` : ""})"`, tr("The command"))} tip={tr("Copies the command that reads it in a script")}>

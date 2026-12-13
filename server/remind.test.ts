@@ -182,6 +182,54 @@ test("an option in words keeps the time the app read in the person's zone; relat
   assert.match(row.text, /Mon 2 Mar, 09:00/);
 });
 
+test("agent reminders use the person's zone for both card validation and saving", async (ctx) => {
+  const { getSettings, saveSettings } = await import('./settings.ts');
+  const originalZone = getSettings().timeZone;
+  ctx.after(() => { saveSettings({ timeZone: originalZone }); });
+  saveSettings({ timeZone: 'America/Los_Angeles' });
+  ctx.mock.method(Date, 'now', () => Date.parse('2026-12-11T21:30:00Z'));
+  const expected = Date.parse('2026-12-12T04:00:00Z');
+  const task = newTask();
+  const ask = await tools(task.id)('ask_user').handler({ question: 'When?', options: [
+    { label: 'This evening', kind: 'remind', at: '8pm this evening' },
+  ] });
+  assert.notEqual(ask.isError, true);
+  const ev = store.getEvents(task.id).find(e => e.kind === 'ask')!;
+  const picked = await callApi(LOCAL_CTX, 'POST', '/api/tasks/' + task.id + '/remind', { askId: ev.id, option: 0 });
+  assert.equal(picked.status, 200);
+  assert.equal(store.getTask(task.id)!.remindAt, expected);
+  const doneTask = newTask();
+  const done = await tools(doneTask.id)('report_done').handler({ summary: 'Ready', next_steps: [
+    { label: 'Review tonight', description: 'Review the result', kind: 'remind', at: 'today 20:00' },
+  ] });
+  assert.notEqual(done.isError, true);
+  assert.equal((await callApi(LOCAL_CTX, 'POST', '/api/tasks/' + doneTask.id + '/next', { index: 0 })).status, 200);
+  assert.equal(store.getTask(doneTask.id)!.remindAt, expected);
+  const row = store.getEvents(task.id).find(e => e.kind === 'activity' && e.act === 'remind') as { text: string };
+  assert.match(row.text, /20:00/);
+});
+
+test('calendar card shorthand honors the clicked date and durations count from the click', async (ctx) => {
+  const now = Date.parse('2027-03-27T22:30:00Z'); // 23:30 in Berlin on the eve of the clock change
+  ctx.mock.method(Date, 'now', () => now);
+  const t = newTask();
+  const ask = await tools(t.id)('ask_user').handler({ question: 'When?', options: [
+    { label: 'Next day', kind: 'remind', at: '+1d' },
+    { label: 'After 24 hours', kind: 'remind', at: '+24h' },
+  ] });
+  assert.notEqual(ask.isError, true);
+  const askId = store.getEvents(t.id).find(e => e.kind === 'ask')!.id;
+  const berlinNine = Date.parse('2027-03-28T07:00:00Z');
+  const californiaNine = Date.parse('2027-03-28T16:00:00Z');
+  assert.equal((resolveRemind(t, { askId, option: 0, tz: 'Europe/Berlin' }, now) as { until: number }).until, berlinNine);
+  assert.equal((resolveRemind(t, { askId, option: 1, until: californiaNine }, now) as { until: number }).until, now + 24 * H);
+  const picked = await callApi(LOCAL_CTX, 'POST', '/api/tasks/' + t.id + '/remind', {
+    askId, option: 0, until: californiaNine, tz: 'America/Los_Angeles',
+  });
+  assert.equal(picked.status, 200);
+  assert.equal(store.getTask(t.id)!.remindAt, californiaNine);
+});
+
 test('a reminder in words picked on the iPhone is set: its until 0 counts as a click without a time', async () => {
   // ios/Taskdesk/TaskDetailView.swift remindFrom sends `until: RemindTime.of(at) ?? 0`, and RemindTime.of reads only
   // relative and ISO times, so a step or option in words comes with `until: 0`.
@@ -295,4 +343,21 @@ test('task_action remind on a workflow task needs text; schedule refuses a one-d
   assert.equal(once.isError, true);
   const monthly = await tool('schedule').handler({ cron: '0 10 3 * *', prompt: 'monthly check' });
   assert.notEqual(monthly.isError, true);
+});
+
+test('a remind step clicked again makes no second reminder; on a workflow task no second split task', async () => {
+  const t = newTask();
+  store.updateTask(t.id, { title: 'Runs', workflow: { jobs: [{ id: 'j1', cron: '7 * * * *', prompt: 'run', nextRunAt: Date.now() + H }] } });
+  const report = () => tools(t.id)('report_done').handler({ summary: 'Waiting', next_steps: [{ label: 'Check in 2 d', description: 'd', kind: 'remind', at: '+2d', reply: 'Check the answer' }] });
+  await report(); // refused once because of the running job; the same call again goes through
+  assert.notEqual((await report()).isError, true);
+  const asked = () => store.listTasks().filter((x) => x.parentTaskId === t.id);
+  const first = await callApi(LOCAL_CTX, 'POST', `/api/tasks/${t.id}/remind`, { step: 0 });
+  assert.equal(first.status, 200, JSON.stringify(first.body));
+  assert.equal(asked().length, 1);
+  const again = await callApi(LOCAL_CTX, 'POST', `/api/tasks/${t.id}/remind`, { step: 0 });
+  assert.equal(again.status, 200);
+  assert.equal(asked().length, 1); // the card remembers it
+  const done = store.getEvents(t.id).find((e) => e.kind === 'done') as { reminded?: number[] };
+  assert.deepEqual(done.reminded, [0]);
 });

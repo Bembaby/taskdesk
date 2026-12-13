@@ -231,7 +231,9 @@ struct LoginGrantItem: Codable, Identifiable {
 }
 struct LoginVaultInfo: Codable, Identifiable { var slug: String; var name: String; var account: String?; var tier: String; var items: Int?; var indexedAt: Double?; var sealedTo: String?; var id: String { slug } }
 struct LoginKeyInfo: Codable { var publicKey: String; var code: String }
-struct LoginMacInfo: Codable { var publicKey: String; var host: String; var code: String }
+/// A computer set up for passwords: `platform` mac, windows or linux and `presence` touchid, hello or dialog (how it
+/// asks; ComputerCheck in MacGuard.swift). Older servers send neither: a Mac with Touch ID.
+struct LoginMacInfo: Codable { var publicKey: String; var host: String; var code: String; var platform: String?; var presence: String? }
 /// The pairing covered a Mac logins key the server does not have yet (MacView.swift adds it with Face ID).
 struct LoginMacToAdd: Codable { var host: String }
 struct WebLoginsPage: Codable {
@@ -239,6 +241,8 @@ struct WebLoginsPage: Codable {
     var minutes: Int
     var key: LoginKeyInfo?
     var mac: LoginMacInfo?
+    /// Every computer set up for passwords (several Macs, PCs, Linux desktops); older servers send only `mac`.
+    var computers: [LoginMacInfo]?
     var macToAdd: LoginMacToAdd?
     /// This iPhone's own sealed copy of each on-request token, to seal to the paired Mac's logins key (MacView.swift).
     var macSeal: [String: SealedToken?]?
@@ -335,7 +339,7 @@ func sendList(api: API, person: String, slug: String, name: String, token: Strin
 /// /api/vault's `logins` part, read on its own so a part it cannot read never breaks the rest of the page.
 struct LoginsEnvelope: Codable { var logins: WebLoginsPage? }
 
-/// The "Website logins" part of Settings → Protected: requests (Approve with Face ID / Deny), approvals now (End
+/// The "Website logins" part of Settings › Passwords and keys: requests (Approve with Face ID / Deny), approvals now (End
 /// now), this iPhone's key and the vaults.
 struct WebLoginsSections: View {
     @EnvironmentObject var store: Store
@@ -379,8 +383,8 @@ struct WebLoginsSections: View {
                 .disabled(busy != nil)
             }
             if page.key != nil, page.mac == nil, page.macToAdd != nil {
-                // The Mac is set up only on Settings → Your Mac (pairing adds its key; unpairing removes it).
-                Text(tr("Open Settings → Your computer to let your computer approve too ({biometry} once).", ["biometry": Biometry.name])).font(.caption).foregroundStyle(.secondary)
+                // The Mac is set up only on Settings › Your computer (pairing adds its key; unpairing removes it).
+                Text(tr("Open Settings › Your computer to let your computer approve too ({biometry} once).", ["biometry": Biometry.name])).font(.caption).foregroundStyle(.secondary)
             }
             ForEach(page.vaults) { v in
                 HStack {
@@ -542,6 +546,7 @@ struct WebLoginsSections: View {
         busy = g.id
         defer { busy = nil }
         guard let n = await ApproveActions.login(api: api, g, page) else { return }
+        Haptics.decided(ok: n.ok)
         note = n
         await reload()
     }
@@ -642,7 +647,7 @@ struct AddVaultSheet: View {
 
     private func add() async {
         guard let api = store.api else { return }
-        guard let mine = LoginsKey.existing() else { error = tr("This phone has no key for website logins yet. Set it up on the Protected page first."); return }
+        guard let mine = LoginsKey.existing() else { error = tr("This phone has no key for website logins yet. Set it up on the Passwords page first."); return }
         busy = true
         defer { busy = false }
         let t = token.trimmingCharacters(in: .whitespacesAndNewlines)

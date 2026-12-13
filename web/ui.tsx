@@ -1,6 +1,7 @@
 // Shared UI parts (docs/ui.md, docs/design-system.md): shadcn components (web/components/ui/, Radix + Tailwind on our
 // tokens) behind the app's own props, so pages import one place.
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type PointerEvent as RPointerEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { I } from "./icons.tsx";
 import { useT } from "./i18n.ts";
 import { Select as UiSelect, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "./components/ui/select.tsx";
@@ -13,18 +14,107 @@ export { Shimmer } from "./components/ui/shimmer.tsx";
 export { Surface as Dialog, CloseButton } from "./surface.tsx";
 export type { ButtonVariant, ButtonSize, BadgeTone, DotTone, ProgressTone, NoticeTone, IconButtonSize } from "./ui/classes.ts";
 
-/** An ⓘ next to a title: its help text shows in a small card on hover or keyboard focus, so the page keeps one short
- *  line. The card stays open while the pointer moves into it (links inside it can be clicked). */
+/** An ⓘ next to a title or a settings row: extra detail people can skip (never a cost, a risk or a state: those stay
+ *  on the page). A tap or click opens its card and closes it again; Esc or a tap outside closes it too. On a device with
+ *  a mouse the card also shows on hover (links inside it can be clicked). `label` names what it explains ("Keep awake"),
+ *  so a screen reader says "More about Keep awake". */
 export function InfoTip({ children, label, side = "start" }: { children: ReactNode; label?: string; side?: "start" | "end" }) {
   const tr = useT();
+  // Open by a click (stays until a click elsewhere or Esc) or by the mouse resting on the ⓘ or its card.
+  const [open, setOpen] = useState(false);
+  const [hover, setHover] = useState(false);
+  const shown = open || hover;
+  const box = useRef<HTMLSpanElement>(null);
+  const btn = useRef<HTMLButtonElement>(null);
+  const card = useRef<HTMLSpanElement>(null);
+  const leave = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const [at, setAt] = useState<{ left: number; top: number } | null>(null);
+  const cardId = useId();
+  useEffect(() => {
+    if (!open) return;
+    const inside = (t: EventTarget | null) => !!t && (box.current?.contains(t as Node) || card.current?.contains(t as Node));
+    const away = (e: PointerEvent) => !inside(e.target) && setOpen(false);
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && (e.stopPropagation(), setOpen(false));
+    document.addEventListener("pointerdown", away, true);
+    document.addEventListener("keydown", esc, true);
+    return () => {
+      document.removeEventListener("pointerdown", away, true);
+      document.removeEventListener("keydown", esc, true);
+    };
+  }, [open]);
+  // The card floats over the whole page (a portal with a fixed place), so no box with rounded, clipped corners
+  // (a settings group) and no scrolling pane cuts it off. Below the ⓘ, or above it when the room below is too small;
+  // always 8 px inside the window. A scroll or a resize closes it: its place would be stale.
+  useLayoutEffect(() => {
+    if (!shown) return setAt(null);
+    const place = () => {
+      const b = btn.current?.getBoundingClientRect();
+      const c = card.current;
+      if (!b || !c) return;
+      const w = c.offsetWidth, h = c.offsetHeight, gap = 6, edge = 8;
+      const left = Math.min(Math.max(edge, side === "end" ? b.right - w + 8 : b.left - 8), window.innerWidth - w - edge);
+      const below = b.bottom + gap;
+      const top = below + h > window.innerHeight - edge && b.top - gap - h >= edge ? b.top - gap - h : below;
+      setAt({ left, top });
+    };
+    place();
+    const close = (e: Event) => {
+      if (card.current?.contains(e.target as Node)) return;
+      setOpen(false);
+      setHover(false);
+    };
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("resize", close);
+    return () => {
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("resize", close);
+    };
+  }, [shown, side]);
+  useEffect(() => () => clearTimeout(leave.current), []);
+  const enter = (e: RPointerEvent) => {
+    if (e.pointerType !== "mouse") return;
+    clearTimeout(leave.current);
+    setHover(true);
+  };
+  const out = (e: RPointerEvent) => {
+    if (e.pointerType !== "mouse") return;
+    clearTimeout(leave.current);
+    leave.current = setTimeout(() => setHover(false), 120);
+  };
   return (
-    <span className={`infotip ${side}`}>
-      <button type="button" className="infotip-btn" aria-label={label ?? tr("More info")}>
+    <span ref={box} className={`infotip ${side} ${open ? "open" : ""}`}>
+      <button
+        ref={btn}
+        type="button"
+        className="infotip-btn"
+        aria-label={label ? tr("More about {name}", { name: label }) : tr("More info")}
+        aria-expanded={open}
+        aria-controls={shown ? cardId : undefined}
+        onPointerEnter={enter}
+        onPointerLeave={out}
+        onClick={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setOpen((o) => !o);
+        }}
+      >
         <I.info />
       </button>
-      <span className="infotip-card" role="tooltip">
-        {children}
-      </span>
+      {shown &&
+        createPortal(
+          <span
+            ref={card}
+            id={cardId}
+            className="infotip-card floating"
+            role="tooltip"
+            style={at ? { left: at.left, top: at.top } : { left: 0, top: 0, visibility: "hidden" }}
+            onPointerEnter={enter}
+            onPointerLeave={out}
+          >
+            {children}
+          </span>,
+          document.body,
+        )}
     </span>
   );
 }

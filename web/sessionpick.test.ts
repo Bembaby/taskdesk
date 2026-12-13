@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ago, enginesFound, folderName, picksOf, recentKeys, rowsOf } from './sessionpick.ts';
+import { ago, dayGroup, enginesFound, folderName, grouped, picksOf, recentKeys, rowsOf } from './sessionpick.ts';
 import type { SessionSource } from './api.ts';
 
 const now = Date.parse('2026-12-12T12:00:00Z');
@@ -30,8 +30,7 @@ test('words', () => {
   assert.equal(enginesFound(rowsOf(sources)), 'Claude Code, Codex and Antigravity');
 });
 
-test('day groups', async () => {
-  const { dayGroup, grouped } = await import('./sessionpick.ts');
+test('day groups', () => {
   const noon = new Date(2026, 11, 12, 12).getTime();
   assert.equal(dayGroup(noon - 3600_000, noon), 'Today');
   const early = new Date(2026, 11, 12, 2).getTime();
@@ -43,6 +42,35 @@ test('day groups', async () => {
   assert.equal(dayGroup(noon - 60 * 864e5, noon), 'Older');
   const g = grouped(rowsOf(sources), now);
   assert.deepEqual(g.map((x) => [x.label, x.rows.length]), [['Today', 2], ['This month', 1]]);
+});
+
+test('rounding 23 h 45 min to a day does not make a session from today read yesterday', () => {
+  const start = new Date(2026, 11, 13, 0, 5).getTime();
+  const late = new Date(2026, 11, 13, 23, 50).getTime();
+  assert.equal(dayGroup(start, late), 'Today');
+  assert.equal(ago(start, late), '23 h ago');
+});
+
+test('day groups and row ages agree across 23-hour and 25-hour Sundays', () => {
+  const saved = process.env.TZ;
+  process.env.TZ = 'Europe/Zurich';
+  try {
+    const saturday = Date.parse('2026-03-28T23:30:00+01:00');
+    const springMonday = Date.parse('2026-03-30T12:00:00+02:00');
+    assert.equal(dayGroup(saturday, springMonday), 'This week');
+    assert.equal(ago(saturday, springMonday), '2 days ago');
+    assert.equal(dayGroup(saturday, Date.parse('2026-04-04T12:00:00+02:00')), 'This month');
+
+    const sunday = Date.parse('2026-10-25T00:30:00+02:00');
+    const autumnMonday = Date.parse('2026-10-26T12:00:00+01:00');
+    assert.equal(dayGroup(sunday, autumnMonday), 'Yesterday');
+    assert.equal(ago(sunday, autumnMonday), 'yesterday');
+    assert.equal(ago(sunday, Date.parse('2026-10-25T23:45:00+01:00')), '24 h ago');
+    assert.equal(dayGroup(sunday, Date.parse('2026-11-23T12:00:00+01:00')), 'This month');
+  } finally {
+    if (saved === undefined) delete process.env.TZ;
+    else process.env.TZ = saved;
+  }
 });
 
 test('rows and the engine list follow the UI language', async () => {

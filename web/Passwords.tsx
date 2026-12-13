@@ -1,4 +1,4 @@
-// Settings › Passwords (server): Taskdesk's own password manager first (server/pwstore.ts, docs/passwords.md: vaults
+// Settings › Passwords and keys (server): Taskdesk's own password manager first (server/pwstore.ts, docs/passwords.md: vaults
 // with a level each, items, import from every common password manager, copying a connected vault in), then the
 // connected password managers (docs/logins.md): 1Password, Bitwarden / Vaultwarden or a KeePass file
 // (server/pwmanagers.ts), the quickest of which is a free vault from a read-only credential typed into hidden fields
@@ -8,7 +8,7 @@ import { useRef, useState } from "react";
 import { api } from "./api.ts";
 import { OwnVaults } from "./PasswordVaults.tsx";
 import { useSiteLogins } from "./Mac.tsx";
-import { SetGroup, SetRow, SetTitle } from "./Settings.tsx";
+import { SetAdvanced, SetGroup, SetRow, SetTitle } from "./Settings.tsx";
 import { Notice, Segmented, Button, Kbd, SkeletonRows } from "./ui.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { useT, useTN } from "./i18n.ts";
@@ -76,7 +76,7 @@ export function PasswordsPage({ flash }: { flash: (text: string) => void }) {
   if (!page)
     return (
       <>
-        <SetTitle title={tr("Passwords")} />
+        <SetTitle title={tr("Website logins")} />
         <SetGroup title={tr("Your vaults")}>
           <SkeletonRows rows={2} label={tr("Loading…")} className="set-skel" />
         </SetGroup>
@@ -88,7 +88,7 @@ export function PasswordsPage({ flash }: { flash: (text: string) => void }) {
   if (!page.available)
     return (
       <>
-        <SetTitle title={tr("Passwords")} />
+        <SetTitle title={tr("Website logins")} />
         <SetGroup note={tr("Website logins from your password manager work when agents run on a server.")}>{null}</SetGroup>
       </>
     );
@@ -147,11 +147,11 @@ export function PasswordsPage({ flash }: { flash: (text: string) => void }) {
   const connected = page.vaults.filter((v) => v.manager !== "taskdesk");
   return (
     <>
-      <SetTitle title={tr("Passwords")} />
+      <SetTitle title={tr("Website logins")} />
       <OwnVaults flash={flash} />
       <SetGroup
         title={tr("Connected password managers")}
-        note={tr("Logins stay in that app and Taskdesk reads them from there. Agents never see a password or a card number: Taskdesk types them into the page. Copy a connected vault into one of yours above to stop depending on it.")}
+        foot={tr("Logins stay in that app and Taskdesk reads them from there. Agents never see a password or a card number: Taskdesk types them into the page. Copy a connected vault into one of yours above to stop depending on it.")}
         actions={
           !connecting && (
             <Button size="sm" onClick={() => setConnecting(true)} tip={tr("1Password, Bitwarden or KeePassXC, a vault that fills at once")}>
@@ -176,7 +176,7 @@ export function PasswordsPage({ flash }: { flash: (text: string) => void }) {
 
       {connecting && (
       <SetGroup
-        title={tr("Connect a vault that fills at once")}
+        title={tr("Connect a password manager")}
         actions={
           <Button variant="ghost" size="sm" onClick={() => (setConnecting(false), setError(""))}>
             {tr("Cancel")}
@@ -213,19 +213,13 @@ export function PasswordsPage({ flash }: { flash: (text: string) => void }) {
               aria-label={tr(placeholder)}
             />
           ))}
-          <Button variant="primary" size="sm" style={fields.length > 2 ? { justifySelf: "end" } : undefined} disabled={busy} onClick={add} aria-label={tr("Add the vault")}>
-            {tr(busy ? "Checking…" : "Add")} <Kbd>↵</Kbd>
+          <Button variant="primary" size="sm" style={fields.length > 2 ? { justifySelf: "end" } : undefined} disabled={busy} onClick={add} aria-label={tr("Add the vault")} kbd="↵">
+            {tr(busy ? "Checking…" : "Add")}
           </Button>
         </div>
         {error && <Notice tone="danger" inline>{error}</Notice>}
       </SetGroup>
       )}
-
-      <SetGroup title={tr("More")}>
-        <SetRow label={tr("Vaults that ask you each time, and cards")} tip={tr("Their tokens stay sealed to your phone (and your computer once paired): the server cannot open them alone")}>
-          {tr("Phone app › Settings › Protected › Website logins")}
-        </SetRow>
-      </SetGroup>
     </>
   );
 }

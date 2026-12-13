@@ -49,3 +49,8 @@ test('where to work: server first, then the computer, there the browser connecti
 test('where to work: no paired computer, no rule', () => {
   assert.doesNotMatch(agentAppend('Ann', { computer: null }), /Where to work, in this order/);
 });
+
+test('language: the app language until the person writes, then theirs', () => {
+  assert.match(agentAppend('Ann', { computer: null, language: 'de' }), /write in German, the language of Ann's Taskdesk app/);
+  assert.match(agentAppend('Ann'), /write in English, the language of Ann's Taskdesk app/);
+});

@@ -2,10 +2,12 @@
 // Usage: node scripts/i18n-phone-scan.mjs [ios|android] [--missing] [files...]; exits 1 when it finds any.
 // --missing lists keys passed to tr("…") that have no German in that app's dictionaries.
 // A string on a line with `i18n-ignore` (or right below such a line) is skipped: names, code, key caps.
-// It reads lines, not a syntax tree: it finds the common UI calls (Text("…"), Button("…"), title = "…", …).
+// It reads lines, not a syntax tree: it finds the common UI calls (Text("…"), Button("…"), title = "…", …) and a
+// fallback after ?? (Swift) or ?: (Kotlin), which most often stands in for text the server did not send.
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
 
 export const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -15,8 +17,8 @@ export const APPS = {
 };
 
 // What comes right before a literal the person reads.
-const SWIFT = /(?:\b(?:Text|Button|Label|Toggle|Section|TextField|SecureField|Picker|Menu|Link|LabeledContent|Stepper|DatePicker|ProgressView|ContentUnavailableView|GroupBox|DisclosureGroup|ShareLink|NavigationLink|Tab)\(\s*|\.(?:navigationTitle|alert|confirmationDialog|help|accessibilityLabel|accessibilityHint|accessibilityValue|badge|searchable)\((?:[^()"]*?(?:text|prompt):\s*)?\s*|\b(?:title|message|label|placeholder|prompt|subtitle|hint|detail|note|caption|header|footer|text|body|reason|explain|empty|heading|summary|tip|why|what|how|lead|question|action|cta|button|confirm|status|line|error):\s*)$/;
-const KOTLIN = /(?:\b(?:Text|Button|Toast\.makeText\([^"]*|setContentTitle|setContentText|setTicker|setSubText|showSnackbar|addAction\([^"]*|setTitle|setMessage|setNegativeButton|setPositiveButton|setDescription|NotificationChannel\([^"]*)\(\s*|\b(?:text|title|label|placeholder|contentDescription|message|subtitle|hint|detail|note|caption|header|footer|body|reason|explain|empty|heading|summary|tip|why|what|how|lead|question|action|cta|button|confirm|status|line|error|supportingText|onClickLabel)\s*=\s*(?:\{\s*Text\(\s*)?|\berror\.value\s*=\s*|\bflash\(\s*|\btoast\(\s*)$/;
+const SWIFT = /(?:\b(?:Text|Button|Label|Toggle|Section|TextField|SecureField|Picker|Menu|Link|LabeledContent|Stepper|DatePicker|ProgressView|ContentUnavailableView|GroupBox|DisclosureGroup|ShareLink|NavigationLink|Tab)\(\s*|\.(?:navigationTitle|alert|confirmationDialog|help|accessibilityLabel|accessibilityHint|accessibilityValue|badge|searchable)\((?:[^()"]*?(?:text|prompt):\s*)?\s*|\b(?:title|message|label|placeholder|prompt|subtitle|hint|detail|note|caption|header|footer|text|body|reason|explain|empty|heading|summary|tip|why|what|how|lead|question|action|cta|button|confirm|status|line|error|done):\s*|\?\?\s*)$/;
+const KOTLIN = /(?:\b(?:Text|Button|Toast\.makeText\([^"]*|setContentTitle|setContentText|setTicker|setSubText|showSnackbar|addAction\([^"]*|setTitle|setMessage|setNegativeButton|setPositiveButton|setDescription|NotificationChannel\([^"]*)\(\s*|\b(?:text|title|label|placeholder|contentDescription|message|subtitle|hint|detail|note|caption|header|footer|body|reason|explain|empty|heading|summary|tip|why|what|how|lead|question|action|cta|button|confirm|status|line|error|supportingText|onClickLabel|done)\s*=\s*(?:\{\s*Text\(\s*)?|\?:\s*|\berror\.value\s*=\s*|\bflash\(\s*|\btoast\(\s*)$/;
 
 // Any call of a capitalised name (a view, a composable, a row part) takes UI text too, but these never show it.
 const NOT_UI = /\b(?:Log|Regex|Uri|URL|URLRequest|URLComponents|URLQueryItem|Color|Locale|Date|DateFormatter|Data|UUID|Notification\.Name|NSPredicate|NSRegularExpression|Image|AsyncImage|SystemImage|Font|Bundle|UserDefaults|Logger|File|FileManager|JSONObject|JSONArray|Json|Intent|ComponentName|Pattern|SimpleDateFormat|DateTimeFormatter|MediaType|Request|Builder|Key|KeyGenParameterSpec|SecretKeySpec|Cipher|Signature|MessageDigest|Mac|CharSet|Charset|Paint|Icon|ImageVector|PathParser|Path|Base64|Process|ProcessBuilder|Thread|Exception|IllegalStateException|IllegalArgumentException|IOException|NSError|Error|Selector|NSPredicate|URLSessionConfiguration|NWEndpoint|NWConnection|WKWebView|WKUserScript|JSContext|SHA256|HKDF|SymmetricKey|AES|P256|Pair|Triple|Regex)\(\s*$/;
@@ -127,6 +129,24 @@ export function german(app) {
 }
 
 /** Every literal key passed to tr("…") (interpolation-free). */
+/**
+ * The keys Create my server's engine sends as `busyKey`, `errorKey` and a VPS's `specKey` (electron/createflow.cjs,
+ * electron/cloudcreate.cjs): the literals after `busy:`, `error:`, `onStep(`, `ProviderError(kind, ` and `SPEC`, and every
+ * variant `plainError` builds. The apps pass them to tr() at run time, so the literal-key scan cannot see them.
+ */
+export function engineKeys() {
+  const cc = createRequire(import.meta.url)(join(root, 'electron/cloudcreate.cjs'));
+  const keys = new Set();
+  for (const f of ['electron/createflow.cjs', 'electron/cloudcreate.cjs']) {
+    const src = readFileSync(join(root, f), 'utf8');
+    const re = /(?:\bbusy: |\berror: |onStep\(|ProviderError\('\w+', |const SPEC = )'((?:[^'\\]|\\.)+)'/g;
+    for (const m of src.matchAll(re)) keys.add(m[1].replace(/\\'/g, "'"));
+  }
+  const bodies = [{}, { message: 'x' }, { error: { code: 'limit_exceeded' } }, { error: { code: 'resource_unavailable' } }, { error: { code: 'payment_required' } }];
+  for (const p of Object.keys(cc.PROVIDERS)) for (const st of [0, 401, 403, 412, 429, 500]) for (const b of bodies) keys.add(cc.plainError(p, st, b).key);
+  return [...keys].sort();
+}
+
 export function keysUsed(app, files) {
   const list = files?.length ? files : appFiles(app);
   const out = [];

@@ -4,13 +4,15 @@
 import { Embedded, Surface, keyAway } from './surface.tsx';
 import { CopySignInLink } from './CopySignInLink.tsx';
 import { reserveLoginTab } from './tourSignIn.ts';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { api, type AddFlow, type TeamAccount } from './api.ts';
 import { I } from './icons.tsx';
 import { getMe, initial, myId, personAvatar, personColor, personName } from './team.ts';
 import { isTyping, inOverlay } from './typing.ts';
 import { Notice, Chip, Button, Kbd, Shimmer } from "./ui.tsx";
 import { Input } from "./components/ui/input.tsx";
+import { Checkbox } from "./components/ui/checkbox.tsx";
+import { Label } from "./components/ui/label.tsx";
 import { Button as UiButton } from "./components/ui/button.tsx";
 import { buttonClass } from "./ui/classes.ts";
 import { useT } from './i18n.ts';
@@ -132,10 +134,16 @@ export function Sharing({ a, onSaved, onError, onChange, saveGrant, onClose }: {
 }
 
 /** Add a Claude account (or sign one in again): its email address, then Claude's sign-in page, then the code it shows. No name: accounts show as their email. */
-/** `dialog`: its own window over the page (the AI models page); Esc or a click outside cancels. */
-export function AddAccount({ again, openBrowser = false, dialog = false, onDone, onCancel }: { again?: TeamAccount; openBrowser?: boolean; dialog?: boolean; onDone: (message: string) => void; onCancel: () => void }) {
+/** `dialog`: its own window over the page (the AI models page); Esc or a click outside cancels. `own`: a person who is
+ *  not an admin adds their own account, always with their claude.ai connectors (they cannot add shared accounts). */
+/** `upgrade`: an account already here gets a full sign-in, so it brings the person's claude.ai connectors (their own
+ *  account alone becomes the full login; a shared one stays as it is and the person gets an account of their own next to it). */
+export function AddAccount({ again, upgrade, openBrowser = false, dialog = false, own = false, onDone, onCancel }: { again?: TeamAccount; upgrade?: TeamAccount; openBrowser?: boolean; dialog?: boolean; own?: boolean; onDone: (message: string) => void; onCancel: () => void }) {
   const tr = useT();
   const [email, setEmail] = useState('');
+  // A full login of the person's own account: their tasks then get their claude.ai connectors (server/claudelogin.ts).
+  const [connectors, setConnectors] = useState(own || !!upgrade);
+  const connectorsId = useId();
   const loginTab = useRef<Window | null>(null);
   const opened = useRef(false);
   const isEmail = (v: string) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v.trim());
@@ -150,7 +158,7 @@ export function AddAccount({ again, openBrowser = false, dialog = false, onDone,
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const start = useCallback(
-    (body: { email?: string; account?: string }) => {
+    (body: { email?: string; account?: string; connectors?: boolean }) => {
       setBusy(true);
       setError('');
       api
@@ -169,11 +177,16 @@ export function AddAccount({ again, openBrowser = false, dialog = false, onDone,
       opened.current = false;
       loginTab.current = reserveLoginTab();
     }
-    start({ email: value });
+    start(connectors ? { email: value, connectors: true } : { email: value });
   };
   useEffect(() => {
     if (again) start({ account: again.id });
   }, [again, start]);
+  useEffect(() => {
+    if (!upgrade) return;
+    const alone = upgrade.owner === myId() && !upgrade.sharedWith.length;
+    start(alone ? { account: upgrade.id, connectors: true } : { email: upgrade.email, connectors: true });
+  }, [upgrade, start]);
   // The flow runs on the server: ask for its state until it has the link, then until the code went through.
   const state = flow?.state;
   useEffect(() => {
@@ -192,7 +205,7 @@ export function AddAccount({ again, openBrowser = false, dialog = false, onDone,
     return () => clearTimeout(t);
   }, [flow, state, busy]);
   useEffect(() => {
-    if (state === 'done') onDone(again ? tr('{name} is signed in again.', { name: again.name }) : tr("{email} added. Everyone's tasks can use it.", { email: emailNow().trim().toLowerCase() }));
+    if (state === 'done') onDone(again ? tr('{name} is signed in again.', { name: again.name }) : connectors ? tr('{email} added. Your tasks now get your claude.ai connectors.', { email: (upgrade?.email ?? emailNow()).trim().toLowerCase() }) : tr("{email} added. Everyone's tasks can use it.", { email: emailNow().trim().toLowerCase() }));
   }, [state]); // eslint-disable-line react-hooks/exhaustive-deps
   const cancel = () => {
     loginTab.current?.close();
@@ -224,14 +237,14 @@ export function AddAccount({ again, openBrowser = false, dialog = false, onDone,
   const body = (
     <div className={`team-add ${dialog ? 'in-dialog' : ''}`} onMouseDown={(e) => e.stopPropagation()}>
       <div className="team-add-head">
-        {again ? tr('Sign {name} in again', { name: again.name }) : tr('Add a Claude account')}
+        {again ? tr('Sign {name} in again', { name: again.name }) : upgrade ? tr('Bring claude.ai connectors to {name}', { name: upgrade.name }) : own ? tr('Add my Claude account') : tr('Add a Claude account')}
         <span className="team-steps">
           {[1, 2, 3].map((n) => (
             <span key={n} className={n <= step ? 'on' : ''} />
           ))}
         </span>
       </div>
-      {!flow && !again && (
+      {!flow && !again && !upgrade && (
         <div className="team-keyform">
           <Input
             ref={emailRef}
@@ -249,9 +262,18 @@ export function AddAccount({ again, openBrowser = false, dialog = false, onDone,
             autoComplete="off"
             aria-label={tr("Email of the Claude account")}
           />
-          <Button busy={busy} variant="primary" size="sm" disabled={busy} onClick={startWithEmail} aria-label={tr("Continue to Claude's sign-in page")}>
-            {busy ? tr('Starting…') : tr('Next##step')} <Kbd>↵</Kbd>
+          <Button busy={busy} variant="primary" size="sm" disabled={busy} onClick={startWithEmail} aria-label={tr("Continue to Claude's sign-in page")} kbd="↵">
+            {busy ? tr('Starting…') : tr('Next##step')}
           </Button>
+        </div>
+      )}
+      {!flow && !again && !upgrade && own && (
+        <p className="team-connectors">{tr('Your own account, with the connectors you connected on claude.ai (Microsoft 365, Google Drive, …). Only your tasks use it.')}</p>
+      )}
+      {!flow && !again && !upgrade && !own && (
+        <div className="team-connectors" data-tip={tr('A full sign-in of your own account. Your tasks then use the connectors you connected on claude.ai (Microsoft 365, Google Drive, …), with no new sign-in and no new admin approval. The account stays yours alone.')}>
+          <Checkbox id={connectorsId} checked={connectors} onCheckedChange={(v) => setConnectors(v === true)} />
+          <Label htmlFor={connectorsId}>{tr('Bring my claude.ai connectors')}</Label>
         </div>
       )}
       {flow && (state === 'starting' || (state === 'url' && !flow.url)) && (
@@ -288,8 +310,8 @@ export function AddAccount({ again, openBrowser = false, dialog = false, onDone,
               autoComplete="off"
               aria-label={tr("Code")}
             />
-            <Button busy={busy} variant="primary" size="sm" disabled={busy} onClick={sendCode} aria-label={tr("Finish adding the account")}>
-              {busy ? tr('Checking…') : tr('Finish')} <Kbd>↵</Kbd>
+            <Button busy={busy} variant="primary" size="sm" disabled={busy} onClick={sendCode} aria-label={tr("Finish adding the account")} kbd="↵">
+              {busy ? tr('Checking…') : tr('Finish')}
             </Button>
           </div>
         </>

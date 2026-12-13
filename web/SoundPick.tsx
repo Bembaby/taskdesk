@@ -1,4 +1,4 @@
-// Settings › Behavior: which sound plays when a task needs you. A click on a sound picks it and plays it (this
+// Settings › Tasks and replies: which sound plays when a task needs you. A click on a sound picks it and plays it (this
 // device); "Add a sound…" shares an audio file (MP3, WAV, M4A, …) with everyone on this Taskdesk; × removes a sound
 // you added.
 import { useEffect, useRef, useState } from "react";

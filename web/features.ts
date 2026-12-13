@@ -1,4 +1,4 @@
-// Side products as modules (Settings › Features): the Inbox, the personal assistant on the messengers and Taskdesk's own
+// Side products as modules (Settings › Optional features): the Inbox, the personal assistant on the messengers and Taskdesk's own
 // passwords. Each is off by default, so the core app (tasks, cards, Bots, phone) stays small for new people, and shows by
 // itself once it is in use (the Inbox: at least one conversation or a connected channel; the assistant: a linked messenger
 // or its chat; passwords: a vault). The person's own switch wins either way (`features` in their settings).
@@ -10,7 +10,7 @@ export type Feature = 'developer' | 'inbox' | 'assistant' | 'passwords' | 'compu
 export type FeatureSettings = Partial<Record<Feature, boolean>>;
 export type FeatureUse = Partial<Record<Feature, boolean>>;
 
-// The labels and abouts stay English here (ids for the switches); Settings › Features translates them at render.
+// The labels and abouts stay English here (ids for the switches); Settings › Optional features translates them at render.
 export const FEATURES: { id: Feature; label: string; about: string }[] = [
   { id: 'developer', label: 'Developer', about: 'Folders and branches on New task, the terminal, code changes, places, the machine list and model details' }, // i18n-ignore (translated at render)
   { id: 'inbox', label: 'Inbox', about: 'Mail and chats other people send you, sorted and drafted by agents (G M)' }, // i18n-ignore (translated at render)
@@ -20,7 +20,7 @@ export const FEATURES: { id: Feature; label: string; about: string }[] = [
 ];
 
 /** Computer use (Cua Driver on the person's computer) is on unless the person said no (the first-start question
- *  "Should agents use apps on this computer?", Settings › Features). Off: no Cua connector, no permission asks for it. */
+ *  "Should agents use apps on this computer?", Settings › Optional features). Off: no Cua connector, no permission asks for it. */
 export const computerUseOn = (set: FeatureSettings | undefined): boolean => set?.computerUse !== false;
 
 /** The module a Settings section or page belongs to: opening it turns the module on. */
@@ -45,7 +45,7 @@ export function featuresOf(v: unknown): FeatureSettings {
   return out;
 }
 
-/** Settings › Passwords on a server: always listed, also while the feature is off (before the first vault), so there
+/** Settings › Passwords and keys on a server: always listed, also while the feature is off (before the first vault), so there
  *  is always a way to make the first vault; opening it turns the feature on (App.tsx). "Off" shows next to it until
  *  then. Never on a computer's own service: Taskdesk's vaults live on a server (routes/passwords.ts). */
 export function passwordsEntry(server: boolean, on: boolean): { state?: string } | null {

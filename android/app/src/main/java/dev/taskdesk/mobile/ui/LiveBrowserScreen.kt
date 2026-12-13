@@ -81,7 +81,6 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -307,7 +306,7 @@ fun LiveBrowserScreen(api: Api, demo: Boolean, url: String?, onClose: () -> Unit
                     .pointerInput(browser) { stageGestures(browser, { stage }, { browser.page.value }, { zoom }, { origin },
                         setZoom = { z, o -> zoom = z; origin = o },
                         zoomDone = { if (zoom < 1.05f) { zoom = 1f; origin = Pt(0f, 0f) }; browser.sendZoom(zoom) },
-                        longPress = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) }) },
+                        longPress = { dev.taskdesk.mobile.Haptics.longPress(haptics) }) },
             ) {
                 val sw = stage.width.toFloat()
                 val sh = stage.height.toFloat()

@@ -8,7 +8,7 @@ import { api } from "./api.ts";
 import { I } from "./icons.tsx";
 import { Button, CloseX, IconButton, Shimmer, SkeletonRows } from "./ui.tsx";
 import { avatarHue } from "./inbox-rules.ts";
-import { dayOf, dayRange, nowIndex, shiftDay as shift, type Agenda, type CalEvent, type JoinKind } from "./inboxcalendar.ts";
+import { dayOf, dayRange, nowIndex, relativeDay, shiftDay as shift, type Agenda, type CalEvent, type JoinKind } from "./inboxcalendar.ts";
 import { getLang, langLocale, useT } from "./i18n.ts";
 
 /** The browser's own time zone: the day's bounds and the times are in it. */
@@ -59,7 +59,7 @@ export function CalendarPane({ day, setDay, now, full, onClose, onChannels }: { 
   const date = new Intl.DateTimeFormat(locale, { day: "numeric", month: "long", timeZone: tz }).format(noon);
   const short = new Intl.DateTimeFormat(locale, { weekday: "short", day: "numeric", month: "short", timeZone: tz }).format(noon);
   const hm = (t: number) => new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", timeZone: tz }).format(t);
-  const rel = day === today ? tr("Today") : day === dayOf(now + 86_400_000, tz) ? tr("Tomorrow") : day === dayOf(now - 86_400_000, tz) ? tr("Yesterday") : null;
+  const rel = relativeDay(day, today);
 
   const events = data?.events ?? [];
   const many = (data?.accounts.length ?? 0) > 1;
@@ -157,7 +157,7 @@ export function CalendarPane({ day, setDay, now, full, onClose, onChannels }: { 
     <aside className={`ib-cal ${full ? "full" : ""}`} aria-label={tr("Calendar")}>
       <header className="ib-cal-head">
         <div className="ib-cal-day">
-          <strong>{rel ?? weekday}</strong>
+          <strong>{rel ? tr(rel) : weekday}</strong>
           <span className="muted">{rel ? short : date}</span>
         </div>
         <span className="ib-sp" />

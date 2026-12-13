@@ -1,4 +1,4 @@
-// The password managers Settings › Passwords › Import offers (PasswordVaults.tsx ImportFile): a logo, the formats
+// The password managers Settings › Passwords and keys › Import offers (PasswordVaults.tsx ImportFile): a logo, the formats
 // server/pwimport.ts reads from it (the first is the one the steps describe) and how to get the export file.
 // Logos: Simple Icons (https://simpleicons.org, CC0), shown only to name the app; apps without one get a letter.
 import type { ReactNode } from "react";

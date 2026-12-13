@@ -52,6 +52,10 @@ test('isSubscription: Claude, Antigravity and Codex on a plan; never pay per use
   assert.equal(isSubscription({ kind: 'openrouter' }, true), false);
   assert.equal(isSubscription({ kind: 'anthropic' }, false), false);
   assert.equal(isSubscription({ kind: 'ollama' }, false), false);
+  // An ACP agent whose sign-in is a plan (Grok Build), only without an API key; other ACP agents never.
+  assert.equal(isSubscription({ kind: 'acp', agent: 'grok-build' }, false), true);
+  assert.equal(isSubscription({ kind: 'acp', agent: 'grok-build' }, true), false);
+  assert.equal(isSubscription({ kind: 'acp', agent: 'kiro' }, false), false);
   assert.equal(isSubscription({ kind: 'lmstudio' }, false), false);
 });
 
@@ -122,7 +126,7 @@ test('firstLive: skips a provider whose live check fails, throws or hangs', asyn
 
 test('signedOutError: an expired Antigravity or Codex sign-in, not other errors', () => {
   assert.equal(signedOutError('Antigravity is not signed in for Tim: Tim signs in once (⇧A → Antigravity → Sign in), then send the message again.'), true);
-  assert.equal(signedOutError('Codex is not signed in for Tim. Sign in with ChatGPT once (⇧A → Codex → S, or Settings › Models), or add an OpenAI API key; then send the message again.'), true);
+  assert.equal(signedOutError('Codex is not signed in for Tim. Sign in with ChatGPT once (⇧A → Codex → S, or Settings › AI models), or add an OpenAI API key; then send the message again.'), true);
   assert.equal(signedOutError('Claude Code process exited with code 1'), false);
   assert.equal(signedOutError(null), false);
 });

@@ -78,3 +78,13 @@ test('a slim reload at the same updatedAt keeps full archived prompt and brief',
   assert.equal(afterEdit.prompt, 'short');
   assert.equal(afterEdit.brief, 'short');
 });
+
+test('mergeLoaded and mergeSome deduplicate ids including cross-list archived/loaded overlap', () => {
+  const live = [t('a', 1, 6, 'archived'), t('a', 1, 5, 'archived'), t('arch', 1, 5, 'archived'), t('arch', 1, 4, 'archived')];
+  const loaded = [t('a', 1, 10, 'input'), t('a', 1, 8, 'input'), t('b', 1, 7, 'input')];
+  const merged = mergeLoaded(live, loaded, 20, false);
+  assert.deepEqual(merged.map((x) => `${x.id}:${x.status}:${x.updatedAt}`), ['arch:archived:5', 'a:input:10', 'b:input:7']);
+
+  const paged = mergeSome([...merged, t('arch', 1, 4, 'archived')], [t('c', 1, 3, 'archived'), t('c', 1, 2, 'archived'), t('a', 1, 1, 'archived')]);
+  assert.deepEqual(paged.map((x) => `${x.id}:${x.updatedAt}`), ['arch:5', 'a:10', 'b:7', 'c:3']);
+});

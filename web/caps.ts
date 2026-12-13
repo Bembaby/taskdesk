@@ -11,7 +11,7 @@ export type ServerCaps = {
   mobile: boolean;
   push: boolean;
   dictation: boolean;
-  /** The person's voice input switch (Settings › Behavior). An older server has none: on. */
+  /** The person's voice input switch (Settings › Tasks and replies). An older server has none: on. */
   voice: boolean;
   logins: boolean;
   vault: boolean;
@@ -19,7 +19,7 @@ export type ServerCaps = {
   incognito: boolean;
   /** Bots for this person (feature flag, server/bots.ts botsOn). An older server has none. */
   bots: boolean;
-  /** The Taskdesk network is set up on the server (Settings › Devices › Taskdesk network). An older server: none. */
+  /** The Taskdesk network is set up on the server (Settings › Environments › Taskdesk network). An older server: none. */
   mesh?: boolean;
 };
 
@@ -63,15 +63,15 @@ export type Feature =
   | 'awake' // ⇧W keep awake: the computer
   | 'mac' // ⇧D your computer: a server
   | 'private' // ⌥⌘P private sessions: the desktop app showing a server
-  | 'iphone' // ⇧I Connect phone: the phone listener (or the linked server)
+  | 'iphone' // ⇧I Connect phone: the phone listener, the linked server, or the Taskdesk network
   | 'browser' // ⇧B server browser, or the Taskdesk Chrome of a Mac linked to a server
   | 'voice' // ⌃⌥R voice messages: transcription is set up
   | 'update' // ⇧U update now
   | 'incognito' // ⇧⌘U incognito tasks
   | 'logins' // ⇧L connector logins: multiplayer
-  | 'passwords' // Settings › Passwords (N, I): a server
+  | 'passwords' // Settings › Passwords and keys (N, I): a server
   | 'memory' // ⇧J Memory: on a phone, where desktop ⇧J opens the to-dos
-  | 'mesh'; // Settings › Places › Taskdesk network (C, P): the server runs it
+  | 'mesh'; // Settings › Environments › Taskdesk network (C, P): the server runs it
 
 export function has(f: Feature, c: Caps): boolean {
   switch (f) {
@@ -82,7 +82,7 @@ export function has(f: Feature, c: Caps): boolean {
     case 'private':
       return c.electron && c.server;
     case 'iphone':
-      return c.mobile;
+      return c.mobile || c.mesh === true;
     case 'browser':
       return c.server || c.serverLinked;
     case 'voice':
@@ -96,7 +96,7 @@ export function has(f: Feature, c: Caps): boolean {
     case 'passwords':
       return c.server;
     case 'memory':
-      return c.mobile;
+      return c.mobile || c.mesh === true;
     case 'mesh':
       return c.mesh === true;
   }

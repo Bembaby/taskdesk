@@ -11,7 +11,7 @@ everyone: [../android.md](../android.md).
 | Keychain token (`Pairing.writeToken`) | Android Keystore AES key + an encrypted file | Token never in plain preferences or backups. |
 | `taskdesk://pair?host&port&token` (QR from ⇧I) | Same link: the pairing screen scans it (CameraX + ZXing, `ui/QrScanner.kt`), intent filter on `taskdesk://pair`, "Enter the details instead" (fields or pasted link) | Scanned in the app first; the camera app can open it too. Only tailnet hosts (`isTailnet`). |
 | `Store.swift` (poll every 4 s, optimistic) | `Store` (ViewModel + StateFlow, poll every 4 s while in front) | Same rules; the optimistic changes live in `Store.kt` (no file of their own), sends in order (`Store.inOrder`, like web/sendorder.ts). |
-| `TaskListView.swift` (TabView, segments Active · Later · Archive · Flows) | `NavigationBar` Tasks · To-dos · Browser (only when the server has a server browser) · Settings, segmented buttons | Material 3. A wide window (600 dp and up: a tablet, an opened foldable, a phone turned) gets the split view: a `NavigationRail`, the list (320–400 dp) and the chat or New task beside it, the open row shaded, "No task open" when none is; the chat's top-left button (Ctrl+Shift+S) is "Chat full width" / "Show the list" (Settings › Behavior "Chat full width by default", this device). The chat keeps a readable width (820 dp). `Wide.kt` (rules, tested in `WideTest`) and `ui/WideFrame.kt`. |
+| `TaskListView.swift` (TabView, segments Active · Later · Archive · Flows) | `NavigationBar` Tasks · To-dos · Browser (only when the server has a server browser) · Settings, segmented buttons | Material 3. A wide window (600 dp and up: a tablet, an opened foldable, a phone turned) gets the split view: a `NavigationRail`, the list (320–400 dp) and the chat or New task beside it, the open row shaded, "No task open" when none is; the chat's top-left button (Ctrl+Shift+S) is "Chat full width" / "Show the list" (Settings › Tasks and replies "Chat full width by default", this device). The chat keeps a readable width (820 dp). `Wide.kt` (rules, tested in `WideTest`) and `ui/WideFrame.kt`. |
 | `TaskDetailView.swift` (chat), `Markdown.swift` | `ChatScreen`, a small Markdown renderer | Same events as `slimEvents`. |
 | iPad keyboard shortcuts (`keyboardShortcut`, ⌘ and ⌃⌘) | `Shortcuts` in `Wide.kt`, handled in `MainActivity.dispatchKeyEvent`: Ctrl+1…4 tabs, Ctrl+N new task, Ctrl+R refresh (in a chat also the reply box), Ctrl+[ back, Ctrl+Shift+S list, Ctrl+Shift+A archive; Ctrl+Enter sends in the reply box | Listed in Android's shortcut helper (Meta+/). |
 | `Dock.swift` (question card, done card, "?", remind chips, commands) | `Dock.kt` | docs/cards.md is the spec for both. |
@@ -22,7 +22,7 @@ everyone: [../android.md](../android.md).
 | `MediaViewer.swift`, `AttachmentDraft.swift`, `FilePaste.swift` | `MediaLoader` (no image library) + a zoomable pager; Photo Picker; share target; images and files pasted into the reply box (keyboard image insert, clipboard; `ui/Paste.kt`, copied into `cache/paste`) and the attach menu's Paste | `/media`, `/api/upload`. |
 | `UsageView.swift`, `SettingsView.swift`, `BehaviorView`, `NotificationsView` | Same screens (`ui/SettingsScreen.kt`, `ui/SettingsPages.kt`, `SettingsRules.kt`) | Links in the app open as a Custom Tab instead of SFSafariViewController. |
 | `BotSheet.swift` | `ui/BotSheet.kt` (`BotRules.kt`) | Edits the Bot, routines with Run now / Pause / Resume, the work list read only. |
-| `AccountSwitchView` (in `UsageView.swift`), the chat's limit row | `ui/AccountSwitchScreen.kt`, rules in `AccountRules` (`ConnectorRules.kt`) | From the chat's "Switch account" / "Sign in again" row and from Settings › Usage; `/api/accounts/switch`, `/api/accounts/:id/relogin`. |
+| `AccountSwitchView` (in `UsageView.swift`), the chat's limit row | `ui/AccountSwitchScreen.kt`, rules in `AccountRules` (`ConnectorRules.kt`) | From the chat's "Switch account" / "Sign in again" row and from Settings › Usage and costs; `/api/accounts/switch`, `/api/accounts/:id/relogin`. |
 | `LoginsView.swift` (Settings › Access › Connectors), tab badges | `ui/ConnectorsScreen.kt`, rules in `ConnectorRules`; "!" on the Settings tab, a count on To-dos | "Sign in again" opens a Custom Tab (a plain `ACTION_VIEW` with the custom-tabs session extra, no library) that comes back through `taskdesk://logins`; Replace key in a password field. |
 | Owner names (`Store.swift` people) | `PeopleRules` + `OwnerBadge` in the task list, the chat header and quotes | `/api/people`, only on a server with several people. |
 | `LiveBrowserView.swift`, `LiveVideo.swift` | `LiveBrowser.kt` (WebSocket `/browser/<profile>` with a ticket), `LiveVideo.kt`, `ui/LiveBrowserScreen.kt`, `ui/LiveKeys.kt`, pure rules in `Live.kt` | Same listener upgrade (`mobileUpgrade`), no new server rights. |
@@ -37,7 +37,7 @@ Effort in agent days (one focused task), plus what only the maintainers can do.
 | --- | --- | --- |
 | 1. Foundation (done) | Server: FCM in `push.ts` with tests. App: Gradle project, theme from `Theme.swift`, pairing (link + paste, Keystore), API client, task list with the four segments and the view rule (tests against `view.cases.json`), chat (messages, tool rows, markdown) with a plain reply, push registration and notifications that open the task. CI: build and unit tests on every PR, debug APK as an artifact. | 3–4 |
 | 2. Cards and actions (done) | Dock: question card (single / multi, option + note, "?" Explain, remind chips, commands via `card-command`, approval link), done card (next steps, to-dos, Archive), folded past cards (`cardAnswers` rules); Later, Archive, Stop, Resume, rename; New task (folder, place; the model picker moved to phase 3); the toast with Undo / Next; notification actions (answer the recommended option, Archive a done card). | 3–4 |
-| 3. Daily use (done) | Model picker for New task and a task, to-dos page and editor, voice messages and dictation, attachments (Photo Picker, camera, share target), media viewer, usage, Bots section, Settings › Behavior, offline view-only, chat cache. | 3–4 |
+| 3. Daily use (done) | Model picker for New task and a task, to-dos page and editor, voice messages and dictation, attachments (Photo Picker, camera, share target), media viewer, usage, Bots section, Settings › Tasks and replies, offline view-only, chat cache. | 3–4 |
 | 4. Protected (done) | Keystore + BiometricPrompt keys; protected connectors (vault grants, Google/Microsoft sign-in), Mac guard pairing and grants, website logins (sealed tokens, 1Password SDK in a WebView), SMS codes (SMS User Consent API instead of the Shortcuts automation), card approvals. Needs a security review like the iOS ones. | 6–8 |
 | 5. Live browser and release (done) | Server browser live view ("Decisions taken in phase 5"); signed release builds and Play Console internal testing from GitHub Actions ("Release (Google Play)" below); the install guide in SETUP.md. | 2–3 |
 
@@ -111,12 +111,12 @@ then the app installs as an APK from the GitHub Actions run and works without pu
   VideoView). Voice messages play from `/media?voice=`.
 - Bots: the Bots section under Active from `GET /api/bots`, grouped by company like the iPhone (`Bots.kt`, tested). A
   Bot idle between wake-ups is not listed in Flows.
-- Settings › Behavior: "Open the next task after a decision" (this phone), "Working as its own chip" and Voice input
+- Settings › Tasks and replies: "Open the next task after a decision" (this phone), "Working tasks in their own tab" and Voice input
   (the person's settings on the server, `POST /api/settings/working-chip` and `/voice`). With the chip on, the list has
   five segments (Needs you, Working, Later, Archive, Flows).
-- Settings follows the iPhone's SettingsView row for row (`ui/SettingsScreen.kt`; the pages Usage, Behavior
+- Settings follows the iPhone's SettingsView row for row (`ui/SettingsScreen.kt`; the pages AI models, Usage and costs, Tasks and replies
   and Reported bugs in `ui/SettingsPages.kt`, Notifications in `ui/NotificationsScreen.kt`; each with a summary on its row; the pure rules in
-  `SettingsRules.kt`, tested). Behavior is its own page: the switches above, Offer bug reports on errors, Links and the
+  `SettingsRules.kt`, tested). Tasks and replies is its own page: the switches above, Offer bug reports on errors, Links and the
   Quick link.
 - Notifications: the main switch (registers with `muted`), the status, the system's notification settings, Send a
   test notification (`/api/push/test`) and one switch per kind of `NOTIFY_KINDS`, sent as `off` (`Push.kt`, `NotifyKinds.kt`; the
@@ -166,15 +166,11 @@ The pages an agent opens with `ui` open_artifact (`Task.previews`) show like on 
   AAD). Crypto vectors from node in `CryptoTest` (also every box of `server/sealed.cases.json`, each opened for its own
   purpose only: `SealPurpose.RELEASE` for on-request tokens, `KEEP` for the phone's own; docs/logins.md "Sealed
   tokens").
-- Protected accounts: OAuth with PKCE in the default browser (`vault/OAuth.kt`), back to `OAuthRedirect`. Android has
-  fixed redirect schemes, so `GET /api/vault?platform=android` gives the app its own: Microsoft
-  `msauth.<package>://auth` (`TASKDESK_ANDROID_PACKAGE`, default `dev.taskdesk.mobile`, or
-  `TASKDESK_VAULT_MICROSOFT_ANDROID_REDIRECT`; add it to the Entra app as a mobile redirect), Google the reversed id of
-  an iOS-type client (`TASKDESK_VAULT_GOOGLE_ANDROID_CLIENT_ID`, default the iPhone's client; Google's Android client
-  type has no custom-scheme redirect), built in with the Gradle property `taskdesk.vault.googleClientId`. A build
-  without it says so instead of signing in; the release workflow passes it from the `play` environment's variable
-  `VAULT_GOOGLE_CLIENT_ID`. The refresh token never leaves the phone; each approval mints one access token for that
-  mode, as on the iPhone, so a connector's requests show only on the phone that holds its sign-in.
+- Phone-held accounts (until 2027-06-30, `PHONE_ACCOUNTS_UNTIL` in `server/vault.ts`): nothing adds new ones; the
+  sign-in of one added earlier stays in the Keystore, and each approval mints one access token for that mode with
+  `vault/OAuth.kt` `token` (`GET /api/vault?platform=android` gives the app its client). Their row points to Taskdesk ›
+  Connectors, where "Sign in again on the server" moves them to the server. Its requests show only on the phone that
+  holds its sign-in.
 - Computer guard (each signature its own prompt, see the review below): the same commit-then-reveal pairing (one code covers the guard key, the computer's logins key and
   both nonces), the same "One approval lasts" choice (this phone's own setting), unpair (keep) and Turn off signed here.
   Its requests show only on the paired phone (any other phone's signature would be refused anyway).

@@ -5,7 +5,7 @@ import dev.taskdesk.mobile.api.CareStatus
 import kotlin.math.roundToInt
 
 /**
- * Settings › Care's words: web/care.ts, the same cases (web/care.cases.json) run by CareTest here, web/care.test.ts and
+ * Settings › Maintenance's words: web/care.ts, the same cases (web/care.cases.json) run by CareTest here, web/care.test.ts and
  * the iPhone's CareTests. Change them together.
  */
 object CareRules {

@@ -11,6 +11,7 @@ import { asPerson } from '../settings.ts';
 import {
   WEBHOOK_BODY_LIMIT,
   WEBHOOK_PREFIX,
+  WebhookStoreError,
   checkWebhookRateLimit,
   createWebhook,
   extractWebhookToken,
@@ -22,12 +23,22 @@ import {
   revokeWebhook,
   updateWebhook,
   verifyWebhookToken,
+  webhookEvent,
   webhookTaskNote,
 } from '../webhooks.ts';
+import { idempotent } from '../idempotency.ts';
 import { allowedHost, expandHome, json, readBody, requestHost, route, type Router } from './router.ts';
 import { replyTaskFromWebhook, startTaskFromWebhook } from './tasks.ts';
 
 const byAgent = (ctx: Ctx) => ctx.actor.kind === 'agent' || !!ctx.via;
+
+function decodeId(raw: string): string | null {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return null;
+  }
+}
 
 const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', 'taskdesk.localhost']);
 
@@ -109,12 +120,27 @@ export async function handleIncomingWebhook(
     res.end(JSON.stringify({ error: 'Method not allowed. Use POST.' }));
     return;
   }
-  if (!hasAnyWebhooks()) {
+  let anyWebhooks: boolean;
+  try {
+    anyWebhooks = hasAnyWebhooks();
+  } catch (e) {
+    console.error(`[webhooks] ${(e as Error).message}`);
+    json(res, 503, { error: 'Incoming webhooks are temporarily unavailable.' });
+    return;
+  }
+  if (!anyWebhooks) {
     json(res, 404, { error: 'Not found' });
     return;
   }
   const token = extractWebhookToken(url.pathname, typeof req.headers.authorization === 'string' ? req.headers.authorization : undefined);
-  const rec = token ? verifyWebhookToken(token) : null;
+  let rec: ReturnType<typeof verifyWebhookToken>;
+  try {
+    rec = token ? verifyWebhookToken(token) : null;
+  } catch (e) {
+    console.error(`[webhooks] ${(e as Error).message}`);
+    json(res, 503, { error: 'Incoming webhooks are temporarily unavailable.' });
+    return;
+  }
   if (!rec) {
     json(res, 404, { error: 'Not found' });
     return;
@@ -124,53 +150,66 @@ export async function handleIncomingWebhook(
     return;
   }
 
-  const rl = checkWebhookRateLimit(rec.id);
-  if (!rl.ok) {
-    res.writeHead(429, {
-      'content-type': 'application/json',
-      'retry-after': String(rl.retryAfterSeconds),
-      'cache-control': 'no-store',
-    });
-    res.end(JSON.stringify({ error: 'Rate limit exceeded. Try again later.' }));
+  const ev = webhookEvent(req.headers);
+  // GitHub checks a new hook with a ping; answering it with an error marks the hook as failing there.
+  if (ev?.sender === 'GitHub' && ev.event === 'ping') {
+    req.resume();
+    json(res, 200, { ok: true });
     return;
   }
 
-  const bodyRes = await readRawBody(req, WEBHOOK_BODY_LIMIT);
-  if (!bodyRes.ok) {
-    json(res, bodyRes.status, { error: bodyRes.error });
-    return;
-  }
-
-  const parsed = parseWebhookPayload(bodyRes.raw, String(req.headers['content-type'] ?? 'application/json'));
-  if (!parsed.ok) {
-    json(res, 400, { error: parsed.error });
-    return;
-  }
-
-  const payload = parsed.payload;
-  const prompt = formatWebhookPrompt(rec.name, payload);
-  const ctx: Ctx = { person: rec.person, actor: { kind: 'system' } };
-  const startTask = deps.startTask ?? startTaskFromWebhook;
-  const replyTask = deps.replyTask ?? replyTaskFromWebhook;
-
-  const result = await asPerson(rec.person, async () => {
-    if (payload.taskId) {
-      if (!rec.allowReply) {
-        return { status: 403, body: { error: 'This webhook is not allowed to reply to existing tasks.' } };
-      }
-      return replyTask(ctx, payload.taskId, { prompt, webhookName: rec.name });
+  // A sender that delivers again (a timeout, a 5xx, Redeliver) gets the first answer instead of starting a second
+  // task: GitHub, Sentry and Linear by their delivery id, anything else by an Idempotency-Key. Called before anything
+  // awaits, so the body is hashed as it comes in.
+  await idempotent(`webhook:${rec.id}`, req, res, async () => {
+    const rl = checkWebhookRateLimit(rec.id);
+    if (!rl.ok) {
+      res.writeHead(429, {
+        'content-type': 'application/json',
+        'retry-after': String(rl.retryAfterSeconds),
+        'cache-control': 'no-store',
+      });
+      res.end(JSON.stringify({ error: 'Rate limit exceeded. Try again later.' }));
+      return;
     }
-    return startTask(ctx, {
-      title: payload.title,
-      prompt,
-      cwd: payload.cwd ?? rec.cwd,
-      note: webhookTaskNote(rec.name, payload.source),
-      webhookName: rec.name,
-    });
-  });
 
-  if (result.status < 400) recordWebhookUse(rec.id);
-  json(res, result.status, result.body);
+    const bodyRes = await readRawBody(req, WEBHOOK_BODY_LIMIT);
+    if (!bodyRes.ok) {
+      json(res, bodyRes.status, { error: bodyRes.error });
+      return;
+    }
+
+    const parsed = parseWebhookPayload(bodyRes.raw, String(req.headers['content-type'] ?? 'application/json'), ev);
+    if (!parsed.ok) {
+      json(res, 400, { error: parsed.error });
+      return;
+    }
+
+    const payload = parsed.payload;
+    const prompt = formatWebhookPrompt(rec.name, payload);
+    const ctx: Ctx = { person: rec.person, actor: { kind: 'system' } };
+    const startTask = deps.startTask ?? startTaskFromWebhook;
+    const replyTask = deps.replyTask ?? replyTaskFromWebhook;
+
+    const result = await asPerson(rec.person, async () => {
+      if (payload.taskId) {
+        if (!rec.allowReply) {
+          return { status: 403, body: { error: 'This webhook is not allowed to reply to existing tasks.' } };
+        }
+        return replyTask(ctx, payload.taskId, { prompt, webhookName: rec.name });
+      }
+      return startTask(ctx, {
+        title: payload.title,
+        prompt,
+        cwd: rec.cwd ?? payload.cwd, // the person's folder wins: the request is outside input
+        note: webhookTaskNote(rec.name, payload.source),
+        webhookName: rec.name,
+      });
+    });
+
+    if (result.status < 400) recordWebhookUse(rec.id);
+    json(res, result.status, result.body);
+  }, Date.now(), ev?.delivery);
 }
 
 /** Registers authenticated management routes `/api/webhooks` and `/api/webhooks/:id`. */
@@ -181,8 +220,12 @@ export function register(router: Router) {
 
     if (parts.length === 2 && method === 'GET') {
       if (byAgent(ctx)) return json(res, 403, { error: 'Only the person can view incoming webhooks (Settings › Webhooks).' });
-      const base = webhookBase(req);
-      return json(res, 200, { webhooks: listWebhooks(ctx.person), baseUrl: base.url, basePublic: base.public });
+      try {
+        const base = webhookBase(req);
+        return json(res, 200, { webhooks: listWebhooks(ctx.person), baseUrl: base.url, basePublic: base.public });
+      } catch (e) {
+        return json(res, 500, { error: (e as Error).message });
+      }
     }
 
     if (parts.length === 2 && method === 'POST') {
@@ -212,25 +255,35 @@ export function register(router: Router) {
         const base = webhookBase(req);
         return json(res, 201, { webhook, token, url: `${base.url}${WEBHOOK_PREFIX}${token}`, public: base.public });
       } catch (e) {
-        return json(res, 400, { error: (e as Error).message });
+        return json(res, e instanceof WebhookStoreError ? 500 : 400, { error: (e as Error).message });
       }
     }
 
     if (parts.length === 3 && method === 'PATCH') {
       if (byAgent(ctx)) return json(res, 403, { error: 'Only the person can change an incoming webhook (Settings › Webhooks).' });
-      const id = decodeURIComponent(parts[2]);
+      const id = decodeId(parts[2]);
+      if (id === null) return json(res, 400, { error: 'Invalid webhook id.' });
       const body = await readBody(req);
       if (typeof body.allowReply !== 'boolean') return json(res, 400, { error: 'Field "allowReply" must be true or false.' });
-      const webhook = updateWebhook(ctx.person, id, { allowReply: body.allowReply });
-      if (!webhook) return json(res, 404, { error: 'Webhook not found.' });
-      return json(res, 200, { webhook });
+      try {
+        const webhook = updateWebhook(ctx.person, id, { allowReply: body.allowReply });
+        if (!webhook) return json(res, 404, { error: 'Webhook not found.' });
+        return json(res, 200, { webhook });
+      } catch (e) {
+        return json(res, 500, { error: (e as Error).message });
+      }
     }
 
     if (parts.length === 3 && method === 'DELETE') {
       if (byAgent(ctx)) return json(res, 403, { error: 'Only the person can revoke an incoming webhook (Settings › Webhooks).' });
-      const id = decodeURIComponent(parts[2]);
-      if (!revokeWebhook(ctx.person, id)) return json(res, 404, { error: 'Webhook not found.' });
-      return json(res, 200, { ok: true });
+      const id = decodeId(parts[2]);
+      if (id === null) return json(res, 400, { error: 'Invalid webhook id.' });
+      try {
+        if (!revokeWebhook(ctx.person, id)) return json(res, 404, { error: 'Webhook not found.' });
+        return json(res, 200, { ok: true });
+      } catch (e) {
+        return json(res, 500, { error: (e as Error).message });
+      }
     }
 
     return false;

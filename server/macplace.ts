@@ -19,7 +19,7 @@ import { personHome } from './authz.ts';
 import { uploadMayGo } from './routes/media.ts';
 import { runAs } from './runas.ts';
 import { type Place, type PlaceStatus, httpsOrigin, setMacPlaces, sq } from './places.ts';
-import { execOnMac, macCanSpawn, macStatus, spawnOnMac } from './macchannel.ts';
+import { execOnMac, macCanSpawn, macStatus, sameComputer, spawnOnMac } from './macchannel.ts';
 import { uploadCopyName, uploadPaths } from './uploadpaths.ts';
 import { taskVoiceFiles } from './voice.ts';
 
@@ -32,6 +32,17 @@ export function macPlace(person: string | null): Place | null {
   // A computer that runs commands only (Windows) is no place for task sessions.
   if (st.online && !macCanSpawn(person)) return null;
   return { id: MAC_PLACE, name: st.host ?? st.paired.name, mac: true };
+}
+
+/** The place a device of the Taskdesk network is, when it is the person's own computer that runs tasks (the same machine
+ *  under its network name), else null. Clients show such a computer once, as that place (docs/mesh.md "Devices"). */
+export function placeOfDevice(person: string | null, deviceName: string): string | null {
+  const place = macPlace(person);
+  if (!place) return null;
+  const st = macStatus(person);
+  const primary = st.macs.find((m) => m.primary) ?? st.macs[0];
+  if (!primary) return null;
+  return sameComputer({ name: primary.name, hostName: primary.hostName ?? st.host ?? undefined }, { name: deviceName }) ? MAC_PLACE : null;
 }
 
 export function macPlaceStatus(p: Place, person: string | null): PlaceStatus {

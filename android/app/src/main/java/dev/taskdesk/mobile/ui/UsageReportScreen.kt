@@ -50,7 +50,7 @@ import dev.taskdesk.mobile.UsageRules
 import dev.taskdesk.mobile.api.UsageSummary
 import kotlinx.coroutines.delay
 
-/** Settings › Usage of the web (web/Usage.tsx) on the phone: list price, actually paid, the subscriptions per vendor and
+/** Settings › Usage and costs of the web (web/Usage.tsx) on the phone: list price, actually paid, the subscriptions per vendor and
  *  the breakdowns (GET /api/usage, read only; picking an account's plan stays on the web). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

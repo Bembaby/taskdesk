@@ -42,6 +42,13 @@ test('--server=… from the command line', () => {
   assert.equal(p.serverArg(['Taskdesk.exe']), null);
 });
 
+test('restartArgs: a link that opened the app and a --server= pick are not handed to the new process', () => {
+  assert.deepEqual(p.restartArgs(['--no-sandbox', 'taskdesk://join?k=abc', '--server=https://taskdesk.example.com', 'x y']), ['--no-sandbox', 'x y']);
+  assert.deepEqual(p.restartArgs(['TASKDESK://setup?c=tdc1_x']), [], 'the scheme match is not case-sensitive');
+  assert.deepEqual(p.restartArgs(['--safe', 'https://taskdesk.example.com']), ['--safe', 'https://taskdesk.example.com']);
+  assert.deepEqual(p.restartArgs(null), []);
+});
+
 test('Windows: PowerShell runs a script encoded', () => {
   const args = p.powershellArgs(p.PASTE_SCRIPT);
   assert.deepEqual(args.slice(0, 2), ['-NoProfile', '-NonInteractive']);

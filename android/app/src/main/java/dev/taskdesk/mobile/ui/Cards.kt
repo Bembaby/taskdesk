@@ -32,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -67,6 +68,9 @@ class CardActions(
     val openBrowser: (String?) -> Unit = {},
     /** The card's form sent, or a card with several questions (`more`): the text as one answer to the card (MultiAsk.text). */
     val answer: (ChatEvent, String) -> Unit = { _, _ -> },
+    /** The decision stack (StackCards.kt): a pick (`failed` brings the card back when the server refuses it) and undo. */
+    val stackPick: (stack: ChatEvent, card: dev.taskdesk.mobile.api.StackCard, option: Int, note: String?, skip: List<Int>, failed: () -> Unit) -> Unit = { _, _, _, _, _, _ -> },
+    val stackUndo: (stack: ChatEvent, card: dev.taskdesk.mobile.api.StackCard) -> Unit = { _, _ -> },
 )
 
 /** The open card folded to one line (Cards.cardFolded): the person sent something while it stays open, so their
@@ -196,14 +200,21 @@ fun OpenAskCard(card: ChatEvent, a: CardActions) {
 private fun PagedQuestions(card: ChatEvent, send: (String) -> Unit) {
     val p = LocalPalette.current
     val pages = remember(card.id) { MultiAsk.pages(card) }
-    var at by rememberSaveable(card.id) { mutableStateOf(0) }
-    var states by remember(card.id) { mutableStateOf(List(pages.size) { MultiAsk.PageState() }) }
+    // Goes on where it was: the picks, Other texts and the page stay as a draft of this card (Drafts.cardPages).
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val kept = remember(card.id) { dev.taskdesk.mobile.Drafts.cardPages(ctx, card.id)?.takeIf { it.states.size == pages.size } }
+    var at by rememberSaveable(card.id) { mutableStateOf((kept?.at ?: 0).coerceIn(0, pages.size - 1)) }
+    var states by remember(card.id) { mutableStateOf(kept?.states ?: List(pages.size) { MultiAsk.PageState() }) }
+    LaunchedEffect(card.id, at, states) {
+        val touched = at > 0 || states.any { it.skipped || it.picked.isNotEmpty() || it.other != null }
+        dev.taskdesk.mobile.Drafts.setCardPages(ctx, card.id, if (touched) dev.taskdesk.mobile.Drafts.PagesDraft(at, states) else null)
+    }
     var sent by rememberSaveable(card.id) { mutableStateOf(false) }
     val page = pages[at.coerceIn(0, pages.size - 1)]
     val st = states.getOrNull(at) ?: MultiAsk.PageState()
     val last = at == pages.size - 1
     val focus = remember { FocusRequester() }
-    fun update(f: (MultiAsk.PageState) -> MultiAsk.PageState) { states = states.mapIndexed { i, x -> if (i == at) f(x) else x } }
+    fun update(on: Int = at, f: (MultiAsk.PageState) -> MultiAsk.PageState) { states = states.mapIndexed { i, x -> if (i == on) f(x) else x } }
     fun next(skip: Boolean) {
         if (sent) return
         val nextStates = if (skip) states.mapIndexed { i, x -> if (i == at) MultiAsk.PageState(skipped = true) else x } else states
@@ -239,13 +250,18 @@ private fun PagedQuestions(card: ChatEvent, send: (String) -> Unit) {
     page.options.forEachIndexed { k, o -> row(k, o.label, o.description) }
     row(-1, tr("Other"), null)
     if (st.other != null) {
-        OutlinedTextField(
-            value = st.other,
-            onValueChange = { v -> update { it.copy(other = v, skipped = false) } },
-            placeholder = { Text(tr("Write your own answer")) },
-            maxLines = 6,
-            modifier = Modifier.fillMaxWidth().focusRequester(focus),
-        )
+        // One field per page, its writes bound to its own page: the keyboard commits its text once more when the field
+        // loses focus (Next), and that late write must not land on the next page as its Other.
+        val here = at
+        key(here) {
+            OutlinedTextField(
+                value = st.other,
+                onValueChange = { v -> update(here) { if (it.other == null && here != at) it else it.copy(other = v, skipped = false) } },
+                placeholder = { Text(tr("Write your own answer")) },
+                maxLines = 6,
+                modifier = Modifier.fillMaxWidth().focusRequester(focus),
+            )
+        }
         LaunchedEffect(at) { runCatching { focus.requestFocus() } }
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
@@ -262,7 +278,7 @@ private fun proposalIcon(kind: String?): androidx.compose.ui.graphics.vector.Ima
     else -> null
 }
 
-/** A card's link chips: a tap opens the link the set way (Settings › Behavior › Open links), holding it the other way once. */
+/** A card's link chips: a tap opens the link the set way (Settings › Tasks and replies › Open links in), holding it the other way once. */
 @OptIn(ExperimentalLayoutApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun Links(card: ChatEvent, a: CardActions) {
@@ -366,6 +382,7 @@ fun PastAskCard(e: ChatEvent, answer: Cards.Answer?) {
     val opts = e.options.orEmpty()
     val how = when {
         e.closed != null -> tr("Closed: {reason}", "reason" to e.closed)
+        e.byOrchestrator == true -> tr("Answered by Taskdesk")
         answer == null && e.answered != true -> tr("Not answered")
         answer == null -> tr("Answered")
         answer.picked.isNotEmpty() -> "→ " + answer.picked.joinToString(", ") { opts[it].label }
@@ -429,7 +446,12 @@ private fun RecommendedTag(onDark: Boolean = false) {
 @Composable
 private fun CardForm(cardId: String, fields: List<dev.taskdesk.mobile.api.CardFieldItem>, send: (String) -> Unit) {
     val p = LocalPalette.current
-    var values by rememberSaveable(cardId) { mutableStateOf(fields.map { it.value.orEmpty() }) }
+    // What was typed stays as a draft of this card (Drafts.cardFields): leaving the task never loses it.
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var values by rememberSaveable(cardId) {
+        mutableStateOf(dev.taskdesk.mobile.Drafts.cardFields(ctx, cardId)?.takeIf { it.size == fields.size } ?: fields.map { it.value.orEmpty() })
+    }
+    LaunchedEffect(cardId, values) { dev.taskdesk.mobile.Drafts.setCardFields(ctx, cardId, values.takeIf { v -> v.any { it.isNotBlank() } }) }
     val ready = values.any { it.isNotBlank() }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         fields.forEachIndexed { i, f ->

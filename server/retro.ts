@@ -4,7 +4,7 @@
 // care steps (updates, the failure log, upstream reports; `careNightlyNote`, added by startRun in runner.ts). Report +
 // PR mode: nothing merges by itself. On servers and computers alike (not a computer's private side while it is linked
 // to a server: the server runs it). A person who ends its workflow (removes the job) is off for good (retro.json);
-// Settings › Care pauses and resumes it (`setNightly`); TASKDESK_RETRO=off turns it off for everyone.
+// Settings › Maintenance pauses and resumes it (`setNightly`); TASKDESK_RETRO=off turns it off for everyone.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -39,11 +39,24 @@ const OLD_TITLE = 'Nightly retro';
 /** Where the kit's runbooks are for the agents: the server's copy, else the running checkout's (a computer). */
 export const retroKit = () => (isServer() ? '/opt/taskdesk/kit' : path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'kit'));
 
+/** The state in retro.json. Only a missing file starts empty: a file that does not read (cut off, a hand edit, a disk
+ *  error) throws and stays as it is, because the next save would otherwise drop every person's `off` and `sonnet`:
+ *  care would turn back on for a person who ended it, and the one-time Sonnet move would run again. */
 function load(): Record<string, Entry> {
-  try { return JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch { return {}; }
+  try {
+    const v = JSON.parse(fs.readFileSync(FILE, 'utf8')) as unknown;
+    if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('not an object');
+    return v as Record<string, Entry>;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return {};
+    throw new Error(`retro.json does not read (${(e as Error).message}); the nightly care state stays as it is. Repair or remove ${FILE}.`);
+  }
 }
+/** Through a temp file and a rename, so a stop in the middle of a save leaves the old file, not a cut-off one. */
 function save(s: Record<string, Entry>) {
-  fs.writeFileSync(FILE, JSON.stringify(s, null, 2));
+  const tmp = `${FILE}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(s, null, 2));
+  fs.renameSync(tmp, FILE);
 }
 
 /** A task's retro job: a workflow job that runs the nightly retro. */
@@ -175,7 +188,7 @@ function ownJobs(t: Task | undefined, owner: string | null) {
 
 export type NightlyStatus = { available: boolean; on: boolean; taskId: string | null; cron?: string; nextRunAt?: number; lastRunAt?: number; last?: string; why?: string };
 
-/** The person's nightly care for Settings › Care. */
+/** The person's nightly care for Settings › Maintenance. */
 export function nightlyStatus(person: string | null): NightlyStatus {
   if (process.env.TASKDESK_RETRO === 'off') return { available: false, on: false, taskId: null, why: 'Turned off for this whole install (TASKDESK_RETRO=off).' };
   if (!isServer() && privateMode()) return { available: false, on: false, taskId: null, why: 'Your server runs it; this computer is the private side.' };
@@ -188,7 +201,7 @@ export function nightlyStatus(person: string | null): NightlyStatus {
 }
 
 /**
- * Settings › Care's switch: off pauses the person's own nightly job(s) (their task and its other jobs stay as they
+ * Settings › Maintenance's switch: off pauses the person's own nightly job(s) (their task and its other jobs stay as they
  * are), on resumes them, or makes the task again when it was ended (retro.json `off`).
  */
 export function setNightly(person: string | null, on: boolean): NightlyStatus {

@@ -15,6 +15,8 @@ const data = path.join(dir, 'data');
 const log = path.join(dir, 'log');
 const work = path.join(dir, 'work');
 for (const d of [data, log, work]) fs.mkdirSync(d);
+// Keys exported in the shell that runs the tests would go along as the session's secrets (runas.ts SECRET_KEYS).
+for (const k of ['GH_TOKEN', 'ANTHROPIC_API_KEY', 'CODEX_API_KEY']) delete process.env[k];
 process.env.TASKDESK_DATA = data;
 process.env.HOME = dir; // the service user's ~/.claude (old sessions)
 process.env.TASKDESK_PEOPLE_HOME = log;
@@ -104,8 +106,13 @@ const settings = await import('./settings.ts');
 const places = await import('./places.ts');
 const { agentCtx, callApi, ownerName, taskdeskTools } = await import('./tools.ts');
 
-// Removed at exit: the store may still write its files after the last test.
-process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }));
+// Removed at exit: the store may still write its files after the last test. A turn's fake CLI can still be writing then
+// (seen on a Mac), and a temp folder left behind must not fail the file.
+process.on('exit', () => {
+  try {
+    fs.rmSync(dir, { recursive: true, force: true });
+  } catch {}
+});
 
 const ownTask = (owner: string) => store.createTask({ prompt: 'p', cwd: work, model: 'opus', owner, createdBy: { kind: 'person', person: owner } });
 
@@ -196,7 +203,23 @@ test('other providers are refused in multiplayer', async () => {
   await send(task.id, 'hi', 'continue');
   // The provider is not configured here, so it is the removed-provider error; either way nothing ran.
   assert.ok(!fs.existsSync(path.join(log, `${unitForTask(task.id)}.args`)));
-  assert.equal(store.getTask(task.id)!.pending, 'error');
+  assert.equal(store.getTask(task.id)!.pending, 'limit');
+  store.deleteTask(task.id);
+});
+
+test('a removed provider waits with a hint instead of an error (#1369)', async () => {
+  const task = store.createTask({ prompt: 'p', cwd: work, model: 'x', provider: 'gone-provider', owner: 'sam' });
+  await send(task.id, 'hi', 'continue');
+  assert.ok(!fs.existsSync(path.join(log, `${unitForTask(task.id)}.args`)), 'nothing ran');
+  const t = store.getTask(task.id)!;
+  assert.equal(t.status, 'input');
+  assert.equal(t.pending, 'limit', 'waiting, not Error');
+  const evs = store.getEvents(task.id);
+  const hint = evs.find((e) => e.kind === 'status');
+  assert.ok(hint?.kind === 'status' && /was removed/.test(hint.text) && /Pick another model/.test(hint.text), 'plain hint as the status line');
+  assert.ok(!evs.some((e) => e.kind === 'error'), 'no red error line');
+  assert.ok(!evs.some((e) => e.kind === 'ask' && e.proposal?.kind === 'bug'), 'no bug-report card for a setup state');
+  store.deleteTask(task.id);
 });
 
 test('a shared server: OpenRouter and Codex run as the owner with their own key as a secret', async () => {
@@ -587,9 +610,19 @@ test('keyRefused: another provider refusing its key, not ordinary text or other 
   assert.equal(keyRefused([undefined, '']), null);
   assert.equal(keyRefused(['API Error: 401 ' + 'x'.repeat(400) + ' invalid api key'])!.length, 200);
   // The error the turn ends with: not retried as a crash, no bug-report offer.
-  const error = `My endpoint refused the key (${issue.replace(/\.$/, '')}). Check the key in Settings › Models.`;
+  const error = `My endpoint refused the key (${issue.replace(/\.$/, '')}). Check the key in Settings › AI models.`;
   assert.equal(crashRetryDelay(error, 1, 3), null);
   assert.ok(notABug(error));
+});
+
+test('removed provider: matched, never a bug report (#1369)', async () => {
+  const { REMOVED_PROVIDER } = await import('./runner.ts');
+  const { notABug } = await import('./bugreport.ts');
+  const error = 'The provider "openrouter" of this task was removed. Pick another model: ⌘K → Change the model of this task.';
+  assert.ok(REMOVED_PROVIDER.test(error));
+  assert.ok(!REMOVED_PROVIDER.test('The place "x" of this task was removed. Pick another one: ⌘K → Run this task on….'), 'a removed place is another case');
+  assert.ok(notABug(error));
+  assert.ok(!notABug('The provider "openrouter" of this task failed with code 1.'), 'a real provider crash still reports');
 });
 
 test('a lost session and short API or network errors are tried again too', async () => {
@@ -830,6 +863,45 @@ test('all Claude accounts already limited before a turn starts: falls back to a 
   }
 });
 
+test('a task moved to the person\'s computer after a limit does not go back to a provider that cannot run there (#1682)', async () => {
+  const { returnFromLimit, fitsPlace } = await import('./runner.ts');
+  fs.writeFileSync(path.join(data, 'providers.json'), JSON.stringify([
+    { id: 'codex-fb', kind: 'codex', name: 'OpenAI Codex', key: 'OPENAI_API_KEY', models: [''] },
+  ]));
+  pairSamsMac();
+  process.env.TASKDESK_CODEX_SYSTEM_CHECK = process.execPath;
+  try {
+    const { getProvider } = await import('./providers.ts');
+    const codex = getProvider('codex-fb');
+    const claude = getProvider('claude');
+    assert.equal(codex.kind, 'codex');
+    // Read for the owner: the timer that calls returnFromLimit runs with no person in scope.
+    assert.equal(fitsPlace(codex, { place: 'my-mac', owner: 'sam' }), false, 'Codex runs only on the server');
+    assert.equal(fitsPlace(claude, { place: 'my-mac', owner: 'sam' }), true, 'Claude Code runs on the computer');
+    assert.equal(fitsPlace(codex, { place: undefined, owner: 'sam' }), true, 'any provider on the server');
+    assert.equal(fitsPlace(claude, { place: 'gone', owner: 'sam' }), false, 'a removed place fits nothing, and does not throw');
+
+    // It left Codex at its limit for Claude, then moved to Sam's computer: Codex has room again, the task stays.
+    const task = store.createTask({ prompt: 'p', cwd: work, model: 'opus', owner: 'sam', createdBy: { kind: 'person', person: 'sam' }, place: 'my-mac' });
+    store.updateTask(task.id, { provider: undefined, model: 'opus', limitFrom: { provider: 'codex-fb', model: 'gpt-test' } });
+    returnFromLimit();
+    let t = store.getTask(task.id)!;
+    assert.equal(t.provider, undefined, 'still on Claude');
+    assert.deepEqual(t.limitFrom, { provider: 'codex-fb', model: 'gpt-test' }, 'remembers Codex for later');
+
+    // Back on the server: it returns to Codex as before.
+    store.updateTask(task.id, { place: undefined });
+    returnFromLimit();
+    t = store.getTask(task.id)!;
+    assert.equal(t.provider, 'codex-fb', 'back on Codex');
+    assert.equal(t.limitFrom, null);
+  } finally {
+    fs.rmSync(path.join(data, 'providers.json'), { force: true });
+    fs.rmSync(path.join(data, 'mac.json'), { force: true });
+    delete process.env.TASKDESK_CODEX_SYSTEM_CHECK;
+  }
+});
+
 test('uploads are copied to the owner for Codex and Antigravity turns too', async () => {
   fs.writeFileSync(path.join(data, 'providers.json'), JSON.stringify([
     { id: 'codex-up', kind: 'codex', name: 'OpenAI Codex', key: 'OPENAI_API_KEY', models: [''] },
@@ -883,4 +955,53 @@ test('a workflow state file still in ~/.claude/workflow-state keeps being used; 
   } finally {
     fs.rmSync(legacy, { force: true });
   }
+});
+
+test('resumeLimited skips tasks on the person\'s computer when moving to a provider that runs only here (#1551)', async () => {
+  const { resumeLimited } = await import('./runner.ts');
+  fs.writeFileSync(path.join(data, 'providers.json'), JSON.stringify([
+    { id: 'codex-lim', kind: 'codex', name: 'OpenAI Codex', models: ['default'] },
+  ]));
+  const away = store.createTask({ prompt: 'p', cwd: work, model: 'opus', place: 'my-mac', owner: 'sam', createdBy: { kind: 'person', person: 'sam' } });
+  store.updateTask(away.id, { status: 'input', pending: 'limit' });
+  try {
+    assert.equal(resumeLimited({ provider: 'codex-lim', model: 'default' }, true), 0);
+    assert.equal(store.getTask(away.id)!.provider, undefined);
+    assert.equal(store.getTask(away.id)!.pending, 'limit');
+  } finally {
+    store.deleteTask(away.id);
+    fs.rmSync(path.join(data, 'providers.json'), { force: true });
+  }
+});
+
+test('resumeOnFallback never moves a task whose provider was removed (#1369)', async () => {
+  fs.writeFileSync(path.join(data, 'providers.json'), JSON.stringify([
+    { id: 'codex-fb', kind: 'codex', name: 'OpenAI Codex', key: 'OPENAI_API_KEY', models: [''] },
+  ]));
+  const beforeSecrets = process.env.TASKDESK_SECRETS_DIR;
+  process.env.TASKDESK_SECRETS_DIR = path.join(dir, 'empty-secrets');
+  process.env.TASKDESK_CODEX_SYSTEM_CHECK = process.execPath;
+  try {
+    const task = store.createTask({ prompt: 'p', cwd: work, model: 'x', provider: 'gone-provider', owner: 'sam' });
+    store.updateTask(task.id, { status: 'input', pending: 'limit' });
+    const { resumeOnFallback } = await import('./runner.ts');
+    await resumeOnFallback();
+    assert.equal(store.getTask(task.id)!.provider, 'gone-provider', 'stays for the person to pick another model');
+    assert.equal(store.getTask(task.id)!.pending, 'limit');
+    assert.equal(store.getTask(task.id)!.limitFrom ?? null, null, 'no move recorded');
+    store.deleteTask(task.id);
+  } finally {
+    fs.rmSync(path.join(data, 'providers.json'), { force: true });
+    delete process.env.TASKDESK_CODEX_SYSTEM_CHECK;
+    if (beforeSecrets === undefined) delete process.env.TASKDESK_SECRETS_DIR;
+    else process.env.TASKDESK_SECRETS_DIR = beforeSecrets;
+  }
+});
+
+test('imageLimit: a model that takes fewer images than the session holds starts a new session, not a refused model', async () => {
+  const { imageLimit } = await import('./runner.ts');
+  assert.equal(imageLimit(['API Error: 400 This request has more images than the limit of 4. Send fewer images and try again.', 'Claude Code process exited with code 1']), 4);
+  assert.equal(imageLimit([null, 'API Error: 400 too many images in request']), 0);
+  assert.equal(imageLimit(['I found that the site has more images than the limit of 4.']), null);
+  assert.equal(imageLimit(['API Error: 400 invalid model', 'Claude Code process exited with code 1']), null);
 });

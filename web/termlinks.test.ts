@@ -20,6 +20,27 @@ test('a link without a code; localhost callbacks and plain output are no sign-in
   assert.equal(signInFrom('$ ls\r\nREADME.md\r\n'), null);
 });
 
+test('loopback callbacks cannot replace an actual sign-in link', () => {
+  const real = 'https://auth.openai.com/codex/device';
+  for (const callback of [
+    'http://[::1]:1455/auth/callback',
+    'http://[0:0:0:0:0:0:0:1]:1455/auth/callback',
+    'http://LOCALHOST:1455/auth/callback',
+    'http://127.0.0.2:1455/auth/callback',
+  ]) {
+    assert.equal(signInFrom('Listening on ' + callback), null, callback);
+    assert.deepEqual(signInFrom('Open ' + real + '\nListening on ' + callback), { url: real }, callback);
+  }
+});
+
+test('linksIn preserves IPv6 hosts and strips surrounding punctuation', () => {
+  const link = 'https://[2001:db8::1]:8443/login';
+  assert.deepEqual(linksIn(`Open (${link}).`), [link]);
+  assert.deepEqual(linksIn('[sign in](https://example.com/login)'), ['https://example.com/login']);
+  assert.deepEqual(signInFrom('Open ' + link), { url: link });
+  assert.deepEqual(signInFrom('Open https://127.example/login'), { url: 'https://127.example/login' });
+});
+
 test('the newest link counts; trailing punctuation is not part of a link', () => {
   assert.deepEqual(linksIn('see https://a.example/x, then https://b.example/y.'), ['https://a.example/x', 'https://b.example/y']);
   assert.equal(signInFrom('old https://a.example/1\nnew https://b.example/2')?.url, 'https://b.example/2');

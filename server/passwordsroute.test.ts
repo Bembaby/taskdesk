@@ -1,4 +1,4 @@
-// Settings › Passwords' API (routes/passwords.ts) for the setup agent: on a yes on its card it makes the person's first
+// Settings › Passwords and keys' API (routes/passwords.ts) for the setup agent: on a yes on its card it makes the person's first
 // vault itself (no UI needed), but what removes or weakens one stays the person's.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

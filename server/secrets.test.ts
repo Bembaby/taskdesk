@@ -298,7 +298,7 @@ test('the same name in an older store and the vaults: the server\'s copy goes fi
   assert.deepEqual(st.conflicts, ['OPENAI_API_KEY']);
   assert.equal(s.findSecret('bob', 'OPENAI_API_KEY')?.item.secret?.conflict?.from, 'kit');
   assert.equal(s.findSecret('bob', 'MISTRAL_API_KEY')?.item.secret?.conflict, undefined, 'the same value is no conflict');
-  // It needs the person (Settings › Secrets), and a new value settles it.
+  // It needs the person (Settings › Keys), and a new value settles it.
   const routes = await import('./routes/secrets.ts');
   const rows = await routes.rowsOf('bob');
   assert.equal(rows.find((r) => r.name === 'OPENAI_API_KEY')?.conflict?.from, 'kit');

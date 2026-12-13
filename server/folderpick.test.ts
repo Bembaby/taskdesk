@@ -4,11 +4,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { aboutFolder, facts, freePath, makeRepo, projectsRoot, readChoice, recentFolders, slug, subfolders, within, type Candidate } from './folderpick.ts';
+import { aboutFolder, defaultFolderOf, facts, freePath, homeRelative, makeRepo, projectsRoot, readChoice, recentFolders, rules, slug, subfolders, within, type Candidate } from './folderpick.ts';
 
 const root = '/home/p/Source';
 const cands: Candidate[] = [
-  { path: '/home/p/Source/app-private', recent: true, about: 'AI front desk', titles: ['Fix the forwarding test'] },
+  { path: '/home/p/Source/app-private', recent: true, about: 'AI front desk' },
   { path: '/home/p/Source/taskdesk', recent: false },
 ];
 const none = () => false;
@@ -44,6 +44,8 @@ test('a new folder: a clean name in the root, next free number when it exists', 
 
 test('slug and freePath', () => {
   assert.equal(slug('Größe Über Ärger'), 'grosse-uber-arger');
+  assert.equal(slug('Kış Bahçesi'), 'kis-bahcesi');
+  assert.equal(slug('Smørrebrød Łódź'), 'smorrebrod-lodz');
   assert.equal(slug('a'.repeat(60)).length, 40);
   assert.equal(freePath('/r', ''), '/r/new-project');
 });
@@ -53,11 +55,47 @@ test('projects root: ~/Source when it exists, else home', () => {
   assert.equal(projectsRoot('/home/p', none), '/home/p');
 });
 
-test('facts list each folder with what is known about it', () => {
+test('facts list each folder with what it is about, never titles of earlier tasks', () => {
   const f = facts(cands, root);
   assert.match(f, /Root folder: \/home\/p\/Source/);
-  assert.match(f, /- \/home\/p\/Source\/app-private \(about: AI front desk; recent tasks: "Fix the forwarding test"\)/);
+  assert.match(f, /- \/home\/p\/Source\/app-private \(about: AI front desk\)$/m);
   assert.match(f, /- \/home\/p\/Source\/taskdesk$/m);
+  assert.doesNotMatch(f, /recent tasks|Default folder/);
+  assert.match(facts(cands, root, '/home/p/Source/taskdesk'), /Default folder: \/home\/p\/Source\/taskdesk/);
+});
+
+test('rules: a folder only when the prompt names its project; no name goes to the default folder, else the root', () => {
+  const plain = rules('Alex', root);
+  assert.match(plain, /names its project/);
+  assert.match(plain, /names no project, pick the root folder \/home\/p\/Source/);
+  assert.doesNotMatch(plain, /recent tasks/);
+  assert.match(rules('Alex', root, '/home/p/Source/taskdesk'), /names no project, pick Alex's default folder \/home\/p\/Source\/taskdesk/);
+});
+
+test('the default folder is a valid answer even when it is not in the list', () => {
+  const fb = '/home/p/Source/notes';
+  assert.equal(readChoice('{"folder": "/home/p/Source/notes", "reason": "no project named"}', cands, root, none, fb)?.cwd, fb);
+  assert.equal(readChoice('{"folder": "/home/p/Source/notes"}', cands, root, none), null);
+});
+
+test('defaultFolderOf: ~/ and paths inside home that exist, nothing outside home', () => {
+  const home = '/home/p';
+  const there = (p: string) => p === '/home/p/Source/taskdesk' || p === '/home/p';
+  assert.equal(defaultFolderOf('~/Source/taskdesk', home, there), '/home/p/Source/taskdesk');
+  assert.equal(defaultFolderOf('/home/p/Source/taskdesk/', home, there), '/home/p/Source/taskdesk');
+  assert.equal(defaultFolderOf('~', home, there), '/home/p');
+  assert.equal(defaultFolderOf('~/Source/gone', home, there), null);
+  assert.equal(defaultFolderOf('/home/p/../q/Source', home, () => true), null);
+  assert.equal(defaultFolderOf('/home/pq/Source', home, () => true), null);
+  assert.equal(defaultFolderOf('/etc', home, () => true), null);
+  assert.equal(defaultFolderOf(null, home, there), null);
+  assert.equal(defaultFolderOf('  ', home, there), null);
+});
+
+test('homeRelative keeps a folder in home as ~/…', () => {
+  assert.equal(homeRelative('/home/p/Source/taskdesk', '/home/p'), '~/Source/taskdesk');
+  assert.equal(homeRelative('/home/p', '/home/p'), '~');
+  assert.equal(homeRelative('/srv/x', '/home/p'), '/srv/x');
 });
 
 test('aboutFolder reads package.json, else the README', () => {

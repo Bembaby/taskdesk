@@ -52,7 +52,7 @@ class UsageRulesTest {
     @Test fun notesNameBrokenSourcesAndUnknownPlans() {
         assertEquals("actually paid · some plans unknown", UsageRules.paidNote(s))
         val notes = UsageRules.subscriptionNotes(s)
-        assertTrue(notes.contains("Pick it in Settings › Usage on the web"))
+        assertTrue(notes.contains("Pick it in Settings › Usage and costs on the web"))
         assertFalse("a vendor no row uses is not named", notes.contains("one.google.com"))
         assertFalse(notes.contains("a month in total"))
     }
@@ -63,5 +63,26 @@ class UsageRulesTest {
         assertEquals(7, d.daily.size)
         assertEquals(1, d.fees.size)
         assertEquals("actually paid", UsageRules.paidNote(d))
+    }
+
+    /** #1582: a price list older than 3 days comes back with `stale: true` and no error; its old prices still count, so
+     *  the phone says from when they are, as the web does. */
+    @Test fun stalePriceListIsNamedWithItsDate() {
+        val at = 1_796_000_000_000.0
+        val stale = s.copy(
+            plans = s.plans + ("openai" to s.plans.getValue("openai").copy(fetched = at, stale = true)),
+            fees = s.fees.map { it.copy(plan = it.plan ?: "pro") },
+        )
+        assertEquals(at, UsageRules.staleDate(stale)!!, 0.0)
+        assertEquals("actually paid · plan prices from ${UsageRules.dateText(at)}", UsageRules.paidNote(stale))
+        val notes = UsageRules.subscriptionNotes(stale)
+        assertTrue(notes.contains("Prices from ${UsageRules.dateText(at)}, the pricing page could not be read (openai.com). OpenAI subscriptions count at the last known prices."))
+        assertTrue("old prices still count", notes.contains("a month in total"))
+    }
+
+    @Test fun staleListOfAVendorNoRowUsesIsNotNamed() {
+        val stale = s.copy(plans = s.plans + ("google" to UsageSummary.PlanList("one.google.com", 1.0, null, stale = true)))
+        assertEquals(null, UsageRules.staleDate(stale))
+        assertFalse(UsageRules.subscriptionNotes(stale).contains("one.google.com"))
     }
 }

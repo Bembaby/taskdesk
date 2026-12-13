@@ -1,5 +1,6 @@
 // The Telegram adapter against a fake Bot API: connecting a bot, linking an account with a one-time code, the
 // allowlist, Disconnect; plus the text rules of the shared chat core (channels.ts) that Telegram leans on.
+import './testkeychain.ts'; // first: this test keeps its keys in its own files, never in the Keychain (#1883)
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { until } from './testuntil.ts';
@@ -107,6 +108,15 @@ test('Telegram HTML: formatting kept, everything else escaped', () => {
   assert.equal(tg.toTelegram('```js\nif (a < b) {}\n```'), '<pre>if (a &lt; b) {}</pre>');
 });
 
+test('Telegram HTML: a command keeps its first word, on a card and in a one-line ``` span', () => {
+  for (const command of ['sudo systemctl restart nginx', 'reboot', 'cd app\nnpm test']) {
+    const card = ch.cardAsk({ id: 'a', at: 1, kind: 'ask', question: 'Run it?', options: [], links: [], commands: [{ label: 'Run', command }] } as never);
+    assert.ok(tg.toTelegram(card).includes(`<pre>${command}</pre>`), command);
+  }
+  assert.equal(tg.toTelegram('```npm run build```'), '<pre>npm run build</pre>');
+  assert.equal(tg.toTelegram('```c++\nint x;\n```'), '<pre>int x;</pre>');
+});
+
 test('chunks: a code block cut in two stays a code block in both parts', () => {
   const nums = Array.from({ length: 1300 }, (_, i) => i + 1).join(' ');
   const parts = ch.chunks(`Here:\n\`\`\`sh\n${nums}\n\`\`\`\nDone.`, 3800);
@@ -115,6 +125,30 @@ test('chunks: a code block cut in two stays a code block in both parts', () => {
   assert.ok(parts[1].startsWith('```sh\n'));
   // Nothing lost: the numbers in order, once each.
   assert.equal(parts.join('\n').replace(/```(sh)?/g, '').match(/\d+/g)!.length, 1300);
+});
+
+test('chunks: a long unspaced code fence info string terminates without looping', () => {
+  const a = ch.chunks('```' + 'a'.repeat(3500) + '\nhello', 3500);
+  assert.equal(a.length, 2);
+  assert.ok(a[0].endsWith('\n```'));
+  assert.ok(a[1].startsWith('```\n'));
+  assert.ok(a[1].includes('hello'));
+
+  const b = ch.chunks('```' + 'a'.repeat(2000) + '\n' + 'b'.repeat(2000), 3500);
+  assert.equal(b.length, 2);
+  assert.ok(b[0].endsWith('\n```'));
+  assert.ok(b[1].startsWith('```\n' + 'b'.repeat(10)));
+});
+
+test('chunks: a cut with no space or line end near it never splits an emoji in two', () => {
+  // Japanese has no spaces: the cut falls at the limit, here right inside the 😀.
+  const text = 'あ'.repeat(3799) + '😀' + 'い'.repeat(100);
+  const parts = ch.chunks(text, 3800);
+  assert.equal(parts.length, 2);
+  assert.ok(parts.every((p) => !/[\uD800-\uDBFF]$|^[\uDC00-\uDFFF]/.test(p)));
+  assert.equal(parts.join(''), text);
+  assert.equal(ch.clip('1. Ship it 🚀', 12), '1. Ship it ');
+  assert.equal(ch.clip('1. Ship it 🚀', 13), '1. Ship it 🚀');
 });
 
 test('a question with markdown of its own is not wrapped in bold', () => {

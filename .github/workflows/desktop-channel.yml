@@ -85,7 +85,7 @@ jobs:
           shown="$(gh release view "$TAG" -R "$R" --json name --jq .name 2>/dev/null | sed -n 's/^Taskdesk desktop //p' || true)"; [ -n "$shown" ] || shown="$v"
           files="Not a download: the files are on $TAG."
           [ "$CHANNEL" = beta ] && files="The beta downloads (Taskdesk-arm64.dmg, Taskdesk-x64.dmg, TaskdeskSetup.exe, Taskdesk-x86_64.AppImage, …) are attached here; an app installed from them starts on the beta channel."
-          notes="$(printf 'The desktop build on the %s channel: [%s, %s](https://github.com/%s/releases/tag/%s)%s. Installed apps on %s update to it (Settings › Care › Channel). %s\n\n<!-- desktop: %s -->\n' \
+          notes="$(printf 'The desktop build on the %s channel: [%s, %s](https://github.com/%s/releases/tag/%s)%s. Installed apps on %s update to it (Settings › Maintenance › Channel). %s\n\n<!-- desktop: %s -->\n' \
             "$CHANNEL" "$shown" "$TAG" "$R" "$TAG" "${SERVICE:+ (Taskdesk $SERVICE)}" "$CHANNEL" "$files" "$TAG")"
           if gh release view "$pointer" -R "$R" >/dev/null 2>&1; then
             gh release edit "$pointer" -R "$R" --title "Taskdesk desktop ($CHANNEL)" --notes "$notes" --prerelease --latest=false
@@ -182,7 +182,7 @@ jobs:
           v="${TAG#desktop-v}"
           shown="$(gh release view "$TAG" -R "$R" --json name --jq .name 2>/dev/null | sed -n 's/^Taskdesk desktop //p' || true)"; [ -n "$shown" ] || shown="$v"
           title="Taskdesk desktop (stable)"
-          dnotes="$(printf 'The Taskdesk desktop app on the stable channel: %s (%s). macOS: Taskdesk-arm64.dmg (Apple silicon) or Taskdesk-x64.dmg (Intel). Windows: TaskdeskSetup.exe. Linux: Taskdesk-x86_64.AppImage (or -aarch64), taskdesk_amd64.deb, taskdesk-x86_64.rpm (also arm64). The apps update themselves on the channel set in Settings › Care; every build: the releases desktop-v…' "$shown" "$TAG")"
+          dnotes="$(printf 'The Taskdesk desktop app on the stable channel: %s (%s). macOS: Taskdesk-arm64.dmg (Apple silicon) or Taskdesk-x64.dmg (Intel). Windows: TaskdeskSetup.exe. Linux: Taskdesk-x86_64.AppImage (or -aarch64), taskdesk_amd64.deb, taskdesk-x86_64.rpm (also arm64). The apps update themselves on the channel set in Settings › Maintenance; every build: the releases desktop-v…' "$shown" "$TAG")"
           if ! gh release view desktop -R "$R" >/dev/null 2>&1; then
             gh release create desktop -R "$R" --target "$(gh api "repos/$R/commits/$TAG" --jq .sha)" --latest=false --title "$title" --notes "$dnotes"
           else

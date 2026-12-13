@@ -154,7 +154,7 @@ test('paused: no reads or writes', async () => {
   assert.equal(info.paused, true);
 });
 
-test('end to end: the server reports through the relay, the desktop app opens each step and the join code', async () => {
+test('end to end: the server reports through the relay, the desktop app opens each step and the invite link', async () => {
   const e = env(fakeD1());
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-setup-'));
   const files = { TASKDESK_CLAIM_FILE: path.join(dir, 'claim'), TASKDESK_SETUP_STATE: path.join(dir, 'state.json'), TASKDESK_SETUP_LOG: path.join(dir, 'log'), TASKDESK_SETUP_RELAY: 'https://relay.example.com/api/taskdesk-setup/v1' };
@@ -204,4 +204,26 @@ test('end to end: the server reports through the relay, the desktop app opens ea
   await report(['delete'], files, deps);
   assert.equal(await read(), null);
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('expired setup returns 410 on PUT instead of resurrecting, and DELETE is rate-limited', async () => {
+  const db = fakeD1();
+  const e = env(db);
+  const put1 = await req(e, 'PUT', ID, { write: KEYS.write, body: { seq: 1, sealed: SEALED }, ip: '198.51.100.10' });
+  assert.equal(put1.status, 200);
+  // Age the row past TTL_MS before the cron runs.
+  await db.prepare('UPDATE setups SET created = ? WHERE id = ?').bind(Date.now() - TTL_MS - 1000, ID).run();
+  const putExpired = await req(e, 'PUT', ID, { write: KEYS.write, body: { seq: 2, sealed: SEALED }, ip: '198.51.100.10' });
+  assert.equal(putExpired.status, 410);
+  const getAfter = await req(e, 'GET', ID, { ip: '198.51.100.10' });
+  assert.equal(getAfter.status, 404);
+
+  // DELETE is rate-limited per IP.
+  const e2 = env(fakeD1());
+  let lastStatus = 200;
+  for (let i = 0; i <= LIMITS.putPerHour; i++) {
+    const r = await req(e2, 'DELETE', ID, { write: KEYS.write, ip: '198.51.100.11' });
+    lastStatus = r.status;
+  }
+  assert.equal(lastStatus, 429);
 });

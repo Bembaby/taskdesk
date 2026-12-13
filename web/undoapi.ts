@@ -52,11 +52,11 @@ export const UNDO_TABLE: Record<string, Entry> = {
     what: (a) => (a[2] ? t("Ticked a to-do") : t("Unticked a to-do")),
     inverse: (api, a) => () => api.todo(...([a[0], a[1], !a[2]] as never[])),
   },
-  // Settings › Voice: the choices record at the click (VoiceSettings.tsx); a model's use too.
+  // Settings › Dictation: the choices record at the click (VoiceSettings.tsx); a model's use too.
   speechModel: {
     what: (a) => (a[1] === "download" ? t("Downloaded a speech model") : a[1] === "delete" ? t("Deleted a speech model") : t("Stopped a model download")),
     skip: (a) => a[1] === "use",
-    why: (a) => (a[1] === "download" ? t("Delete it in Settings › Voice.") : t("Download it again in Settings › Voice.")),
+    why: (a) => (a[1] === "download" ? t("Delete it in Settings › Dictation.") : t("Download it again in Settings › Dictation.")),
     inverse: (api, a) => (a[1] === "cancel" ? () => api.speechModel(...([a[0], "download"] as never[])) : null),
   },
   speechKey: { what: () => t("Saved a speech to text key"), why: SECRET },
@@ -125,6 +125,10 @@ export const UNDO_TABLE: Record<string, Entry> = {
   // Claude accounts
   loginAccount: { what: () => t("Signed in to Claude"), why: SECRET },
   addAccount: { what: () => t("Added a Claude account"), why: SECRET },
+  claudeFromComputerStart: { what: () => t("Started a Claude key on your computer"), why: SECRET },
+  claudeFromComputerCode: { what: () => t("Sent the sign-in code"), why: SECRET },
+  claudeFromComputerCancel: { what: () => t("Cancelled the Claude key on your computer"), why: () => t("Start it again on the AI account screen.") },
+  signInOnComputer: { what: () => t("Opened a sign-in page on your computer"), why: () => t("Close the page there; nothing was signed in yet.") },
   accountRemove: { what: () => t("Removed a Claude account"), why: () => t("Add it again with ⇧A.") },
   providerAccountOrder: { what: () => t("Changed the account order"), why: () => t("Change it again in Models.") },
   providerAccountSharing: { what: () => t("Changed who may use an account"), why: () => t("Change it again on the account.") },
@@ -134,9 +138,9 @@ export const UNDO_TABLE: Record<string, Entry> = {
   // Server
   setServerUpdate: { what: () => t("Changed server updates"), why: () => t("An update cannot be taken back; change the setting again.") },
   // WhatsApp
-  whatsappLink: { what: () => t("Linked WhatsApp"), why: () => t("Unlink it in Settings › Personal assistant › WhatsApp.") },
+  whatsappLink: { what: () => t("Linked WhatsApp"), why: () => t("Unlink it in Settings › Chat apps › WhatsApp.") },
   whatsappUnlink: { what: () => t("Unlinked WhatsApp"), why: () => t("Link it again with a new QR code.") },
-  whatsappAllow: { what: () => t("Changed who may write on WhatsApp"), why: () => t("Change the list again in Settings › Personal assistant › WhatsApp.") },
+  whatsappAllow: { what: () => t("Changed who may write on WhatsApp"), why: () => t("Change the list again in Settings › Chat apps › WhatsApp.") },
   whatsappInvite: { what: () => t("Made a WhatsApp invite"), why: () => t("The code is out; it runs out after 24 h.") },
   whatsappNewChat: { what: () => t("Started a new WhatsApp chat"), why: () => t("The old chat is in the chat log.") },
   // Passwords and website logins
@@ -160,11 +164,11 @@ export const UNDO_TABLE: Record<string, Entry> = {
   passwordImport: { what: () => t("Imported passwords"), why: () => t("Delete them in Passwords.") },
   passwordCopy: { what: () => t("Copied a vault"), why: () => t("Delete the copy in Passwords.") },
   passwordStopSync: { what: () => t("Stopped a vault's sync"), why: () => t("Copy it in again to sync.") },
-  // Settings › Secrets (docs/secrets.md): a key went to the server; a level is a security setting.
+  // Settings › Keys (docs/secrets.md): a key went to the server; a level is a security setting.
   secretSet: { what: () => t("Saved a key"), why: SECRET },
   secretLevel: { what: () => t("Changed a key's level"), why: SECURITY },
-  secretDelete: { what: () => t("Deleted a key"), why: () => t("It is in its vault's archive; store it again on Settings › Secrets.") },
-  secretTitle: { what: () => t("Renamed a key"), why: () => t("Rename it again on Settings › Secrets.") },
+  secretDelete: { what: () => t("Deleted a key"), why: () => t("It is in its vault's archive; store it again on Settings › Keys.") },
+  secretTitle: { what: () => t("Renamed a key"), why: () => t("Rename it again on Settings › Keys.") },
   // Your computer and the phone
   macPairing: { what: () => t("Paired a computer"), why: SECURITY },
   macUnpair: { what: () => t("Unpaired a computer"), why: SECURITY },
@@ -174,7 +178,7 @@ export const UNDO_TABLE: Record<string, Entry> = {
   macGuard: { what: () => t("Changed the Mac guard"), why: SECURITY },
   macGuardForget: { what: () => t("Forgot the phone"), why: SECURITY },
   cuaGrant: { what: () => t("Gave Cua Driver a permission"), why: SECURITY },
-  meshJoin: { what: () => t("Made a join code"), why: SECURITY },
+  meshJoin: { what: () => t("Made an invite link"), why: SECURITY },
   meshRemove: { what: () => t("Removed a device"), why: SECURITY },
   deleteMeshShare: { what: () => t("Stopped a shared link"), why: () => t("Its link is gone; share the port again for a new link.") },
   // Published pages: public at once, so no Undo (Unpublish is the way back; a page unpublished needs Publish again).
@@ -190,7 +194,7 @@ export const UNDO_TABLE: Record<string, Entry> = {
   deleteKey: { what: () => t("Deleted a key"), why: SECRET },
   replaceSecret: { what: () => t("Replaced a key"), why: SECRET },
   loginAgain: { what: () => t("Signed in again"), why: SECRET },
-  setVaultClient: { what: (a) => (a[1] ? t("Saved the server's Google client") : t("Removed the server's Google client")), why: SECURITY },
+  loginDevice: { what: () => t("Signed in again"), why: SECRET },
   setConnectorLevel: { what: () => t("Changed a connector's level"), why: () => t("Set it again in Connectors.") },
   // The GitHub App of the sign-in: a change drops the old app's token, so going back needs a new sign-in too.
   setGithubApp: { what: () => t("Changed the GitHub App"), why: () => t("Set the other app again in Settings › Connectors › GitHub and sign in again.") },
@@ -244,8 +248,8 @@ export const UNDO_TABLE: Record<string, Entry> = {
   chromeBridgeReload: { what: () => t("Reloaded the browser connection"), why: () => t("It already reloaded.") },
   chromeBridgeCode: { what: () => t("Made a browser connection code"), why: SECURITY },
   chromeBridgeRotate: { what: () => t("Made a new browser connection key"), why: SECURITY },
-  webPushSubscribe: { what: () => t("Turned on notifications in this browser"), why: () => t("Turn them off again in Settings › Notifications.") },
-  webPushRemove: { what: () => t("Turned off notifications in this browser"), why: () => t("Turn them on again in Settings › Notifications.") },
+  webPushSubscribe: { what: () => t("Turned on notifications in this browser"), why: () => t("Turn them off again in Settings › Profile › Notifications.") },
+  webPushRemove: { what: () => t("Turned off notifications in this browser"), why: () => t("Turn them on again in Settings › Profile › Notifications.") },
   onboardingFinish: { what: () => t("Finished the welcome tour"), why: () => t("Open it again with ⌘K › Welcome tour.") },
   // Incoming webhooks (Settings › Webhooks): secret tokens and reply permissions stay explicit clicks.
   createWebhook: { what: () => t("Created a webhook"), why: SECURITY },
@@ -267,6 +271,8 @@ export const AT_CLICK = [
   "inboxSetRules", "inboxSetSplits", "inboxSetAuto", "inboxAddSource", "inboxEditSource", "inboxEditThread", "inboxGmail", "inboxSlackReact",
   // Send timing (SendTiming.tsx): the held send's Undo cancels it, a cancelled send later comes back, the undo window goes back.
   "inboxOutSend", "inboxOutCancel", "inboxOutRestore", "inboxFollowUpCancel", "inboxUndoWindow",
+  // Decision stack (Stack.tsx): a pick records its undo (stackUndo); stackUndo itself is the way back.
+  "stackPick", "stackUndo",
 ];
 /** Calls that change nothing a person would take back: they read, check, open or preview something, or keep an edit
  *  that has its own undo (the file editor's ⌘Z). */
@@ -275,21 +281,21 @@ export const NO_STEP = [
   "openClaude", "browserTicket", "macBrowserOpen", "checkLogin", "accountCheck", "addAccountStatus", "retryVoice", "cancelVoice",
   // The tour's answers: each step has its own Back in the tour.
   "onboardingStep",
-  // The profile picture (Settings › General): the row itself is the way back (Use initials, Use account picture, Upload…).
+  // The profile picture (Settings › Updates and system): the row itself is the way back (Use initials, Use account picture, Upload…).
   "setProfilePicture",
   // A dev server (web/devservers.ts): starting it again is its own undo; nothing of the person's data changes.
   "devServerStart", "devServerRestart", "devServerStop",
-  // The desktop app reports its own version (Settings › General › Versions); nothing the person changed.
+  // The desktop app reports its own version (Settings › Updates and system › Versions); nothing the person changed.
   "deviceSeen",
   // The app reports the person's time zone on start (App.tsx): no click of the person's.
   "setTimeZone",
-  // Learned dictionary words from edits to dictated text (web/dictlearn.ts): automatic background learning, removable in Settings › Voice › Dictionary.
+  // Learned dictionary words from edits to dictated text (web/dictlearn.ts): automatic background learning, removable in Settings › Dictation › Dictionary.
   "speechLearn",
   // Bring in sessions (web/ImportSessions.tsx): the new tasks are the result; archive one to take it back.
   "importSessions",
-  // Add a person (Settings › People): makes a Linux user on the server; a person is removed by an admin on the server, not by Undo.
+  // Add a person (Settings › Team): makes a Linux user on the server; a person is removed by an admin on the server, not by Undo.
   "addPerson",
-  // Settings › Secrets: showing a value and checking a key change nothing.
+  // Settings › Keys: showing a value and checking a key change nothing.
   "secretReveal", "secretCheck",
 ];
 

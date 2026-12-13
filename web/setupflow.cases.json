@@ -1,0 +1,1537 @@
+{
+  "_": "Made from web/setupflow.ts by node scripts/setup-flow-doc.mjs; do not edit by hand. The iPhone and Android tests read it.",
+  "phone": {
+    "app": true,
+    "onServer": false,
+    "canLocal": false,
+    "computer": false,
+    "mac": false,
+    "bring": false,
+    "keys": false
+  },
+  "why": {
+    "practice": "The practice teaches the keys of the desktop app; a phone has no keyboard.",
+    "where:local": "Only on this computer: agents cannot run on a phone.",
+    "bring": "Claude Code, Codex or Antigravity sessions and a computer’s setup are on a computer, not on the phone; the setup chat brings them from there.",
+    "computer": "Computer use runs on a computer (Cua Driver); the setup checklist shows a join code for the desktop app.",
+    "access": "The macOS permissions belong to the Mac app.",
+    "model:signin": "ChatGPT and Google Gemini sign in with a terminal on the server, which the phone has not: the phone says where to do it and goes on by itself once a model is connected.",
+    "model:openrouter": "OpenRouter is named alone: “or a model on this computer” would mean the phone; a local model on the server is set up in Settings › AI models.",
+    "invite:scan": "Phone only: the invite link can also be scanned as a QR code (the phone has a camera).",
+    "where:demo": "Phone only: “Try the demo” below S1, a look at the app without a server (App Store and Play review, a first look)."
+  },
+  "phases": [
+    {
+      "id": "server",
+      "label": "Server"
+    },
+    {
+      "id": "you",
+      "label": "You"
+    },
+    {
+      "id": "ai",
+      "label": "AI account"
+    },
+    {
+      "id": "extras",
+      "label": "Extras"
+    },
+    {
+      "id": "start",
+      "label": "Start"
+    }
+  ],
+  "screens": [
+    {
+      "id": "where",
+      "code": "S1",
+      "phase": "server",
+      "title": "Your agents need a computer that never sleeps",
+      "primary": "Continue",
+      "optional": false,
+      "phone": true,
+      "words": [
+        "Set up a server for me",
+        "Recommended",
+        "I already have a server",
+        "Taskdesk is not on it yet",
+        "Taskdesk is already on it"
+      ]
+    },
+    {
+      "id": "host",
+      "code": "S2",
+      "phase": "server",
+      "title": "Which hosting company should run your server?",
+      "primary": "Continue",
+      "optional": false,
+      "phone": true,
+      "words": [
+        "Another hosting company"
+      ]
+    },
+    {
+      "id": "host-key",
+      "code": "S3",
+      "phase": "server",
+      "title": "Connect your {company} account",
+      "primary": "Continue",
+      "optional": false,
+      "phone": true,
+      "words": [
+        "API key",
+        "Create the server by hand instead"
+      ]
+    },
+    {
+      "id": "host-plan",
+      "code": "S4",
+      "phase": "server",
+      "title": "Choose your server",
+      "primary": "Rent server for {price}/month",
+      "optional": false,
+      "phone": true,
+      "words": [
+        "Location",
+        "Size"
+      ]
+    },
+    {
+      "id": "host-other",
+      "code": "S6",
+      "phase": "server",
+      "title": "Which hosting company?",
+      "primary": "Continue",
+      "optional": false,
+      "phone": true,
+      "words": [
+        "Any other hosting company",
+        "Let my coding agent do it"
+      ]
+    },
+    {
+      "id": "manual",
+      "code": "S7",
+      "phase": "server",
+      "title": "Create your server at {company}",
+      "primary": "I created the server",
+      "optional": false,
+      "phone": true,
+      "words": [
+        "Copy setup text"
+      ]
+    },
+    {
+      "id": "command",
+      "code": "S8",
+      "phase": "server",
+      "title": "Run one command on your server",
+      "primary": "I ran the command",
+      "optional": false,
+      "phone": true,
+      "words": [
+        "Copy command"
+      ]
+    },
+    {
+      "id": "agent",
+      "code": "S9",
+      "phase": "server",
+      "title": "Let your coding agent set it up",
+      "primary": "I started my agent",
+      "optional": false,
+      "phone": true,
+      "words": [
+        "The prompt"
+      ]
+    },
+    {
+      "id": "progress",
+      "code": "S5",
+      "phase": "server",
+      "title": "Setting up your server",
+      "primary": "Connect to my server",
+      "optional": false,
+      "phone": true,
+      "words": [
+        "Start over"
+      ]
+    },
+    {
+      "id": "invite",
+      "code": "J1",
+      "phase": "server",
+      "title": "Connect to your server",
+      "primary": "Connect",
+      "optional": false,
+      "phone": true,
+      "words": [
+        "Invite link"
+      ]
+    },
+    {
+      "id": "practice",
+      "code": "P0",
+      "phase": "you",
+      "title": "Practice the keys",
+      "primary": "Next",
+      "optional": true,
+      "phone": false,
+      "words": []
+    },
+    {
+      "id": "hello",
+      "code": "P1",
+      "phase": "you",
+      "title": "What should your agents call you?",
+      "primary": "Continue",
+      "optional": false,
+      "phone": true,
+      "words": [
+        "First name",
+        "What will you use Taskdesk for? Pick one or both.",
+        "Everyday work",
+        "Also for code"
+      ]
+    },
+    {
+      "id": "model",
+      "code": "P2",
+      "phase": "ai",
+      "title": "Connect your AI account",
+      "primary": "Sign in with Claude",
+      "optional": true,
+      "phone": true,
+      "words": [
+        "Claude",
+        "ChatGPT",
+        "Google Gemini",
+        "Sign in with ChatGPT",
+        "Sign in with Google"
+      ]
+    },
+    {
+      "id": "github",
+      "code": "P3",
+      "phase": "extras",
+      "title": "Connect GitHub",
+      "primary": "Continue",
+      "optional": true,
+      "phone": true,
+      "words": [
+        "Skip for now"
+      ]
+    },
+    {
+      "id": "bring",
+      "code": "P4",
+      "phase": "extras",
+      "title": "Bring your work from this computer",
+      "primary": "Bring it over",
+      "optional": true,
+      "phone": false,
+      "words": []
+    },
+    {
+      "id": "computer",
+      "code": "P5",
+      "phase": "extras",
+      "title": "Let agents use apps on this computer?",
+      "primary": "Continue",
+      "optional": false,
+      "phone": false,
+      "words": []
+    },
+    {
+      "id": "access",
+      "code": "P6",
+      "phase": "extras",
+      "title": "Allow two macOS permissions",
+      "primary": "Continue",
+      "optional": true,
+      "phone": false,
+      "words": []
+    },
+    {
+      "id": "intro",
+      "code": "P7",
+      "phase": "start",
+      "title": "Now let’s make Taskdesk yours",
+      "primary": "Start setup with my agent",
+      "optional": false,
+      "phone": true,
+      "words": [
+        "Look around first"
+      ]
+    }
+  ],
+  "common": [
+    "Back",
+    "Continue"
+  ],
+  "paths": [
+    {
+      "ctx": {
+        "app": true,
+        "onServer": false,
+        "canLocal": false,
+        "computer": false,
+        "mac": false,
+        "bring": false,
+        "keys": false
+      },
+      "start": "where",
+      "phases": "server:now you:todo ai:todo start:todo",
+      "steps": [
+        {
+          "answers": {
+            "where": "rent"
+          },
+          "at": "host",
+          "back": "where",
+          "phases": "server:now you:todo ai:todo start:todo"
+        },
+        {
+          "answers": {
+            "host": "hetzner"
+          },
+          "at": "host-key",
+          "back": "host",
+          "phases": "server:now you:todo ai:todo start:todo",
+          "company": "hetzner"
+        },
+        {
+          "answers": {
+            "byHand": false
+          },
+          "at": "host-plan",
+          "back": "host-key",
+          "phases": "server:now you:todo ai:todo start:todo",
+          "company": "hetzner"
+        },
+        {
+          "answers": {},
+          "at": "progress",
+          "back": null,
+          "phases": "server:now you:todo ai:todo start:todo"
+        },
+        {
+          "answers": {},
+          "at": "hello",
+          "back": null,
+          "phases": "server:done you:now ai:todo start:todo",
+          "connect": true
+        },
+        {
+          "answers": {
+            "dev": false
+          },
+          "at": "model",
+          "back": "hello",
+          "phases": "server:done you:done ai:now start:todo"
+        },
+        {
+          "answers": {},
+          "at": "intro",
+          "back": "model",
+          "phases": "server:done you:done ai:done start:now"
+        },
+        {
+          "answers": {},
+          "at": "chat",
+          "back": "intro",
+          "phases": "server:done you:done ai:done start:done"
+        }
+      ]
+    },
+    {
+      "ctx": {
+        "app": true,
+        "onServer": false,
+        "canLocal": false,
+        "computer": false,
+        "mac": false,
+        "bring": false,
+        "keys": false
+      },
+      "start": "where",
+      "phases": "server:now you:todo ai:todo start:todo",
+      "steps": [
+        {
+          "answers": {
+            "where": "rent"
+          },
+          "at": "host",
+          "back": "where",
+          "phases": "server:now you:todo ai:todo start:todo"
+        },
+        {
+          "answers": {
+            "host": "hetzner"
+          },
+          "at": "host-key",
+          "back": "host",
+          "phases": "server:now you:todo ai:todo start:todo",
+          "company": "hetzner"
+        },
+        {
+          "answers": {
+            "byHand": false
+          },
+          "at": "host-plan",
+          "back": "host-key",
+          "phases": "server:now you:todo ai:todo start:todo",
+          "company": "hetzner"
+        },
+        {
+          "answers": {},
+          "at": "progress",
+          "back": null,
+          "phases": "server:now you:todo ai:todo start:todo"
+        },
+        {
+          "answers": {},
+          "at": "hello",
+          "back": null,
+          "phases": "server:done you:now ai:todo start:todo",
+          "connect": true
+        },
+        {
+          "answers": {
+            "dev": true
+          },
+          "at": "model",
+          "back": "hello",
+          "phases": "server:done you:done ai:now extras:todo start:todo"
+        },
+        {
+          "answers": {},
+          "at": "github",
+          "back": "model",
+          "phases": "server:done you:done ai:done extras:now start:todo"
+        },
+        {
+          "answers": {},
+          "at": "intro",
+          "back": "github",
+          "phases": "server:done you:done ai:done extras:done start:now"
+        },
+        {
+          "answers": {},
+          "at": "chat",
+          "back": "intro",
+          "phases": "server:done you:done ai:done extras:done start:done"
+        }
+      ]
+    },
+    {
+      "ctx": {
+        "app": true,
+        "onServer": false,
+        "canLocal": false,
+        "computer": false,
+        "mac": false,
+        "bring": false,
+        "keys": false
+      },
+      "start": "where",
+      "phases": "server:now you:todo ai:todo start:todo",
+      "steps": [
+        {
+          "answers": {
+            "where": "rent"
+          },
+          "at": "host",
+          "back": "where",
+          "phases": "server:now you:todo ai:todo start:todo"
+        },
+        {
+          "answers": {
+            "host": "hetzner"
+          },
+          "at": "host-key",
+          "back": "host",
+          "phases": "server:now you:todo ai:todo start:todo",
+          "company": "hetzner"
+        },
+        {
+          "answers": {
+            "byHand": true
+          },
+          "at": "manual",
+          "back": "host-key",
+          "phases": "server:now you:todo ai:todo start:todo",
+          "company": "hetzner"
+        },
+        {
+          "answers": {
+            "useKey": false
+          },
+          "at": "progress",
+          "back": "manual",
+          "phases": "server:now you:todo ai:todo start:todo"
+        },
+        {
+          "answers": {},
+          "at": "hello",
+          "back": null,
+          "phases": "server:done you:now ai:todo start:todo",
+          "connect": true
+        },
+        {
+          "answers": {
+            "dev": false
+          },
+          "at": "model",
+          "back": "hello",
+          "phases": "server:done you:done ai:now start:todo"
+        },
+        {
+          "answers": {},
+          "at": "intro",
+          "back": "model",
+          "phases": "server:done you:done ai:done start:now"
+        },
+        {
+          "answers": {},
+          "at": "chat",
+          "back": "intro",
+          "phases": "server:done you:done ai:done start:done"
+        }
+      ]
+    },
+    {
+      "ctx": {
+        "app": true,
+        "onServer": false,
+        "canLocal": false,
+        "computer": false,
+        "mac": false,
+        "bring": false,
+        "keys": false
+      },
+      "start": "where",
+      "phases": "server:now you:todo ai:todo start:todo",
+      "steps": [
+        {
+          "answers": {
+            "where": "rent"
+          },
+          "at": "host",
+          "back": "where",
+          "phases": "server:now you:todo ai:todo start:todo"
+        },
+        {
+          "answers": {
+            "host": "hetzner"
+          },
+          "at": "host-key",
+          "back": "host",
+          "phases": "server:now you:todo ai:todo start:todo",
+          "company": "hetzner"
+        },
+        {
+          "answers": {
+            "byHand": true
+          },
+          "at": "manual",
+          "back": "host-key",
+          "phases": "server:now you:todo ai:todo start:todo",
+          "company": "hetzner"
+        },
+        {
+          "answers": {
+            "useKey": false
+          },
+          "at": "progress",
+          "back": "manual",
+          "phases": "server:now you:todo ai:todo start:todo"
+        },
+        {
+          "answers": {},
+          "at": "hello",
+          "back": null,
+          "phases": "server:done you:now ai:todo start:todo",
+          "connect": true
+        },
+        {
+          "answers": {
+            "dev": true
+          },
+          "at": "model",
+          "back": "hello",
+          "phases": "server:done you:done ai:now extras:todo start:todo"
+        },
+        {
+          "answers": {},
+          "at": "github",
+          "back": "model",
+          "phases": "server:done you:done ai:done extras:now start:todo"
+        },
+        {
+          "answers": {},
+          "at": "intro",
+          "back": "github",
+          "phases": "server:done you:done ai:done extras:done start:now"
+        },
+        {
+          "answers": {},
+          "at": "chat",
+          "back": "intro",
+          "phases": "server:done you:done ai:done extras:done start:done"
+        }
+      ]
+    },
+    {
+      "ctx": {
+        "app": true,
+        "onServer": false,
+        "canLocal": false,
+        "computer": false,
+        "mac": false,
+        "bring": false,
+        "keys": false
+      },
+      "start": "where",
+      "phases": "server:now you:todo ai:todo start:todo",
+      "steps": [
+        {
+          "answers": {
+            "where": "rent"
+          },
+          "at": "host",
+          "back": "where",
+          "phases": "server:now you:todo ai:todo start:todo"
+        },
+        {
+          "answers": {
+            "host": "other"
+          },
+          "at": "host-other",
+          "back": "host",
+          "phases": "server:now you:todo ai:todo start:todo"
+        },
+        {
+          "answers": {
+            "other": "lightsail"
+          },
+          "at": "manual",
+          "back": "host-other",
+          "phases": "server:now you:todo ai:todo start:todo",
+          "company": "lightsail"
+        },
+        {
+          "answers": {
+            "useKey": false
+          },
+          "at": "progress",
+          "back": "manual",
+          "phases": "server:now you:todo ai:todo start:todo"
+        },
+        {
+          "answers": {},
+          "at": "hello",
+          "back": null,
+          "phases": "server:done you:now ai:todo start:todo",
+          "connect": true
+        },
+        {
+          "answers": {
+            "dev": false
+          },
+          "at": "model",
+          "back": "hello",
+          "phases": "server:done you:done ai:now start:todo"
+        },
+        {
+          "answers": {},
+          "at": "intro",
+          "back": "model",
+          "phases": "server:done you:done ai:done start:now"
+        },
+        {
+          "answers": {},
+          "at": "chat",
+          "back": "intro",
+          "phases": "server:done you:done ai:done start:done"
+        }
+      ]
+    },
+    {
+      "ctx": {
+        "app": true,
+        "onServer": false,
+        "canLocal": false,
+        "computer": false,
+        "mac": false,
+        "bring": false,
+        "keys": false
+      },
+      "start": "where",
+      "phases": "server:now you:todo ai:todo start:todo",
+      "steps": [
+        {
+          "answers": {
+            "where": "rent"
+          },
+          "at": "host",
+          "back": "where",
+          "phases": "server:now you:todo ai:todo start:todo"
+        },
+        {
+          "answers": {
+            "host": "other"
+          },
+          "at": "host-other",
+          "back": "host",
+          "phases": "server:now you:todo ai:todo start:todo"
+        },
+        {
+          "answers": {
+            "other": "lightsail"
+          },
+          "at": "manual",
+          "back": "host-other",
+          "phases": "server:now you:todo ai:todo start:todo",
+          "company": "lightsail"
+        },
+        {
+          "answers": {
+            "useKey": false
+          },
+          "at": "progress",
+          "back": "manual",
+          "phases": "server:now you:todo ai:todo start:todo"
+        },
+        {
+          "answers": {},
+          "at": "hello",
+          "back": null,
+          "phases": "server:done you:now ai:todo start:todo",
+          "connect": true
+        },
+        {
+          "answers": {
+            "dev": true
+          },
+          "at": "model",
+          "back": "hello",
+          "phases": "server:done you:done ai:now extras:todo start:todo"
+        },
+        {
+          "answers": {},
+          "at": "github",
+          "back": "model",
+          "phases": "server:done you:done ai:done extras:now start:todo"
+        },
+        {
+          "answers": {},
+          "at": "intro",
+          "back": "github",
+          "phases": "server:done you:done ai:done extras:done start:now"
+        },
+        {
+          "answers": {},
+          "at": "chat",
+          "back": "intro",
+          "phases": "server:done you:done ai:done extras:done start:done"
+        }
+      ]
+    },
+    {
+      "ctx": {
+        "app": true,
+        "onServer": false,
+        "canLocal": false,
+        "computer": false,
+        "mac": false,
+        "bring": false,
+        "keys": false
+      },
+      "start": "where",
+      "phases": "server:now you:todo ai:todo start:todo",
+      "steps": [
+        {
+          "answers": {
+            "where": "rent"
+          },
+          "at": "host",
+          "back": "where",
+          "phases": "server:now you:todo ai:todo start:todo"
+        },
+        {
+          "answers": {
+            "host": "other"
+          },
+          "at": "host-other",
+          "back": "host",
+          "phases": "server:now you:todo ai:todo start:todo"
+        },
+        {
+          "answers": {
+            "other": "hostinger"
+          },
+          "at": "manual",
+          "back": "host-other",
+          "phases": "server:now you:todo ai:todo start:todo",
+          "company": "hostinger"
+        },
+        {
+          "answers": {
+            "useKey": false
+          },
+          "at": "progress",
+          "back": "manual",
+          "phases": "server:now you:todo ai:todo start:todo"
+        },
+        {
+          "answers": {},
+          "at": "hello",
+          "back": null,
+          "phases": "server:done you:now ai:todo start:todo",
+          "connect": true
+        },
+        {
+          "answers": {
+            "dev": false
+          },
+          "at": "model",
+          "back": "hello",
+          "phases": "server:done you:done ai:now start:todo"
+        },
+        {
+          "answers": {},
+          "at": "intro",
+          "back": "model",
+          "phases": "server:done you:done ai:done start:now"
+        },
+        {
+          "answers": {},
+          "at": "chat",
+          "back": "intro",
+          "phases": "server:done you:done ai:done start:done"
+        }
+      ]
+    },
+    {
+      "ctx": {
+        "app": true,
+        "onServer": false,
+        "canLocal": false,
+        "computer": false,
+        "mac": false,
+        "bring": false,
+        "keys": false
+      },
+      "start": "where",
+      "phases": "server:now you:todo ai:todo start:todo",
+      "steps": [
+        {
+          "answers": {
+            "where": "rent"
+          },
+          "at": "host",
+          "back": "where",
+          "phases": "server:now you:todo ai:todo start:todo"
+        },
+        {
+          "answers": {
+            "host": "other"
+          },
+          "at": "host-other",
+          "back": "host",
+          "phases": "server:now you:todo ai:todo start:todo"
+        },
+        {
+          "answers": {
+            "other": "hostinger"
+          },
+          "at": "manual",
+          "back": "host-other",
+          "phases": "server:now you:todo ai:todo start:todo",
+          "company": "hostinger"
+        },
+        {
+          "answers": {
+            "useKey": false
+          },
+          "at": "progress",
+          "back": "manual",
+          "phases": "server:now you:todo ai:todo start:todo"
+        },
+        {
+          "answers": {},
+          "at": "hello",
+          "back": null,
+          "phases": "server:done you:now ai:todo start:todo",
+          "connect": true
+        },
+        {
+          "answers": {
+            "dev": true
+          },
+          "at": "model",
+          "back": "hello",
+          "phases": "server:done you:done ai:now extras:todo start:todo"
+        },
+        {
+          "answers": {},
+          "at": "github",
+          "back": "model",
+          "phases": "server:done you:done ai:done extras:now start:todo"
+        },
+        {
+          "answers": {},
+          "at": "intro",
+          "back": "github",
+          "phases": "server:done you:done ai:done extras:done start:now"
+        },
+        {
+          "answers": {},
+          "at": "chat",
+          "back": "intro",
+          "phases": "server:done you:done ai:done extras:done start:done"
+        }
+      ]
+    },
+    {
+      "ctx": {
+        "app": true,
+        "onServer": false,
+        "canLocal": false,
+        "computer": false,
+        "mac": false,
+        "bring": false,
+        "keys": false
+      },
+      "start": "where",
+      "phases": "server:now you:todo ai:todo start:todo",
+      "steps": [
+        {
+          "answers": {
+            "where": "rent"
+          },
+          "at": "host",
+          "back": "where",
+          "phases": "server:now you:todo ai:todo start:todo"
+        },
+        {
+          "answers": {
+            "host": "other"
+          },
+          "at": "host-other",
+          "back": "host",
+          "phases": "server:now you:todo ai:todo start:todo"
+        },
+        {
+          "answers": {
+            "other": "hostinger"
+          },
+          "at": "manual",
+          "back": "host-other",
+          "phases": "server:now you:todo ai:todo start:todo",
+          "company": "hostinger"
+        },
+        {
+          "answers": {
+            "useKey": true
+          },
+          "at": "host-key",
+          "back": "manual",
+          "phases": "server:now you:todo ai:todo start:todo",
+          "company": "hostinger"
+        },
+        {
+          "answers": {
+            "byHand": false
+          },
+          "at": "host-plan",
+          "back": "host-key",
+          "phases": "server:now you:todo ai:todo start:todo",
+          "company": "hostinger"
+        },
+        {
+          "answers": {},
+          "at": "progress",
+          "back": null,
+          "phases": "server:now you:todo ai:todo start:todo"
+        },
+        {
+          "answers": {},
+          "at": "hello",
+          "back": null,
+          "phases": "server:done you:now ai:todo start:todo",
+          "connect": true
+        },
+        {
+          "answers": {
+            "dev": false
+          },
+          "at": "model",
+          "back": "hello",
+          "phases": "server:done you:done ai:now start:todo"
+        },
+        {
+          "answers": {},
+          "at": "intro",
+          "back": "model",
+          "phases": "server:done you:done ai:done start:now"
+        },
+        {
+          "answers": {},
+          "at": "chat",
+          "back": "intro",
+          "phases": "server:done you:done ai:done start:done"
+        }
+      ]
+    },
+    {
+      "ctx": {
+        "app": true,
+        "onServer": false,
+        "canLocal": false,
+        "computer": false,
+        "mac": false,
+        "bring": false,
+        "keys": false
+      },
+      "start": "where",
+      "phases": "server:now you:todo ai:todo start:todo",
+      "steps": [
+        {
+          "answers": {
+            "where": "rent"
+          },
+          "at": "host",
+          "back": "where",
+          "phases": "server:now you:todo ai:todo start:todo"
+        },
+        {
+          "answers": {
+            "host": "other"
+          },
+          "at": "host-other",
+          "back": "host",
+          "phases": "server:now you:todo ai:todo start:todo"
+        },
+        {
+          "answers": {
+            "other": "hostinger"
+          },
+          "at": "manual",
+          "back": "host-other",
+          "phases": "server:now you:todo ai:todo start:todo",
+          "company": "hostinger"
+        },
+        {
+          "answers": {
+            "useKey": true
+          },
+          "at": "host-key",
+          "back": "manual",
+          "phases": "server:now you:todo ai:todo start:todo",
+          "company": "hostinger"
+        },
+        {
+          "answers": {
+            "byHand": false
+          },
+          "at": "host-plan",
+          "back": "host-key",
+          "phases": "server:now you:todo ai:todo start:todo",
+          "company": "hostinger"
+        },
+        {
+          "answers": {},
+          "at": "progress",
+          "back": null,
+          "phases": "server:now you:todo ai:todo start:todo"
+        },
+        {
+          "answers": {},
+          "at": "hello",
+          "back": null,
+          "phases": "server:done you:now ai:todo start:todo",
+          "connect": true
+        },
+        {
+          "answers": {
+            "dev": true
+          },
+          "at": "model",
+          "back": "hello",
+          "phases": "server:done you:done ai:now extras:todo start:todo"
+        },
+        {
+          "answers": {},
+          "at": "github",
+          "back": "model",
+          "phases": "server:done you:done ai:done extras:now start:todo"
+        },
+        {
+          "answers": {},
+          "at": "intro",
+          "back": "github",
+          "phases": "server:done you:done ai:done extras:done start:now"
+        },
+        {
+          "answers": {},
+          "at": "chat",
+          "back": "intro",
+          "phases": "server:done you:done ai:done extras:done start:done"
+        }
+      ]
+    },
+    {
+      "ctx": {
+        "app": true,
+        "onServer": false,
+        "canLocal": false,
+        "computer": false,
+        "mac": false,
+        "bring": false,
+        "keys": false
+      },
+      "start": "where",
+      "phases": "server:now you:todo ai:todo start:todo",
+      "steps": [
+        {
+          "answers": {
+            "where": "rent"
+          },
+          "at": "host",
+          "back": "where",
+          "phases": "server:now you:todo ai:todo start:todo"
+        },
+        {
+          "answers": {
+            "host": "other"
+          },
+          "at": "host-other",
+          "back": "host",
+          "phases": "server:now you:todo ai:todo start:todo"
+        },
+        {
+          "answers": {
+            "other": "agent"
+          },
+          "at": "agent",
+          "back": "host-other",
+          "phases": "server:now you:todo ai:todo start:todo"
+        },
+        {
+          "answers": {},
+          "at": "progress",
+          "back": "agent",
+          "phases": "server:now you:todo ai:todo start:todo"
+        },
+        {
+          "answers": {},
+          "at": "hello",
+          "back": null,
+          "phases": "server:done you:now ai:todo start:todo",
+          "connect": true
+        },
+        {
+          "answers": {
+            "dev": false
+          },
+          "at": "model",
+          "back": "hello",
+          "phases": "server:done you:done ai:now start:todo"
+        },
+        {
+          "answers": {},
+          "at": "intro",
+          "back": "model",
+          "phases": "server:done you:done ai:done start:now"
+        },
+        {
+          "answers": {},
+          "at": "chat",
+          "back": "intro",
+          "phases": "server:done you:done ai:done start:done"
+        }
+      ]
+    },
+    {
+      "ctx": {
+        "app": true,
+        "onServer": false,
+        "canLocal": false,
+        "computer": false,
+        "mac": false,
+        "bring": false,
+        "keys": false
+      },
+      "start": "where",
+      "phases": "server:now you:todo ai:todo start:todo",
+      "steps": [
+        {
+          "answers": {
+            "where": "rent"
+          },
+          "at": "host",
+          "back": "where",
+          "phases": "server:now you:todo ai:todo start:todo"
+        },
+        {
+          "answers": {
+            "host": "other"
+          },
+          "at": "host-other",
+          "back": "host",
+          "phases": "server:now you:todo ai:todo start:todo"
+        },
+        {
+          "answers": {
+            "other": "agent"
+          },
+          "at": "agent",
+          "back": "host-other",
+          "phases": "server:now you:todo ai:todo start:todo"
+        },
+        {
+          "answers": {},
+          "at": "progress",
+          "back": "agent",
+          "phases": "server:now you:todo ai:todo start:todo"
+        },
+        {
+          "answers": {},
+          "at": "hello",
+          "back": null,
+          "phases": "server:done you:now ai:todo start:todo",
+          "connect": true
+        },
+        {
+          "answers": {
+            "dev": true
+          },
+          "at": "model",
+          "back": "hello",
+          "phases": "server:done you:done ai:now extras:todo start:todo"
+        },
+        {
+          "answers": {},
+          "at": "github",
+          "back": "model",
+          "phases": "server:done you:done ai:done extras:now start:todo"
+        },
+        {
+          "answers": {},
+          "at": "intro",
+          "back": "github",
+          "phases": "server:done you:done ai:done extras:done start:now"
+        },
+        {
+          "answers": {},
+          "at": "chat",
+          "back": "intro",
+          "phases": "server:done you:done ai:done extras:done start:done"
+        }
+      ]
+    },
+    {
+      "ctx": {
+        "app": true,
+        "onServer": false,
+        "canLocal": false,
+        "computer": false,
+        "mac": false,
+        "bring": false,
+        "keys": false
+      },
+      "start": "where",
+      "phases": "server:now you:todo ai:todo start:todo",
+      "steps": [
+        {
+          "answers": {
+            "where": "own"
+          },
+          "at": "command",
+          "back": "where",
+          "phases": "server:now you:todo ai:todo start:todo"
+        },
+        {
+          "answers": {},
+          "at": "progress",
+          "back": "command",
+          "phases": "server:now you:todo ai:todo start:todo"
+        },
+        {
+          "answers": {},
+          "at": "hello",
+          "back": null,
+          "phases": "server:done you:now ai:todo start:todo",
+          "connect": true
+        },
+        {
+          "answers": {
+            "dev": false
+          },
+          "at": "model",
+          "back": "hello",
+          "phases": "server:done you:done ai:now start:todo"
+        },
+        {
+          "answers": {},
+          "at": "intro",
+          "back": "model",
+          "phases": "server:done you:done ai:done start:now"
+        },
+        {
+          "answers": {},
+          "at": "chat",
+          "back": "intro",
+          "phases": "server:done you:done ai:done start:done"
+        }
+      ]
+    },
+    {
+      "ctx": {
+        "app": true,
+        "onServer": false,
+        "canLocal": false,
+        "computer": false,
+        "mac": false,
+        "bring": false,
+        "keys": false
+      },
+      "start": "where",
+      "phases": "server:now you:todo ai:todo start:todo",
+      "steps": [
+        {
+          "answers": {
+            "where": "own"
+          },
+          "at": "command",
+          "back": "where",
+          "phases": "server:now you:todo ai:todo start:todo"
+        },
+        {
+          "answers": {},
+          "at": "progress",
+          "back": "command",
+          "phases": "server:now you:todo ai:todo start:todo"
+        },
+        {
+          "answers": {},
+          "at": "hello",
+          "back": null,
+          "phases": "server:done you:now ai:todo start:todo",
+          "connect": true
+        },
+        {
+          "answers": {
+            "dev": true
+          },
+          "at": "model",
+          "back": "hello",
+          "phases": "server:done you:done ai:now extras:todo start:todo"
+        },
+        {
+          "answers": {},
+          "at": "github",
+          "back": "model",
+          "phases": "server:done you:done ai:done extras:now start:todo"
+        },
+        {
+          "answers": {},
+          "at": "intro",
+          "back": "github",
+          "phases": "server:done you:done ai:done extras:done start:now"
+        },
+        {
+          "answers": {},
+          "at": "chat",
+          "back": "intro",
+          "phases": "server:done you:done ai:done extras:done start:done"
+        }
+      ]
+    },
+    {
+      "ctx": {
+        "app": true,
+        "onServer": false,
+        "canLocal": false,
+        "computer": false,
+        "mac": false,
+        "bring": false,
+        "keys": false
+      },
+      "start": "where",
+      "phases": "server:now you:todo ai:todo start:todo",
+      "steps": [
+        {
+          "answers": {
+            "where": "invite"
+          },
+          "at": "invite",
+          "back": "where",
+          "phases": "server:now you:todo ai:todo start:todo"
+        },
+        {
+          "answers": {},
+          "at": "hello",
+          "back": null,
+          "phases": "server:done you:now ai:todo start:todo",
+          "connect": true
+        },
+        {
+          "answers": {
+            "dev": false
+          },
+          "at": "model",
+          "back": "hello",
+          "phases": "server:done you:done ai:now start:todo"
+        },
+        {
+          "answers": {},
+          "at": "intro",
+          "back": "model",
+          "phases": "server:done you:done ai:done start:now"
+        },
+        {
+          "answers": {},
+          "at": "chat",
+          "back": "intro",
+          "phases": "server:done you:done ai:done start:done"
+        }
+      ]
+    },
+    {
+      "ctx": {
+        "app": true,
+        "onServer": false,
+        "canLocal": false,
+        "computer": false,
+        "mac": false,
+        "bring": false,
+        "keys": false
+      },
+      "start": "where",
+      "phases": "server:now you:todo ai:todo start:todo",
+      "steps": [
+        {
+          "answers": {
+            "where": "invite"
+          },
+          "at": "invite",
+          "back": "where",
+          "phases": "server:now you:todo ai:todo start:todo"
+        },
+        {
+          "answers": {},
+          "at": "hello",
+          "back": null,
+          "phases": "server:done you:now ai:todo start:todo",
+          "connect": true
+        },
+        {
+          "answers": {
+            "dev": true
+          },
+          "at": "model",
+          "back": "hello",
+          "phases": "server:done you:done ai:now extras:todo start:todo"
+        },
+        {
+          "answers": {},
+          "at": "github",
+          "back": "model",
+          "phases": "server:done you:done ai:done extras:now start:todo"
+        },
+        {
+          "answers": {},
+          "at": "intro",
+          "back": "github",
+          "phases": "server:done you:done ai:done extras:done start:now"
+        },
+        {
+          "answers": {},
+          "at": "chat",
+          "back": "intro",
+          "phases": "server:done you:done ai:done extras:done start:done"
+        }
+      ]
+    },
+    {
+      "ctx": {
+        "app": true,
+        "onServer": true,
+        "canLocal": false,
+        "computer": false,
+        "mac": false,
+        "bring": false,
+        "keys": false
+      },
+      "start": "hello",
+      "phases": "server:done you:now ai:todo start:todo",
+      "steps": [
+        {
+          "answers": {
+            "dev": false
+          },
+          "at": "model",
+          "back": "hello",
+          "phases": "server:done you:done ai:now start:todo"
+        },
+        {
+          "answers": {},
+          "at": "intro",
+          "back": "model",
+          "phases": "server:done you:done ai:done start:now"
+        },
+        {
+          "answers": {},
+          "at": "chat",
+          "back": "intro",
+          "phases": "server:done you:done ai:done start:done"
+        }
+      ]
+    },
+    {
+      "ctx": {
+        "app": true,
+        "onServer": true,
+        "canLocal": false,
+        "computer": false,
+        "mac": false,
+        "bring": false,
+        "keys": false
+      },
+      "start": "hello",
+      "phases": "server:done you:now ai:todo start:todo",
+      "steps": [
+        {
+          "answers": {
+            "dev": true
+          },
+          "at": "model",
+          "back": "hello",
+          "phases": "server:done you:done ai:now extras:todo start:todo"
+        },
+        {
+          "answers": {},
+          "at": "github",
+          "back": "model",
+          "phases": "server:done you:done ai:done extras:now start:todo"
+        },
+        {
+          "answers": {},
+          "at": "intro",
+          "back": "github",
+          "phases": "server:done you:done ai:done extras:done start:now"
+        },
+        {
+          "answers": {},
+          "at": "chat",
+          "back": "intro",
+          "phases": "server:done you:done ai:done extras:done start:done"
+        }
+      ]
+    }
+  ]
+}

@@ -31,6 +31,9 @@ export type SetupItem = {
   manual: { open?: string; label: string; steps: string[]; terminal?: 'github' };
   /** For the setup agent: what it does, what the person still does, how it checks, and optional slow work that can run in the background while asking simpler questions (#1234). */
   agent: { how: string; you: string; check: string; background?: string };
+  /** Only a computer can do it (TAS-291): the phone apps show this reason with the desktop app's join code instead of
+   *  doing it there. Everything without it works from the phone as from the computer. */
+  phone?: string;
   /** Other words on a server (`itemsFor('server')`): the base item is for a local install (the desktop app's own service). */
   server?: Partial<Pick<SetupItem, 'title' | 'about' | 'recommended' | 'manual' | 'agent'>>;
 };
@@ -47,7 +50,7 @@ export const SETUP_ITEMS: SetupItem[] = [
     id: 'model',
     title: 'Model account',
     about: 'The account the agents think with: Claude, Google Antigravity, OpenAI Codex, OpenRouter or a local model.',
-    manual: { open: 'accounts', label: 'Open accounts', steps: ['Settings › Accounts (⇧A)', 'Add: Claude, Google Antigravity, OpenAI Codex, OpenRouter, Ollama or LM Studio.'] },
+    manual: { open: 'accounts', label: 'Open accounts', steps: ['Settings › AI models (⇧A)', 'Add: Claude, Google Antigravity, OpenAI Codex, OpenRouter, Ollama or LM Studio.'] },
     agent: {
       how: 'Check `GET /api/setup` (login) and `GET /api/providers`. With no account: a Claude login needs the person (`claude setup-token` in the embedded terminal, or the Accounts page); another provider\'s key goes into the key store only (`taskdesk secret set <NAME>`, hidden input), then add the provider with its defaults (`POST /api/providers` with only `kind`); a custom endpoint or another address needs an admin on a shared server.',
       you: 'Sign in to the provider (Claude, ChatGPT, Google), or type an API key into a hidden prompt',
@@ -71,7 +74,7 @@ export const SETUP_ITEMS: SetupItem[] = [
     agent: {
       how: [
         'Offer it on one `ask_user` card, "Harden the server (Recommended)" first, then Later and No. In two short lines: a firewall that lets in only what Taskdesk needs (on the Taskdesk network: its relay 443/tcp, 3478/udp, 41642/udp; on Tailscale: nothing but Tailscale), every other way in only over the private network, automatic security updates, fail2ban while SSH stays public, and a check of the open ports afterwards. It never locks anyone out: it closes public SSH only when SSH over the private network works, and puts it back by itself if the check after that fails.',
-        '`GET /api/server-security` first: `network` says which network the server uses. On Tailscale or the Taskdesk network: closing public SSH (SSH only over the private network) is only for the person to click: `POST /api/server-security {action: "apply", closeSsh: true}` from you only puts the card of Taskdesk for it up (202), so do not make a card of your own for it; the run checks first that SSH over the private network works and else leaves public SSH open (keys only, fail2ban) and says why, and public SSH opens again by itself after 10 minutes unless the person logs in over it or confirms (`{action: "confirm"}`, again a card). On the Taskdesk network, suggest closing public SSH once a computer has joined and the person has tested the SSH command in Settings › Places › Taskdesk network.',
+        '`GET /api/server-security` first: `network` says which network the server uses. On Tailscale or the Taskdesk network: closing public SSH (SSH only over the private network) is only for the person to click: `POST /api/server-security {action: "apply", closeSsh: true}` from you only puts the card of Taskdesk for it up (202), so do not make a card of your own for it; the run checks first that SSH over the private network works and else leaves public SSH open (keys only, fail2ban) and says why, and public SSH opens again by itself after 10 minutes unless the person logs in over it or confirms (`{action: "confirm"}`, again a card). On the Taskdesk network, suggest closing public SSH once a computer has joined and the person has tested the SSH command in Settings › Environments › Taskdesk network.',
         'Do it: `POST /api/server-security {action: "apply"}` (an admin\'s session; it runs as root through the server\'s own job, no sudo needed). Mark `security` running (`POST /api/setup-items/security` `{"action": "start", "note": "Hardening server in the background"}`). Tell the person in one plain line that hardening has started in the background (a few minutes) and move on to the simpler items instead of waiting. Check `GET /api/server-security` between items and before Step 3 until `state` is done or failed without writing internal notes or tool names to the chat. When done, report in a few short lines: what it set up, how SSH is reached now, and each port in `ports` with `exposure: open` (what listens there). Failed: say why from `message` in one line and offer to try again or Later. Undo on request: `{action: "undo"}`.',
       ].join('\n     '),
       you: 'Choose; nothing else',
@@ -91,7 +94,7 @@ export const SETUP_ITEMS: SetupItem[] = [
       steps: ['Sign in to GitHub opens a terminal here and github.com/login/device in your browser. Type the code the terminal shows on that page and authorize "Taskdesk Agents". That is all bug reports need (Report a bug, ⇧Q).', 'Agents should code for you too? Pick the repositories they may work in (all, or only some) on the page the terminal links. Only those: change them any time at github.com/settings/installations.'],
     },
     agent: {
-      how: 'Check `gh auth status`. When it is not signed in, put the sign-in on a command card for the person: `taskdesk github login` (Taskdesk\'s GitHub App: the terminal shows a one-time code, the person types it at github.com/login/device; that alone is enough for bug reports). Then ask whether agents should code for them too; only then the person picks the repositories (the link the terminal shows, github.com/apps/taskdesk-agents/installations/new, or the own app\'s when the person set one in Settings › Connectors › GitHub; `taskdesk github app` shows it). A repository agents cannot reach later: the person adds it at github.com/settings/installations (the app › Configure). Never ask for a token in the chat.',
+      how: 'Check `gh auth status`. The sign-in hands its token to the GitHub CLI: on the person\'s own computer without `gh` (command not found), install it first with `POST /api/install` `{"only": ["gh"]}` (a pinned, checksum-checked release, no admin rights; `GET /api/install` until it is there). When it is not signed in, put the sign-in on a command card for the person: `taskdesk github login` (Taskdesk\'s GitHub App: the terminal shows a one-time code, the person types it at github.com/login/device; that alone is enough for bug reports). Then ask whether agents should code for them too; only then the person picks the repositories (the link the terminal shows, github.com/apps/taskdesk-agents/installations/new, or the own app\'s when the person set one in Settings › Connectors › GitHub; `taskdesk github app` shows it). A repository agents cannot reach later: the person adds it at github.com/settings/installations (the app › Configure). Never ask for a token in the chat.',
       you: 'Type a one-time code at github.com/login/device (and, to let agents code, pick the repositories)',
       check: '`gh auth status` shows the login; `GET /api/setup-items`: github done',
     },
@@ -107,29 +110,29 @@ export const SETUP_ITEMS: SetupItem[] = [
       steps: [
         'Rent a new Ubuntu 24.04 machine (4 vCPU, 8 GB RAM), e.g. Hetzner CX33 (about €8.49 a month) or Hostinger KVM 2 (about $9 a month on a 2-year plan, $15 after).',
         'Desktop app: File › Set Up a New Server… › Make a setup token (in a browser: taskdesk.dev/setup/), and paste the user data it shows into the new machine; docs/deploy.md says where for each provider.',
-        'The setup page shows the install step by step (10 to 15 minutes). At the end the desktop app asks to join the server: confirm it.',
-        'A server you already have: over SSH run curl -fsSL https://taskdesk.dev/install.sh | sudo bash, then paste the join code it prints (File › Change Server…).',
+        'The setup page shows the install step by step (10 to 15 minutes). At the end the desktop app asks to connect to the server: confirm it.',
+        'A server you already have: over SSH run curl -fsSL https://taskdesk.dev/install.sh | sudo bash, then paste the invite link it prints (File › Server › Add Server…).',
       ],
     },
     agent: {
       how: [
-        'Taskdesk runs on this computer (the desktop app with its local service). The welcome tour\'s first screen already asked where agents run, and the person picked this computer (or started a new server there that has not joined yet: then ask, and go on at step 3): offer a server of their own once more here, briefly: recommended, never required; this computer stays fully usable when they say no. Explain why in two or three short lines: agents keep working while this computer sleeps or is closed; passwords and payment cards with the person\'s approval, protected mail and calendar, SMS codes and the server browser need a server; the phone app reaches it from anywhere. Recommend Hetzner Cloud CX33 (4 vCPU, 8 GB, about €8.49 a month) or Hostinger KVM 2 (2 vCPU, 8 GB, about $9 a month on a 2-year plan, $15 after; bought at Hostinger first). Options: "Set up a server (Recommended)", "I already have a server", "Later", "No, keep this computer". Then walk the person through it, one step per card, and keep them in Taskdesk: give the exact link and the few clicks of their provider only, never a whole guide to read.',
+        'Taskdesk runs on this computer (the desktop app with its local service). The welcome tour\'s first screen already asked where agents run, and the person picked this computer (or started a new server there that is not connected yet: then ask, and go on at step 3): offer a server of their own once more here, briefly: recommended, never required; this computer stays fully usable when they say no. Explain why in two or three short lines: agents keep working while this computer sleeps or is closed; passwords and payment cards with the person\'s approval, protected mail and calendar, SMS codes and the server browser need a server; the phone app reaches it from anywhere. Recommend Hetzner Cloud CX33 (4 vCPU, 8 GB, about €8.49 a month) or Hostinger KVM 2 (2 vCPU, 8 GB, about $9 a month on a 2-year plan, $15 after; bought at Hostinger first). Options: "Set up a server (Recommended)", "I already have a server", "Later", "No, keep this computer". Then walk the person through it, one step per card, and keep them in Taskdesk: give the exact link and the few clicks of their provider only, never a whole guide to read.',
         '1. The machine: the person signs up at the provider of their pick and rents it (their own step, with their payment): give the exact sign-up and create page links of that provider only.',
         '2. The walkthrough of docs/deploy.md: the person opens File › Set Up a New Server… › Make a setup token (in a browser: taskdesk.dev/setup/); it shows the user data with the token inside, made on their device (never ask for it in the chat). One card with the provider\'s link and exact path to the user data field from the table in docs/deploy.md section 1; Ubuntu 24.04, 4 vCPU and 8 GB RAM (2 vCPU and 4 GB at least), a region near them. Hostinger and other VPS without a user data field: the one-line variant the page shows, pasted into the provider\'s browser terminal.',
-        '3. The install takes 10 to 15 minutes: the setup page shows each step, checks 443/tcp and 3478/udp from this computer and says which ports to open in the provider\'s firewall (docs/deploy.md, the firewall table). Go on with the next checklist items meanwhile and come back to this one when the page shows the join code.',
-        '4. Before the join, say plainly what moves over: the desktop app moves the setup to the server by itself at the join (server/joinhandover.ts): the name and settings, the welcome tour (done there, not asked again), the checklist, connectors with their keys, memory and CLAUDE.md, and this setup session itself, which goes on there with this chat. Claude and GitHub sign in once more on the server (their logins belong to this computer). Other tasks so far stay on this computer (the desktop app keeps them as private sessions, this computer only); new tasks run on the server.',
-        '5. The join: the desktop app asks "Join <host>?" with the server\'s address; the person confirms. Tick this item right before (note: the provider and the server\'s address), then stop here without report_done: this session goes on on the server. If the app could not move it (an older server), the server\'s Import from your computer brings the rest over.',
-        '"I already have a server": Ubuntu 24.04 with root SSH. With SSH access you were given, run `curl -fsSL https://taskdesk.dev/install.sh | sudo bash` there yourself; it prints a join code at the end (`sudo taskdesk-join` makes a new one): the person pastes it into File › Change Server…, then steps 4 and 5. Or keep agents here and add the machine as a place to run tasks on over SSH (`POST /api/places`).',
+        '3. The install takes 10 to 15 minutes: the setup page shows each step, checks 443/tcp and 3478/udp from this computer and says which ports to open in the provider\'s firewall (docs/deploy.md, the firewall table). Go on with the next checklist items meanwhile and come back to this one when the page shows the invite link.',
+        '4. Before connecting, say plainly what moves over: the desktop app moves the setup to the server by itself when it connects (server/joinhandover.ts): the name and settings, the welcome tour (done there, not asked again), the checklist, connectors with their keys, memory and CLAUDE.md, and this setup session itself, which goes on there with this chat. Claude and GitHub sign in once more on the server (their logins belong to this computer). Other tasks so far stay on this computer (the desktop app keeps them as private sessions, this computer only); new tasks run on the server.',
+        '5. Connecting: the desktop app asks "Connect to <host>?" with the server\'s address; the person confirms. Tick this item right before (note: the provider and the server\'s address), then stop here without report_done: this session goes on on the server. If the app could not move it (an older server), the server\'s Import from your computer brings the rest over.',
+        '"I already have a server": Ubuntu 24.04 with root SSH. With SSH access you were given, run `curl -fsSL https://taskdesk.dev/install.sh | sudo bash` there yourself; it prints an invite link at the end (`sudo taskdesk-join` makes a new one): the person pastes it into File › Server › Add Server…, then steps 4 and 5. Or keep agents here and add the machine as a place to run tasks on over SSH (`POST /api/places`).',
       ].join('\n     '),
-      you: 'Choose; for a server: rent the machine at the cloud provider and paste the user data, then confirm the join',
+      you: 'Choose; for a server: rent the machine at the cloud provider and paste the user data, then confirm connecting',
       check: '`GET /api/setup-items`: place done (the desktop app has a server, or a place is online); on the server, its welcome tour opens',
-      background: 'While the new server installs (10–15 min), mark `place` running and continue with the simpler checklist items; return once the join code is ready.',
+      background: 'While the new server installs (10–15 min), mark `place` running and continue with the simpler checklist items; return once the invite link is ready.',
     },
     server: {
       title: 'Where agents run',
       recommended: false,
       about: 'A server (recommended: the full experience, keeps working while this computer sleeps), or this computer.',
-      manual: { open: 'places', label: 'Open places', steps: ['Settings › Places (⇧P)', 'Keep this computer, or add a server over SSH. For a server of its own, see docs/deploy.md.'] },
+      manual: { open: 'places', label: 'Open places', steps: ['Settings › Environments (⇧P)', 'Keep this computer, or add a server over SSH. For a server of its own, see docs/deploy.md.'] },
       agent: {
         how: 'Server: nothing to do (agents already run on this server).',
         you: 'Nothing',
@@ -139,6 +142,7 @@ export const SETUP_ITEMS: SetupItem[] = [
   },
   {
     id: 'desktop',
+    phone: 'The desktop app runs on a computer: install it there and join with the code below.',
     title: 'Desktop app',
     optional: true,
     about: 'The Taskdesk desktop app for Mac, Windows and Linux: its own window and keys. Recommended over the browser tab.',
@@ -146,13 +150,13 @@ export const SETUP_ITEMS: SetupItem[] = [
       label: 'Show steps',
       steps: [
         `Download the desktop app for your computer: ${DESKTOP_DOWNLOADS}. It updates itself.`,
-        'With a server: on the first start paste your server\'s join link (taskdesk://join?…; a new one: Settings › Places › Taskdesk network, C; on a Mac the welcome tour\'s first screen, Self-hosted › "I already have a Taskdesk server", or File › Change Server…).',
+        'With a server: on the first start paste your server\'s invite link (taskdesk://join?…; a new one: Settings › Environments › Taskdesk network, C; on a Mac the welcome tour\'s first screen, "I already have a server › Taskdesk is already on it", or File › Server › Add Server…).',
         'The item ticks itself the first time the app opens Taskdesk.',
       ],
     },
     agent: {
-      how: `Give the person the download for their computer (${DESKTOP_DOWNLOADS}); ask which computer only when you cannot tell. The desktop app carries Taskdesk itself: never offer git clone, ./scripts/install.sh or another terminal command as the way to get it (a developer checkout is only SETUP.md's developer path). With a server, on the first start it takes a join link (taskdesk://join?…) the person makes in Settings › Places › Taskdesk network (C; only they can, never an agent); only on a server in a tailnet (no Taskdesk network): this server's https address with Tailscale on. Joining from the app also connects that computer to this server by itself (its own Taskdesk is the computer's end). Never ask for root@, SSH logins or a hostname. Taskdesk records the first request from the app.`,
-      you: 'Download and open the app, and paste the join link',
+      how: `Give the person the download for their computer (${DESKTOP_DOWNLOADS}); ask which computer only when you cannot tell. The desktop app carries Taskdesk itself: never offer git clone, ./scripts/install.sh or another terminal command as the way to get it (a developer checkout is only SETUP.md's developer path). With a server, on the first start it takes an invite link (taskdesk://join?…) the person makes in Settings › Environments › Taskdesk network (C; only they can, never an agent). Joining from the app also connects that computer to this server by itself (its own Taskdesk is the computer's end). Never ask for root@, SSH logins or a hostname. Taskdesk records the first request from the app.`,
+      you: 'Download and open the app, and paste the invite link',
       check: '`GET /api/setup-items`: desktop is done (Taskdesk saw a request from the desktop app)',
     },
   },
@@ -172,6 +176,7 @@ export const SETUP_ITEMS: SetupItem[] = [
   // import brings them along.
   {
     id: 'import',
+    phone: 'This brings over what is already on a computer: open the desktop app there.',
     title: 'Import from your computer',
     optional: true,
     recommended: true,
@@ -206,6 +211,7 @@ export const SETUP_ITEMS: SetupItem[] = [
   },
   {
     id: 'chrome',
+    phone: 'Agents use the Chrome on your computer: set it up there.',
     title: 'Chrome for agents',
     optional: true,
     about: 'Agents check their work in your real Chrome, with your tabs and sign-ins.',
@@ -228,15 +234,15 @@ export const SETUP_ITEMS: SetupItem[] = [
       open: 'passwords',
       label: 'Open passwords',
       steps: [
-        'Settings › Passwords is always listed on a server: opening it (or Settings › Features › Passwords) turns Passwords on, also before the first vault.',
-        'Quickest: Settings › Passwords › a Taskdesk vault. Import the export file of your password manager, or add logins one by one, and pick its level: fills at once, asks you, or never for agents. Keep payment cards in a vault that asks you.',
-        'Or connect your password manager: in it, a vault (Bitwarden: a folder or collection, KeePassXC: a group) with the logins agents may use. Then Settings › Passwords: pick 1Password, Bitwarden or KeePassXC and add the vault with its read-only credential (1Password: a service-account token, Bitwarden: an API key and the master password, KeePassXC: the .kdbx path and password). It fills at once (free).',
+        'Settings › Passwords and keys is always listed on a server: opening it (or Settings › Optional features › Passwords) turns Passwords on, also before the first vault.',
+        'Quickest: Settings › Passwords and keys › a Taskdesk vault. Import the export file of your password manager, or add logins one by one, and pick its level: fills at once, asks you, or never for agents. Keep payment cards in a vault that asks you.',
+        'Or connect your password manager: in it, a vault (Bitwarden: a folder or collection, KeePassXC: a group) with the logins agents may use. Then Settings › Passwords and keys: pick 1Password, Bitwarden or KeePassXC and add the vault with its read-only credential (1Password: a service-account token, Bitwarden: an API key and the master password, KeePassXC: the .kdbx path and password). It fills at once (free).',
         'Vaults that should ask you each time (and your cards): phone app › Settings › Protected › Website logins. You approve each one with your fingerprint or face.',
         'Sites with "Sign in with Google" (or Microsoft, Apple): keep that account\'s login in a vault too, or sign in to it once in the server browser (⇧B).',
       ],
     },
     agent: {
-      how: 'Do it for the person; they only choose. First `GET /api/passwords`: `phone` says whether the phone app is set up. Then one card (`ask_user`) where the person picks, never you, and never level free without their pick. The card must stand on its own for someone who has never heard of a vault: its `context` explains in plain, whole sentences (no bare option names, no jargon like "free" or "approval"), in this order: 1) What this is for: agents sign in to websites (login_fill, login_otp) and pay (card_fill) with logins and cards kept in a vault, a locked list of logins on this server; the agent never sees a password or card number, Taskdesk types it into the page. Recommend a small vault: only the logins agents need, not the whole password manager. 2) The two ways a vault can work: "Fills at once" means agents use a login whenever they need it, without asking (handy for low-risk sites); "Asks you each time" means every sign-in waits until the person approves it with their fingerprint or face on their phone (right for banking, shopping and payment cards; cards only ever go into a vault that asks). 3) Why the phone app comes up: the approval in "Asks you each time" happens in the phone app, so that kind of vault only works once the phone app is set up and joined to this server; it has nothing else to do with passwords. 4) What connecting a password manager means: instead of a Taskdesk vault, agents read logins from one vault of the person\'s 1Password, Bitwarden or KeePassXC (read-only). Each option gets a `description` of one whole sentence that says what happens next. With the phone app: "Asks you each time (Recommended)" (level "approval") / "Fills at once" (level "free") / "Use my password manager" / "Not now". Without the phone app, say plainly that right now only a vault that fills at once is possible and why (the asking happens on the phone), that this is fine for a start and a vault that asks can be added once the phone app is set up; offer "Start with a vault that fills at once" (description: agents can use these logins without asking; keep banking and cards out for now) / "Set up the phone app first" (description: then every sign-in can wait for your OK on the phone; we come back to passwords right after) / "Use my password manager" (description: agents read one vault of 1Password, Bitwarden or KeePassXC instead) / "Not now" (description: agents only use sites you sign in to yourself in the server browser). On "Set up the phone app first": do the phone app item (`iphone`) first, then come back here and ask again. On a pick, do every step yourself through the API (`api_list`, then `api`): 1) turn the Passwords feature on (`POST /api/settings` with `{features: {passwords: true}}`), 2) make the vault (`POST /api/passwords/vault` with `{name: "Agents", level}` as picked; an agent may make only the first vault), 3) logins in: add the few the person names (`login_change` create, with `generate: true` for new accounts), or import an export file: ask the person to export only the logins agents need (a folder or a selection in their manager; give the exact menu path, docs/passwords.md), find the file in Downloads, Desktop or Documents on their paired computer (`run_on_mac` with `ls`), check it with `POST /api/passwords/preview` and import it with `POST /api/passwords/import` with `{slug, macPath, deleteAfter: true}` (formats: `GET /api/passwords`). `deleteAfter` moves the plaintext export to the computer\'s Trash after a full import (nothing failed); say so in one line (the answer\'s `trashNote`), and when it stayed, ask the person to delete it. When the computer asks before each command, the call says so: then the person imports it with one click in Settings › Passwords and deletes the file. Never ask for a password, token or file content in the chat. Then open Settings › Passwords for them (always listed on a server) so they see the vault, and check. Connect instead: a vault in Settings › Passwords for 1Password (a read-only service account for one vault, developer.1password.com/docs/service-accounts/get-started), Bitwarden or Vaultwarden (the API key and master password; best a separate account for agents) or KeePassXC (a .kdbx on the server, its password, a group); the credential goes only into the page\'s hidden fields. Sites that sign in with Google, Microsoft or Apple need that provider\'s login: in a vault, or signed in once in the server browser (⇧B). "Not now": manual sign-ins in the server browser (⇧B) need nothing now: say so and mark the item done.',
+      how: 'Do it for the person; they only choose. First `GET /api/passwords`: `phone` says whether the phone app is set up. Then one card (`ask_user`) where the person picks, never you, and never level free without their pick. The card must stand on its own for someone who has never heard of a vault: its `context` explains in plain, whole sentences (no bare option names, no jargon like "free" or "approval"), in this order: 1) What this is for: agents sign in to websites (login_fill, login_otp) and pay (card_fill) with logins and cards kept in a vault, a locked list of logins on this server; the agent never sees a password or card number, Taskdesk types it into the page. Recommend a small vault: only the logins agents need, not the whole password manager. 2) The two ways a vault can work: "Fills at once" means agents use a login whenever they need it, without asking (handy for low-risk sites); "Asks you each time" means every sign-in waits until the person approves it with their fingerprint or face on their phone (right for banking, shopping and payment cards; cards only ever go into a vault that asks). 3) Why the phone app comes up: the approval in "Asks you each time" happens in the phone app, so that kind of vault only works once the phone app is set up and joined to this server; it has nothing else to do with passwords. 4) What connecting a password manager means: instead of a Taskdesk vault, agents read logins from one vault of the person\'s 1Password, Bitwarden or KeePassXC (read-only). Each option gets a `description` of one whole sentence that says what happens next. With the phone app: "Asks you each time (Recommended)" (level "approval") / "Fills at once" (level "free") / "Use my password manager" / "Not now". Without the phone app, say plainly that right now only a vault that fills at once is possible and why (the asking happens on the phone), that this is fine for a start and a vault that asks can be added once the phone app is set up; offer "Start with a vault that fills at once" (description: agents can use these logins without asking; keep banking and cards out for now) / "Set up the phone app first" (description: then every sign-in can wait for your OK on the phone; we come back to passwords right after) / "Use my password manager" (description: agents read one vault of 1Password, Bitwarden or KeePassXC instead) / "Not now" (description: agents only use sites you sign in to yourself in the server browser). On "Set up the phone app first": do the phone app item (`iphone`) first, then come back here and ask again. On a pick, do every step yourself through the API (`api_list`, then `api`): 1) turn the Passwords feature on (`POST /api/settings` with `{features: {passwords: true}}`), 2) make the vault (`POST /api/passwords/vault` with `{name: "Agents", level}` as picked; an agent may make only the first vault), 3) logins in: add the few the person names (`login_change` create, with `generate: true` for new accounts), or import an export file: ask the person to export only the logins agents need (a folder or a selection in their manager; give the exact menu path, docs/passwords.md), find the file in Downloads, Desktop or Documents on their paired computer (`run_on_mac` with `ls`), check it with `POST /api/passwords/preview` and import it with `POST /api/passwords/import` with `{slug, macPath, deleteAfter: true}` (formats: `GET /api/passwords`). `deleteAfter` moves the plaintext export to the computer\'s Trash after a full import (nothing failed); say so in one line (the answer\'s `trashNote`), and when it stayed, ask the person to delete it. When the computer asks before each command, the call says so: then the person imports it with one click in Settings › Passwords and keys and deletes the file. Never ask for a password, token or file content in the chat. Then open Settings › Passwords and keys for them (always listed on a server) so they see the vault, and check. Connect instead: a vault in Settings › Passwords and keys for 1Password (a read-only service account for one vault, developer.1password.com/docs/service-accounts/get-started), Bitwarden or Vaultwarden (the API key and master password; best a separate account for agents) or KeePassXC (a .kdbx on the server, its password, a group); the credential goes only into the page\'s hidden fields. Sites that sign in with Google, Microsoft or Apple need that provider\'s login: in a vault, or signed in once in the server browser (⇧B). "Not now": manual sign-ins in the server browser (⇧B) need nothing now: say so and mark the item done.',
       you: 'Pick the level on one card; export only the logins agents need when you want them imported',
       check: '`login_list` lists at least one login and `card_list` the cards when there are some (never print a secret)',
     },
@@ -244,31 +250,32 @@ export const SETUP_ITEMS: SetupItem[] = [
   {
     id: 'mail',
     title: 'Mail and calendar',
-    about: 'Gmail and Google Calendar or Microsoft 365 for the agents. On a server at the level “Asks you”: the sign-in lives only on your phone, and each task asks you there once.',
+    about: 'Gmail and Google Calendar or Microsoft 365 for the agents. Its sign-in stays on the server; set it to “Asks you” and each task asks you on your phone first.',
     optional: true,
     manual: {
       open: 'connectors',
       label: 'Open connectors',
       steps: [
-        'Server with the phone sign-in set up (the phone app then shows Add Google and Add Microsoft): phone app › Settings › Protected › Connectors that ask you › Add Google (or Add Microsoft). Pick read only or with writing.',
-        'Or an open connector: taskdesk search google (or ms365), then taskdesk add <name>, and sign in.',
+        'Settings › Connectors › Connect a service › Google Workspace (or Microsoft 365) › Connect, also in the phone app. A task connects it with you.',
+        'On a server: its level “Asks you” if each task should ask you first.',
       ],
     },
     agent: {
-      how: 'Ask which mail and calendar the person uses (Google or Microsoft, which addresses). Connectors at the level "Asks you" (code name protected) when `GET /api/me` says `caps.vault: true` (this server has a Google or Microsoft sign-in set up for them) and the phone is paired: then recommend them (the sign-in stays in the phone Keychain, each task asks once with fingerprint or face, read only or with writing): the person adds the account in the phone app under Settings › Protected › Connectors that ask you › Add Google (or Add Microsoft); it then shows in Connectors as a Google or Microsoft connector at "Asks you"; nothing to install here. When `caps.vault` is false (or `GET /api/logins` shows `vaultClients.google.configured` is false on a self-hosted server) and the phone is paired: if an admin wants Google accounts that ask you, guide them through creating their own Google iOS OAuth client (for `vaultClients.google.bundleId`) in Google Cloud Console and save it with `POST /api/logins/vault-client` (no restart needed), then add the account on the phone under Settings › Protected; otherwise the phone app shows no Add button there, so do not tell them to add such an account yet. Else (a Mac, no phone, or they want it always on): an open connector through the kit (`taskdesk search google` / `ms365`, `taskdesk add <name> --account <a>`), sign-in in the browser.',
-      you: 'Sign in to the mail account (in the phone app for one that asks you)',
-      check: '`GET /api/setup-items`: mail done (a Google or Microsoft connector, also one that asks you); one read-only call (list the calendars) works',
+      how: 'Ask which mail and calendar the person uses (Google or Microsoft, which addresses). Then follow the brief of `api` GET /api/connectors/prompt?id=google (or id=ms365): it adds each as a connector through the kit and the person signs in (Google in the browser, Microsoft with a device code); for Google it uses a client already here first and never starts a Google Cloud project without the person\'s yes on a card. Every sign-in stays on the server. On a shared server ask whether each task should ask first: then the person sets its level to "Asks you" in Connectors (only the person sets a level, never you). "Asks you" protects it against agents, not against root on the server.',
+      you: 'Sign in to the mail account, and pick its level',
+      check: '`GET /api/setup-items`: mail done (a Google or Microsoft connector); one read-only call (list the calendars) works',
     },
   },
   {
     id: 'cua',
+    phone: 'Agents use apps on your computer: the desktop app there installs it.',
     title: 'Computer use (Cua Driver)',
     optional: true,
-    about: 'Only if you want it: agents use apps on this computer in the background, without taking your mouse. Off in Settings › Features › Computer use. After your yes, the desktop app installs it and keeps it up to date.',
+    about: 'Only if you want it: agents use apps on this computer in the background, without taking your mouse. Off in Settings › Optional features › Computer use. After your yes, the desktop app installs it and keeps it up to date.',
     // On a Mac's own service it is about this Mac; on a server about the person's computer (the desktop app that joined
     // it). Not only on a Mac: a server left it out, so a yes in the welcome tour (whose permissions screen a server
     // cannot show) never came back as something the setup session offers to install.
-    manual: { label: 'Show steps', steps: ['After your yes to computer use (the welcome tour\'s permissions screen, or Settings › Features › Computer use: on), the desktop app installs Cua Driver and its connector and keeps it up to date. On a Mac that needs an admin account (the first account of every Mac). If it is still missing, open the welcome tour again (⌘K › Welcome tour) and let it install what is missing.', 'In a terminal: cua-driver permissions grant. It walks you through Accessibility and Screen Recording for Cua Driver in System Settings › Privacy & Security.', 'Then: taskdesk add cua-driver.'] },
+    manual: { label: 'Show steps', steps: ['After your yes to computer use (the welcome tour\'s permissions screen, or Settings › Optional features › Computer use: on), the desktop app installs Cua Driver and its connector and keeps it up to date. On a Mac that needs an admin account (the first account of every Mac). If it is still missing, open the welcome tour again (⌘K › Welcome tour) and let it install what is missing.', 'In a terminal: cua-driver permissions grant. It walks you through Accessibility and Screen Recording for Cua Driver in System Settings › Privacy & Security.', 'Then: taskdesk add cua-driver.'] },
     agent: {
       how: 'Never install Cua Driver, turn computer use on or ask for its permissions without the person\'s explicit yes in this chat (a card answer): a yes in the welcome tour followed by Skip on its permissions screen is "not now" (computer use stays off, this item is Later), so only offer it. Ask first, in one card, whether agents should use apps on this computer at all (for apps without a website; most tasks need none). A no: turn computer use off (`POST /api/settings` with `{features: {computerUse: false}}`), decline this item and ask for no permission. A yes: before each macOS prompt, say in one sentence what it is for (Accessibility: Cua Driver presses buttons and types; Screen Recording: it sees the app). A yes also turns computer use on (`POST /api/settings` with `{features: {computerUse: true}}`): only then does the desktop app install Cua Driver (electron/cuadriver.cjs: Cua AI\'s signed release into /Applications/CuaDriver.app with ~/.local/bin/cua-driver, plus its connector, within about a minute; it keeps an installed one up to date without asking; a standard macOS account cannot write /Applications, then the app\'s log says so and nothing is installed). To install it now, start the welcome tour\'s install: `POST /api/install` with `{only: ["cua"]}`, then `GET /api/install` until it is ready (an item that failed shows its error); on the desktop app\'s own service that install is the app\'s (it must be open), never a second installer. Without its connector, add it (`taskdesk add cua-driver`). Read the two permissions with `cua-driver permissions status --json`; when one is off, run `cua-driver permissions grant` (opens a guide window).',
       you: 'Switch on Accessibility and Screen Recording for Cua Driver once in System Settings',
@@ -276,12 +283,12 @@ export const SETUP_ITEMS: SetupItem[] = [
     },
     server: {
       title: 'Computer use on your computer (Cua Driver)',
-      about: 'Only if you want it: agents use apps on your computer in the background, without taking your mouse. Off in Settings › Features › Computer use. After your yes, the desktop app on your computer installs it and keeps it up to date.',
+      about: 'Only if you want it: agents use apps on your computer in the background, without taking your mouse. Off in Settings › Optional features › Computer use. After your yes, the desktop app on your computer installs it and keeps it up to date.',
       manual: {
         open: 'features',
         label: 'Open Features',
         steps: [
-          'Settings › Features › Computer use: on. The desktop app on your computer then installs Cua Driver within about a minute (on a Mac it needs an admin account, the first account of every Mac).',
+          'Settings › Optional features › Computer use: on. The desktop app on your computer then installs Cua Driver within about a minute (on a Mac it needs an admin account, the first account of every Mac).',
           'Mac: in a terminal there, cua-driver permissions grant. It walks you through Accessibility and Screen Recording for Cua Driver in System Settings › Privacy & Security.',
           'Windows: nothing more to do. Linux: install Cua Driver yourself (github.com/trycua/cua); the desktop app finds it.',
         ],
@@ -298,31 +305,32 @@ export const SETUP_ITEMS: SetupItem[] = [
     title: 'Speech to text',
     about: 'Speak instead of typing: the mic in every app, and in the desktop app on a Mac hold fn to dictate into any app. On a Mac (macOS 26) and an iPhone (iOS 26) Apple\'s speech to text works on the device by itself; elsewhere a cloud service with your key, or a local model that fits this computer.',
     optional: true,
-    manual: { open: 'voice', label: 'Open Voice', steps: ['On a Mac or an iPhone: nothing to do, Apple\'s speech to text on the device is the default (Settings › Voice shows it).', 'Elsewhere: Settings › Voice, pick a cloud service (OpenAI, OpenRouter, Gemini, xAI, ElevenLabs or your own server) and paste its key. A Gemini key of a personal Google account is free to start.', 'Or a model on this computer: Settings › Voice lists only the models that are fast enough here.', 'On a Mac, for hold fn: System Settings › Keyboard › "Press 🌐 key to" → Do Nothing, and allow Accessibility, Input Monitoring and Microphone for Taskdesk (the welcome tour has a screen for it).'] },
+    manual: { open: 'voice', label: 'Open Voice', steps: ['On a Mac or an iPhone: nothing to do, Apple\'s speech to text on the device is the default (Settings › Dictation shows it).', 'Elsewhere: Settings › Dictation, pick a cloud service (OpenAI, OpenRouter, Gemini, xAI, ElevenLabs or your own server) and paste its key. A Gemini key of a personal Google account is free to start.', 'Or a model on this computer: Settings › Dictation lists only the models that are fast enough here.', 'On a Mac, for hold fn: System Settings › Keyboard › "Press 🌐 key to" → Do Nothing, and allow Accessibility, Input Monitoring and Microphone for Taskdesk (the welcome tour has a screen for it).'] },
     agent: {
-      how: 'Never download a speech model without the person\'s pick: a model that is too big fills the CPU and voice messages break off. Read `GET /api/speech`: `status.installed` says whether speech to text works here; `models[]` lists only the local models that fit this machine, each with its `role`. On a Mac with the desktop app or an iPhone, Apple\'s speech to text on the device is the default and needs nothing. Otherwise ask once in one card: a cloud service with their key (Gemini is free to start with a personal Google account; OpenAI or Mistral-class models are cheap and best for German), or a local model from `models[]` (say its size and that it runs on this computer). Cloud: `POST /api/speech/prefs {engine: "cloud", cloud: {provider}}`; the key is the person\'s to type in Settings › Voice, never yours. Local: `POST /api/speech/models/<id>/use` with the picked model\'s id (url-encoded); poll `GET /api/speech` until its `state` is `installed`. On a shared server only admins download models. On a Mac, for hold fn, tell the person to set System Settings › Keyboard › "Press 🌐 key to" to Do Nothing; the permissions are the welcome tour\'s screen.',
+      how: 'Never download a speech model without the person\'s pick: a model that is too big fills the CPU and voice messages break off. Read `GET /api/speech`: `status.installed` says whether speech to text works here; `models[]` lists only the local models that fit this machine, each with its `role`. On a Mac with the desktop app or an iPhone, Apple\'s speech to text on the device is the default and needs nothing. Otherwise ask once in one card: a cloud service with their key (Gemini is free to start with a personal Google account; OpenAI or Mistral-class models are cheap and best for German), or a local model from `models[]` (say its size and that it runs on this computer). Cloud: `POST /api/speech/prefs {engine: "cloud", cloud: {provider}}`; the key is the person\'s to type in Settings › Dictation, never yours. Local: `POST /api/speech/models/<id>/use` with the picked model\'s id (url-encoded); poll `GET /api/speech` until its `state` is `installed`. On a shared server only admins download models. On a Mac, for hold fn, tell the person to set System Settings › Keyboard › "Press 🌐 key to" to Do Nothing; the permissions are the welcome tour\'s screen.',
       you: 'Pick a cloud service or a model that fits; then say a sentence into the mic',
       check: '`GET /api/speech`: status.installed true (or Apple\'s speech on the device); `POST /api/speech/test` with a short WAV gives text',
     },
   },
   {
     id: 'mac',
+    phone: 'Your computer connects itself once its desktop app joins with the code below.',
     title: 'Connect your computer',
     optional: true,
-    about: 'Agents on the server can run things on your computer (Mac, Windows or Linux). The desktop app connects it by itself once it joined this server.',
+    about: 'Agents on the server can run things on your computer (Mac, Windows or Linux). The desktop app sets this up by itself once it is connected to this server.',
     only: 'server',
     manual: {
       open: 'mac',
       label: 'Open Your computer',
       steps: [
         `Install the desktop app on the computer: ${DESKTOP_DOWNLOADS}.`,
-        'Make a join link here (Settings › Places › Taskdesk network › C) and paste it on the app\'s first page (on a Mac the welcome tour\'s first screen, Self-hosted › "I already have a Taskdesk server", or File › Change Server…). Only when this server uses your tailnet instead: Tailscale on and this server\'s address.',
-        'That join is your OK: the app connects the computer as yours while it is open, Settings › Your computer (⇧D) shows it. On Windows and Linux the app also asks once per task before an agent runs something there.',
+        'Make an invite link here (Settings › Environments › Taskdesk network › C) and paste it on the app\'s first page (on a Mac the welcome tour\'s first screen, "I already have a server › Taskdesk is already on it", or File › Server › Add Server…).',
+        'Connecting is your OK: the app connects the computer as yours while it is open, Settings › Your computer (⇧D) shows it. On Windows and Linux the app also asks once per task before an agent runs something there.',
       ],
     },
     agent: {
-      how: 'First read `GET /api/mac`, before any card about the computer. A computer paired there (`macs` not empty) means this item is done: tick it and say nothing more about it. One waiting there (`pending`) is the person\'s computer that joined another way: tell them in one line to press Allow on the notice in the sidebar (or in Your computer, ⇧D; only they can, never an agent) and offer no install. Only when neither: the person installs the desktop app on the computer (' + DESKTOP_DOWNLOADS + ') and joins this server with a join link they make in Settings › Places › Taskdesk network (C; only they can, never an agent), or, only on a server in a tailnet, with this server\'s https address and Tailscale signed in. The desktop app carries Taskdesk itself and connects the computer by itself once it joined, as the person\'s own (no extra OK): never offer git clone, ./scripts/install.sh or another terminal command to connect a computer (that is only SETUP.md\'s developer path). Never ask for root@, an SSH login or a hostname. Then wait for the computer in `GET /api/mac`.',
-      you: 'Install the desktop app and paste a join link; nothing else',
+      how: 'First read `GET /api/mac`, before any card about the computer. A computer paired there (`macs` not empty) means this item is done: tick it and say nothing more about it. One waiting there (`pending`) is the person\'s computer that connected another way: tell them in one line to press Allow on the notice in the sidebar (or in Your computer, ⇧D; only they can, never an agent) and offer no install. Only when neither: the person installs the desktop app on the computer (' + DESKTOP_DOWNLOADS + ') and connects it to this server with an invite link they make in Settings › Environments › Taskdesk network (C; only they can, never an agent). The desktop app carries Taskdesk itself and connects the computer by itself once it is connected, as the person\'s own (no extra OK): never offer git clone, ./scripts/install.sh or another terminal command to connect a computer (that is only SETUP.md\'s developer path). Never ask for root@, an SSH login or a hostname. Then wait for the computer in `GET /api/mac`.',
+      you: 'Install the desktop app and paste an invite link; nothing else',
       check: '`GET /api/mac`: online; one harmless `run_on_mac` works (Mac: kit.doctor; Windows, Linux: a file.read of a file in the home folder)',
     },
   },
@@ -337,12 +345,12 @@ export const SETUP_ITEMS: SetupItem[] = [
       steps: [
         'iPhone: the public beta on TestFlight (testflight.apple.com/join/5MjGPRa6), or build it on a Mac with Xcode (SETUP.md, "iPhone and iPad app"): iPhone on the cable, then pnpm mobile:install in ~/Source/taskdesk.',
         'Android: Google Play is coming soon; until then the Taskdesk team adds testers to its internal test on Google Play (ask in an issue on github.com/taskdeskdev/taskdesk), or build it yourself (docs/android.md).',
-        'On a server with the Taskdesk network: Settings › Places › Taskdesk network › P shows a phone join code; one scan joins and pairs, no Tailscale on the phone. Otherwise Tailscale on the phone, in the same tailnet.',
+        'On a server with the Taskdesk network: Settings › Environments › Taskdesk network › P shows a phone invite link; one scan connects and pairs. Otherwise Tailscale on the phone, in the same tailnet.',
         'Settings › Phone app (⇧I) shows the pairing QR code: scan it on the app\'s pairing screen, then confirm in the app. On the iPhone the Camera app opens it too; on Android scan it in the app, not with the camera app.',
       ],
     },
     agent: {
-      how: 'Android: Google Play is not live yet; the Taskdesk team adds testers to its internal test on Google Play (the person asks in an issue on github.com/taskdeskdev/taskdesk), or it is built from android/ (docs/android.md). iPhone: the public TestFlight beta (testflight.apple.com/join/5MjGPRa6), else: Check that the Mac has Xcode with the iOS platform and xcodegen (`brew install xcodegen`); install what is missing (through `run_on_mac` on a server). The person plugs the phone in, unlocked, with Developer Mode on; then run `pnpm mobile:install` in their Taskdesk checkout on the Mac (`TASKDESK_TEAM=<their Apple team id>` and `TASKDESK_BUNDLE_ID=<a bundle id of theirs>` when the default one is taken; on a server add `TASKDESK_PAIR=skip`). Then the person opens the pairing QR code with ⇧I, or on a server with the Taskdesk network the phone join code (Settings › Places › Taskdesk network, P), which joins and pairs in one scan (both carry the phone key, so agents never fetch them). Push needs their own APNs key (`scripts/push-key.sh`, they type it).',
+      how: 'Android: Google Play is not live yet; the Taskdesk team adds testers to its internal test on Google Play (the person asks in an issue on github.com/taskdeskdev/taskdesk), or it is built from android/ (docs/android.md). iPhone: the public TestFlight beta (testflight.apple.com/join/5MjGPRa6), else: Check that the Mac has Xcode with the iOS platform and xcodegen (`brew install xcodegen`); install what is missing (through `run_on_mac` on a server). The person plugs the phone in, unlocked, with Developer Mode on; then run `pnpm mobile:install` in their Taskdesk checkout on the Mac (`TASKDESK_TEAM=<their Apple team id>` and `TASKDESK_BUNDLE_ID=<a bundle id of theirs>` when the default one is taken; on a server add `TASKDESK_PAIR=skip`). Then the person opens the pairing QR code with ⇧I, or on a server with the Taskdesk network the phone invite link (Settings › Environments › Taskdesk network, P), which joins and pairs in one scan (both carry the phone key, so agents never fetch them). Push needs their own APNs key (`scripts/push-key.sh`, they type it).',
       you: 'Android: join the internal test on Google Play (ask the Taskdesk team). iPhone: TestFlight, or sign in to Xcode with your Apple ID, plug in the iPhone and allow Developer Mode. Then scan the QR code on the app\'s pairing screen',
       check: 'The phone shows up (`GET /api/setup-items`: iphone done) and a test push arrives',
     },
@@ -361,13 +369,14 @@ export const SETUP_ITEMS: SetupItem[] = [
   },
   {
     id: 'awake',
+    phone: 'This keeps your computer awake: turn it on there.',
     title: 'Keep awake',
     about: 'This computer does not sleep while a task works, also with the lid closed.',
     only: 'mac',
     // pmset: the Linux desktop app's own service is 'mac' too, but has no such switch.
     macosOnly: true,
     optional: true,
-    manual: { open: 'general', label: 'Open settings', steps: ['Settings › General: turn on Keep the computer awake (⇧W).'] },
+    manual: { open: 'general', label: 'Open settings', steps: ['Settings › Updates and system: turn on Keep the computer awake (⇧W).'] },
     agent: {
       how: 'Turn on keep awake (`POST /api/settings` with keepAwake: true); if the sudoers rule is missing, put its one command on a card for the person (it needs their password).',
       you: 'Type your computer password once',
@@ -379,9 +388,9 @@ export const SETUP_ITEMS: SetupItem[] = [
     title: 'Notifications',
     optional: true,
     about: 'A notification when a task needs you.',
-    manual: { open: 'general', label: 'Open notifications', steps: ['Settings › General › Notifications: allow notifications in this browser.', 'On the phone: allow them when the phone app asks.'] },
+    manual: { open: 'profile', label: 'Open notifications', steps: ['Settings › Profile › Notifications: allow notifications in this browser.', 'On the phone: allow them when the phone app asks.'] },
     agent: {
-      how: 'This needs a click in the person\'s browser: ask them to open Settings › General › Notifications and allow them. With the phone paired, send a test push (`POST /api/push/test`).',
+      how: 'This needs a click in the person\'s browser: ask them to open Settings › Profile › Notifications and allow them. With the phone paired, send a test push (`POST /api/push/test`).',
       you: 'Click Allow once',
       check: 'The person sees the test notification',
     },
@@ -411,7 +420,7 @@ const orderBy = (here: SetupItem[], first: ItemId[]) => {
   const rank = (i: SetupItem) => (first.includes(i.id) ? first.indexOf(i.id) : first.length);
   return here.map((i, n) => ({ i, n })).sort((a, b) => rank(a.i) - rank(b.i) || a.n - b.n).map((x) => x.i);
 };
-/** Not asked in the setup session (they stay on the checklist and in its "Set up the rest later" step): a notification
+/** Not asked in the setup session (they stay on the checklist and in its "Set up the rest" step): a notification
  *  asks the person's own click when it is first needed. */
 export const LATER_ONLY: ItemId[] = ['notify'];
 /** The setup session's order on a computer: the own server first (we recommend one, also after a start on this computer
@@ -473,24 +482,24 @@ export function phoneState(p: { listener: boolean; mesh: boolean; phones: string
 }
 
 /** The phone item on a server that phones reach only through the Taskdesk network (no Tailscale address, so no phone
- *  listener and no QR code, which needs one): its manual path opens Settings › Places, where the Taskdesk network's
- *  phone join code joins and pairs in one scan. Otherwise the items stay as they are. */
+ *  listener and no QR code, which needs one): its manual path opens Settings › Environments, where the Taskdesk network's
+ *  phone invite link joins and pairs in one scan. Otherwise the items stay as they are. */
 export function phoneItemFor(items: SetupItem[], p: { listener: boolean; mesh: boolean }): SetupItem[] {
   if (p.listener || !p.mesh) return items;
   return items.map((i) =>
-    i.id !== 'iphone' ? i : { ...i, manual: { open: 'places', label: 'Show phone join code', steps: i.manual.steps.filter((s) => !s.startsWith('Settings › Phone app')) } },
+    i.id !== 'iphone' ? i : { ...i, manual: { open: 'places', label: 'Show phone invite link', steps: i.manual.steps.filter((s) => !s.startsWith('Settings › Phone app')) } },
   );
 }
 
 /**
- * Computer use on a server: about the person's computer, not the server. Waits for the yes (Settings › Features ›
+ * Computer use on a server: about the person's computer, not the server. Waits for the yes (Settings › Optional features ›
  * Computer use, or the welcome tour), then for a computer; done once that computer says it has Cua Driver (cap `cua`,
  * a Windows PC or a Linux desktop) or the setup agent checked it there and marked it (a Mac's permissions are only
  * known on the Mac). Fixed texts only: the web translates the detail as a whole.
  */
 export function serverCuaState(o: { allowed: boolean; computer: boolean; cua: boolean }): Detected {
   if (!o.allowed) return { ok: false, detail: 'Waiting for your yes to computer use' };
-  if (!o.computer) return { ok: false, detail: 'Needs your computer: join this server with the desktop app' };
+  if (!o.computer) return { ok: false, detail: 'Needs your computer: connect it to this server with the desktop app' };
   if (o.cua) return { ok: true, detail: 'Ready on your computer' };
   return { ok: false, detail: 'Install and allow it on your computer' };
 }

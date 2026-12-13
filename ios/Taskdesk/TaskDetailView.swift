@@ -118,6 +118,9 @@ struct TaskChat: View {
     @State private var showAccounts = false
     /// A Bot's page (BotSheet.swift): a tap on its stat tiles.
     @State private var showBot = false
+    /// The setup session's chat: the checklist's open items (nil for every other chat), and its sheet.
+    @State private var setupOpen: Int?
+    @State private var showSetup = false
     /// The bug report sheet (BugReport.swift): from the menu (…), or an offer card's "See it first".
     @State private var bugReport: BugReportRequest?
     // Held, not observed: their changes (mic level, finger, live text) must not redraw the chat. The composer row
@@ -219,7 +222,7 @@ struct TaskChat: View {
     }
 
     /// A tapped link in the chat or on a card: a server path opens the task's preview of it, or says it is on the
-    /// server (#1413); anything else as before (Settings › Behavior › Open links).
+    /// server (#1413); anything else as before (Settings › Tasks and replies › Open links in).
     /// A share link, a task's files elsewhere or (on the Taskdesk network) a page of the server open in the app's
     /// preview (NetLinks, `LinkOpening.handle` → `NetOpen`), never in a browser.
     private func openLink(_ url: URL) -> OpenURLAction.Result {
@@ -309,6 +312,11 @@ struct TaskChat: View {
                         case let .tools(list): ToolGroup(tools: list)
                         }
                     }
+                    // The agent's text while it writes (the push stream's `delta`): where its message will be. Only the
+                    // bubble observes it; it follows the text to the end while the person is at the newest part.
+                    StreamingBubble(live: model.live) {
+                        if layout.atNewest(card: !dockIds.isEmpty) { scrollToNewest(proxy) }
+                    }
                     if isWorking { workingLine }
                     if let t = task, t.pending == "limit", t.status == "input" { limitRow(login: t.limitLogin == true, noModel: t.limitNoModel == true) }
                     if let t = task, !t.busy, t.status == "input", t.pending == "error" || t.pending == "stopped" { resumeLine(error: t.pending == "error") }
@@ -317,7 +325,7 @@ struct TaskChat: View {
                     // line once the person sent something while it stays open, so their message and the answer show.
                     if !dockIds.isEmpty, dockFolded, let id = openCardId {
                         DockLine(text: dockLineText, icon: "chevron.up") {
-                            cardFold = nil; cardOpened = id; cardOpenedAt = sentAfterCard
+                            withAnimation(Motion.tap) { cardFold = nil; cardOpened = id; cardOpenedAt = sentAfterCard }
                             cardJump += 1
                         }
                         .accessibilityHint(tr("Shows the whole card"))
@@ -495,6 +503,12 @@ struct TaskChat: View {
                     Button { if let browserBeside { browserBeside(nil) } else { showBrowser = true } } label: { Label(tr("Server browser"), systemImage: "globe") }
                 }
             }
+            // The setup session (docs/phone-setup.md): its checklist as a sheet.
+            if let n = setupOpen {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showSetup = true } label: { Text(n > 0 ? tr("Setup · {n} open", ["n": n]) : tr("Setup")) }
+                }
+            }
             // The ⋯ menu is the system's own overflow (secondaryAction), not a Menu of ours: where the bar has no room
             // (the closed Duo's side strip) the other buttons join that same menu, so each action stays one tap away
             // instead of sitting in a nested, folded "⋯" row.
@@ -502,6 +516,10 @@ struct TaskChat: View {
         }
         .sheet(isPresented: $showAccounts) { AccountSwitchView(login: task?.limitLogin == true) }
         .sheet(isPresented: $showBot) { BotSheet(taskId: taskId).environmentObject(store) }
+        .sheet(isPresented: $showSetup, onDismiss: { Task { setupOpen = await SetupChecklist.openCount(store.api, taskId: taskId) } }) {
+            if let api = store.api { SetupChecklistSheet(api: api) }
+        }
+        .task(id: taskId) { setupOpen = await SetupChecklist.openCount(store.api, taskId: taskId) }
         #if DEBUG
         // Simulator shots: `-demoBotSheet 1` opens the Bot's page.
         .task { if UserDefaults.standard.bool(forKey: "demoBotSheet") { try? await Task.sleep(for: .seconds(1)); showBot = true } }
@@ -511,7 +529,8 @@ struct TaskChat: View {
         .sheet(item: $bugReport, onDismiss: { Task { await load() } }) { r in BugReportSheet(request: r).environmentObject(store) }
         .sheet(isPresented: $showModels) {
             if let t = task, let api = store.api {
-                ModelPicker(task: t, api: api, startTab: UserDefaults.standard.string(forKey: "demoModelTab").map { $0 == "fav" ? ModelRows.fav : $0 }) { provider, model in
+                ModelPicker(current: ModelPicker.current(of: t), picked: t.traits, api: api, startTab: UserDefaults.standard.string(forKey: "demoModelTab").map { $0 == "fav" ? ModelRows.fav : $0 },
+                            onTraits: setTraits) { provider, model in
                     showModels = false
                     setModel(provider, model)
                 }
@@ -703,7 +722,7 @@ struct TaskChat: View {
                         .overlay(Capsule().strokeBorder(Palette.line, lineWidth: 1))
                         .foregroundStyle(Palette.ink)
                 }
-                .buttonStyle(PressStyle())
+                .buttonStyle(PressableStyle())
                 .accessibilityHint(tr("Starts the task on the server now"))
             } else if task?.busy == true {
                 Button { Task { await store.run(taskId, "stop") } } label: {
@@ -712,7 +731,7 @@ struct TaskChat: View {
                         .overlay(Capsule().strokeBorder(Palette.line, lineWidth: 1))
                         .foregroundStyle(Palette.ink)
                 }
-                .buttonStyle(PressStyle())
+                .buttonStyle(PressableStyle())
                 .accessibilityHint(tr("Stops the agent"))
             }
         }
@@ -730,7 +749,7 @@ struct TaskChat: View {
                     .overlay(Capsule().strokeBorder(Palette.line, lineWidth: 1))
                     .foregroundStyle(Palette.ink)
             }
-            .buttonStyle(PressStyle())
+            .buttonStyle(PressableStyle())
             .accessibilityHint(tr("Lets the agent go on where it stopped"))
         }
     }
@@ -749,19 +768,19 @@ struct TaskChat: View {
                     .background(Palette.ink, in: Capsule())
                     .foregroundStyle(Palette.onInk)
             }
-            .buttonStyle(PressStyle())
+            .buttonStyle(PressableStyle())
         } }
     }
 
     /// The small Archive under a plain reply: quiet, not a card.
     private var replyArchiveRow: some View {
         Button { archive() } label: {
-            Label(ArchiveWord.shown(task?.archiveLabel ?? "Archive"), systemImage: "archivebox").font(.footnote.weight(.medium))
+            Label(ArchiveWord.shown(task?.archiveLabel ?? "Archive"), systemImage: "archivebox").font(.footnote.weight(.medium)) // i18n-ignore: the English key; ArchiveWord.shown translates it
                 .padding(.horizontal, 12).frame(height: 30)
                 .overlay(Capsule().strokeBorder(Palette.line, lineWidth: 1))
                 .foregroundStyle(Palette.inkMuted)
         }
-        .buttonStyle(PressStyle())
+        .buttonStyle(PressableStyle())
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -828,6 +847,7 @@ struct TaskChat: View {
     /// What the line back to the card says.
     private var dockLineText: String {
         if let a = focusedAsk { return a.question ?? tr("Needs you") }
+        if let st = d.dockStack { return tr("Decisions") + " · " + (st.title ?? "") + " · " + tr("{n} wait", ["n": Stacks.counts(st.cards ?? []).waiting]) }
         if let p = dockProposal { return tr("Taskdesk suggests") + " · " + (p.question ?? "") }
         if let d = dockDone { return tr("Done") + " · " + (d.summary ?? "").replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "`", with: "") }
         return tr("Needs you")
@@ -842,10 +862,14 @@ struct TaskChat: View {
                         run: { i in try await runCommand(a, i) },
                         answer: { text in if send(text, askId: a.id, note: nil) { decided(tr("Sent")) } })
                 .id(a.id)
+        } else if let st = d.dockStack {
+            StackDockCard(event: st, pick: { c, k, note, skip in try await stackPick(st, c, k, note: note, skip: skip) },
+                          undo: { c in try await stackUndo(st, c) })
+                .id(st.id)
         } else if let p = dockProposal {
             SuggestBar(event: p) { i in pickProposal(p, i) }
         } else if let d = dockDone {
-            DockDoneCard(event: d, canArchive: own && task?.status != "archived", archiveLabel: task?.archiveLabel ?? "Archive", note: hasNote,
+            DockDoneCard(event: d, canArchive: own && task?.status != "archived", archiveLabel: task?.archiveLabel ?? "Archive", note: hasNote, // i18n-ignore: the English key; DockDoneCard shows it through ArchiveWord.shown
                          archive: { archive() }, next: { i in pickNext(i, d) }, nextMany: { idx in pickNextMany(idx, d) },
                          tick: { i, done in tickTodo(i, done) }, explain: { i in explain(d.id, i) },
                          remind: own ? { i in remindFrom(["step": i], at: d.nextSteps?[safe: i]?.at) } : nil)
@@ -882,6 +906,27 @@ struct TaskChat: View {
         if send(o.reply ?? o.label, askId: a.id, note: note) { decided(tr("Sent")) }
     }
 
+    /// A card of the decision stack (Stack.swift): the server checks the card's version and who decided first; a refusal
+    /// comes back to the card. Undo in the note takes the pick back (silently before it reached the agent).
+    private func stackPick(_ st: ChatEvent, _ c: StackCard, _ k: Int, note: String?, skip: [Int]) async throws {
+        guard let api = store.api else { return }
+        if store.offline { throw APIError.viewOnly }
+        var body: [String: Any] = ["stack": st.id, "card": c.id, "option": k, "rev": c.rev]
+        if let note { body["note"] = note }
+        if !skip.isEmpty { body["skip"] = skip }
+        try await api.action(taskId, "stack-pick", body: body)
+        let label = c.options[safe: k]?.label ?? ""
+        store.show(tr("Decided {card}: {label}", ["card": c.id, "label": label]), undo: { Task { try? await stackUndo(st, c); await load() } }, reopen: nil, icon: "checkmark")
+        await load()
+    }
+
+    private func stackUndo(_ st: ChatEvent, _ c: StackCard) async throws {
+        guard let api = store.api else { return }
+        if store.offline { throw APIError.viewOnly }
+        try await api.action(taskId, "stack-undo", body: ["stack": st.id, "card": c.id])
+        await load()
+    }
+
     /// Several options of a `multi` card, as one answer.
     private func pickOptions(_ a: ChatEvent, _ idx: [Int]) {
         let opts = a.options ?? []
@@ -900,12 +945,14 @@ struct TaskChat: View {
         guard let api = st.api else { return }
         if st.offline { error = APIError.viewOnly.errorDescription; return }
         repliedCards.insert(p.id)
+        Haptics.decide()
         Task {
             do {
                 try await st.mutate(id, nil) { try await api.reply(id, text: o.reply ?? o.label, mode: "continue", askId: p.id) }
                 await load()
                 await st.refresh()
             } catch {
+                Haptics.error()
                 repliedCards.remove(p.id)
                 self.error = error.localizedDescription
                 if moved { st.notice = error.localizedDescription }
@@ -948,6 +995,7 @@ struct TaskChat: View {
         }
         if choice == "bug-send" { body["client"] = BugReport.client() }
         repliedCards.insert(p.id)
+        Haptics.decide()
         Task {
             do {
                 let data = try await api.send("/api/tasks/\(id)/reply", method: "POST", body: body, timeout: 40)
@@ -966,6 +1014,7 @@ struct TaskChat: View {
                 await load()
                 await st.refresh()
             } catch {
+                Haptics.error()
                 repliedCards.remove(p.id)
                 self.error = error.localizedDescription
                 if moved { st.notice = error.localizedDescription }
@@ -1119,7 +1168,7 @@ struct TaskChat: View {
                 // As in WhatsApp: the mic while no text is typed (attached files stay and go with the voice reply);
                 // the send button when there is something to send. Files alone: both, so they can go without a word.
                 let noText = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                // Voice input off (Settings › Behavior, the person's own): no mic, only the send button.
+                // Voice input off (Settings › Tasks and replies, the person's own): no mic, only the send button.
                 // While a dictated text is still being written down, the send button shows: it sends it once ready.
                 // While recording, the pill's ✓ takes the mic's place.
                 let mic = store.me?.micShown != false && voice.phase == .idle && noText && !sending && !dictation.busy && !dictationJobs.working(taskId)
@@ -1147,7 +1196,7 @@ struct TaskChat: View {
                     .accessibilityLabel(tr("Send"))
                 }
             }
-            .animation(.easeOut(duration: 0.18), value: voice.phase)
+            .animation(Motion.tap, value: voice.phase)
         }
         .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 6)
     }
@@ -1257,6 +1306,14 @@ struct TaskChat: View {
         }
     }
 
+    /// The model's options (reasoning, speed, …): the whole set of picks, {} = the model's defaults. From the next turn.
+    private func setTraits(_ traits: ModelOptions.Traits) {
+        let id = taskId
+        let st = store
+        let body: [String: Any] = ["traits": traits.mapValues { v -> Any in v.string ?? v.isOn }]
+        Task { if await st.run(id, "traits", body: body) { await load() } }
+    }
+
     /// A new title (the list shows it at once, Optimistic.swift); an empty one changes nothing.
     private func rename(_ title: String) {
         let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1271,6 +1328,7 @@ struct TaskChat: View {
         let st = store
         var body: [String: Any] = ["on": minutes != nil]
         if let minutes, minutes > 0 { body["minutes"] = minutes }
+        Haptics.selection()
         Task {
             if await st.run(id, "priority", body: body) {
                 st.show(minutes == nil ? tr("Priority off") : tr("Priority on"), undo: nil, reopen: nil, icon: minutes == nil ? "bolt.slash" : "bolt.fill")
@@ -1302,7 +1360,8 @@ struct TaskChat: View {
     private func setReminder(_ until: Double?) {
         let id = taskId
         let st = store
-        guard let until else { Task { await st.run(id, "unremind") }; return }
+        guard let until else { Haptics.selection(); Task { await st.run(id, "unremind") }; return }
+        Haptics.decide()
         Task { await st.run(id, "remind", body: ["until": until]) }
         if next != nil {
             decided(tr("Reminder set · back {when}", ["when": RemindTime.text(until)])) { Task { await st.run(id, "unremind") } }
@@ -1319,6 +1378,7 @@ struct TaskChat: View {
         var body = from
         let until = at.flatMap { RemindTime.of($0) }
         body["until"] = until ?? 0
+        Haptics.decide()
         if next != nil {
             Task { await st.run(id, "remind", body: body, patch: until.map { TaskPatch.remind($0, archived: false) } ?? TaskPatch()) }
             decided(until.map { tr("Reminder set · back {when}", ["when": RemindTime.text($0)]) } ?? tr("Reminder set")) { Task { await st.run(id, "unremind") } }
@@ -1333,7 +1393,7 @@ struct TaskChat: View {
         close()
     }
 
-    /// A next step of the done card: "here" goes on in this task; "new" archives it, starts the new task and goes back to the list.
+    /// A next step of the done card: "here" goes on in this task; "new" starts a new task and leaves this one open.
     private func pickNext(_ i: Int, _ done: ChatEvent) {
         guard let steps = done.nextSteps, i < steps.count else { return }
         let s = steps[i]
@@ -1346,20 +1406,22 @@ struct TaskChat: View {
         let box = draft
         if let n = noteText { body["note"] = n; draft = "" }
         repliedCards.insert(done.id)
+        Haptics.decide()
         Task {
-            if await st.run(id, "next", body: body, patch: s.kind == "new" ? .archive : .reply("continue")) {
+            if await st.run(id, "next", body: body, patch: s.kind == "new" ? TaskPatch() : .reply("continue")) {
                 if body["note"] != nil { files.clear() }
             } else {
+                Haptics.error()
                 repliedCards.remove(done.id)
                 if body["note"] != nil { Drafts.restore(id, box); draft = draft.isEmpty ? box : draft.contains(box) ? draft : box + "\n\n" + draft }
             }
             await load()
         }
-        if next != nil { decided(s.kind == "new" ? tr("Started as a new task") : tr("Sent")) } else if s.kind == "new" { close() }
+        if next != nil { decided(s.kind == "new" ? tr("Started as a new task") : tr("Sent")) }
     }
 
     /// Several next steps at once: the "here" ones go on in this task as one message; each "new" one starts its own task.
-    /// The Mac archives this task only when every pick was a new task: then the app goes back to the list.
+    /// This task stays open, also when every pick was a new task.
     private func pickNextMany(_ idx: [Int], _ done: ChatEvent) {
         guard let steps = done.nextSteps else { return }
         let picks = idx.filter { $0 >= 0 && $0 < steps.count }
@@ -1371,16 +1433,18 @@ struct TaskChat: View {
         let box = draft
         if let n = noteText { body["note"] = n; draft = "" }
         repliedCards.insert(done.id)
+        Haptics.decide()
         Task {
-            if await st.run(id, "next", body: body, patch: allNew ? .archive : .reply("continue")) {
+            if await st.run(id, "next", body: body, patch: allNew ? TaskPatch() : .reply("continue")) {
                 if body["note"] != nil { files.clear() }
             } else {
+                Haptics.error()
                 repliedCards.remove(done.id)
                 if body["note"] != nil { Drafts.restore(id, box); draft = draft.isEmpty ? box : draft.contains(box) ? draft : box + "\n\n" + draft }
             }
             await load()
         }
-        if next != nil { decided(tr("Sent")) } else if allNew { close() }
+        if next != nil { decided(allNew ? tr("Started as a new task") : tr("Sent")) }
     }
 
     /// Ticks or unticks a to-do of the done card. Archive shows only when none is open.
@@ -1398,6 +1462,7 @@ struct TaskChat: View {
         let id = taskId
         let s = store
         let note = task?.isWorkflow == true ? tr("Back in Workflows") : tr("Archived")
+        Haptics.decide()
         Task { await s.run(id, "archive") }
         if next != nil {
             decided(note) { Task { await s.run(id, "unarchive") } }
@@ -1414,7 +1479,7 @@ struct TaskChat: View {
 
     /// Send now / Cancel on a queued reply. Cancel hides it at once; a failed call shows the error and the next load brings it back.
     private func queuedAction(_ name: String, _ e: ChatEvent) {
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        Haptics.decide()
         // Hidden here at once: the next load must bring the server's whole chat (not a 304), so a failed Cancel shows it again.
         if name == "cancel-queued" { model.hide(e.id) }
         else { withAnimation { _ = sendingNow.insert(e.id) } }
@@ -1431,7 +1496,7 @@ struct TaskChat: View {
     /// Transcribe again (it failed, was cancelled or heard nothing): POST voice-cancel / voice-retry {event}, as on the web.
     private func voiceAction(_ name: String, _ e: ChatEvent) {
         guard !voiceBusy.contains(e.id) else { return }
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        Haptics.decide()
         voiceBusy.insert(e.id)
         Task {
             do { try await store.api?.action(taskId, name, body: ["event": e.id]) } catch { self.error = error.localizedDescription }
@@ -1536,6 +1601,8 @@ struct TaskChat: View {
         repliedCards.formUnion(answers)
         // The chat goes to it, also when the person was reading older messages.
         model.didSend()
+        // A card's answer is a decision (medium); a plain message a light tap.
+        if askId != nil || note != nil { Haptics.decide() } else { Haptics.send() }
         if fromBox { draft = "" }
         if sentQuote != nil { quote = nil }
         error = nil
@@ -1559,6 +1626,7 @@ struct TaskChat: View {
                 if fromBox { Drafts.restore(id, boxText); draft = draft.isEmpty ? boxText : draft.contains(boxText) ? draft : boxText + "\n\n" + draft }
                 // Its quote comes back above the box too, unless another one is there by now.
                 if let sentQuote, quote == nil { quote = sentQuote; QuoteDrafts.set(id, sentQuote) }
+                Haptics.error()
                 self.error = error.localizedDescription
                 if st.task(id) != nil, moved { st.notice = tr("Not sent: {error}", ["error": error.localizedDescription]) }
             }
@@ -1786,6 +1854,8 @@ struct EventView: View {
             AskCard(event: event, owner: owner, answeredBy: answeredBy)
         case "done":
             DoneCard(event: event)
+        case "stack":
+            StackRow(event: event)
         case "activity":
             ActivityRow(event: event).frame(maxWidth: .infinity)
         case "compact":
@@ -2492,7 +2562,7 @@ struct QueuedBar: View {
                     .accessibilityHint(tr("Takes this message back before the agent reads it"))
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableStyle())
     }
 }
 

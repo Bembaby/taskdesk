@@ -65,13 +65,16 @@ function worker(): ChildProcess {
     if (m.ok) w.ok(m.value);
     else w.fail(new Error(m.error || 'speech worker failed'));
   });
-  c.on('exit', (code, signal) => {
+  const failAll = (err: Error) => {
     if (child === c) child = null;
     for (const [id, w] of waiting) {
       waiting.delete(id);
-      w.fail(new Error(signal ? `The speech engine stopped (${signal})` : `The speech engine stopped (exit ${code})`));
+      w.fail(err);
     }
-  });
+  };
+  // A fork that fails (EAGAIN, EMFILE) or a broken channel emits 'error'; without a listener it would end the service.
+  c.on('error', (err) => failAll(new Error(`The speech engine failed (${err.message})`)));
+  c.on('exit', (code, signal) => failAll(new Error(signal ? `The speech engine stopped (${signal})` : `The speech engine stopped (exit ${code})`)));
   child = c;
   return c;
 }
@@ -108,7 +111,10 @@ function ask<V>(msg: Record<string, unknown>, ms: number, signal?: AbortSignal):
         fail(e);
       },
     });
-    worker().send({ id, ...msg });
+    const c = worker();
+    c.send({ id, ...msg }, (err) => {
+      if (err) c.emit('error', err);
+    });
   });
 }
 

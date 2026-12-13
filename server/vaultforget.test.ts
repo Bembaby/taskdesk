@@ -1,7 +1,8 @@
-// A 1Password vault the person removes in Settings › Passwords is gone for good (sitelogins.ts removeVault,
+// A 1Password vault the person removes in Settings › Passwords and keys is gone for good (sitelogins.ts removeVault,
 // itemsonmac.ts forgetOnMac, macitemlogins.ts forgetVault): the computer deletes its token and stops reading it, its
 // next list does not bring the vault back, and a setup run there afterwards does. The computer's sync reads only the
 // tokens of the vaults it lists (each read is a Keychain read). A fake helper: no Keychain, no real token.
+import './testkeychain.ts'; // first: this test keeps its keys in its own files, never in the Keychain (#1883)
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

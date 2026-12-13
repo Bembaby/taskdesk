@@ -8,6 +8,8 @@ paths:
   - "kit/lib/secrets.mjs"
   - "kit/lib/vaultlink.mjs"
   - "server/secrets.test.ts"
+  - "server/testkeychain.ts"
+  - "server/testkeychain.test.ts"
   - "kit/test/vaultlink.test.mjs"
   - "web/Secrets.tsx"
   - "web/secretlist.ts"
@@ -15,7 +17,7 @@ paths:
   - "web/css/secrets-page.css"
 ---
 
-Secrets (Settings › Secrets, docs/secrets.md): keys for programs and agents are vault items of kind `secret` in the person's vaults "Keys", "Keys (asks you)", "Keys (never for agents)" (`server/pwstore.ts`; levels as for passwords).
+Secrets (Settings › Keys, docs/secrets.md): keys for programs and agents are vault items of kind `secret` in the person's vaults "Keys", "Keys (asks you)", "Keys (never for agents)" (`server/pwstore.ts`; levels as for passwords).
 
 - One reader per side: the service `serverSecret(person, name)` (Fills at once only; providers, voice, messengers), the kit `readValue` (vaults over loopback `/kitapi/secret/*` with the person's kit key, `server/kitlink.ts`; "Asks you" per task through `TASKDESK_TASK` plus the session's `TASKDESK_TASK_KEY` (`mcpTokenFor`) and a login grant of kind `secret`, `requestSecret` in `server/sitelogins.ts`). Never read a key file, the Keychain or `TASKDESK_SECRET_*` directly in new code: older stores are read only through `oldSecret` until `OLD_STORES_UNTIL` (2027-06-30), then removed.
 - The service process never calls its own `/kitapi` (`setLocalOnly(true)` at import of secrets.ts: deadlock otherwise).
@@ -27,4 +29,5 @@ Secrets (Settings › Secrets, docs/secrets.md): keys for programs and agents ar
 - Secrets never reach the phones' vault payloads (`phoneVaultsOf`) or website `itemsOf`.
 - Messenger tokens: `MESSENGER_KEYS` in `server/channels.ts`; `secret.json` keeps the rest.
 - Tests: `server/secrets.test.ts`, `kit/test/vaultlink.test.mjs`; `server/modelready.test.ts` runs the apiKeyHelper through a real kit link.
+- Tests never touch the system Keychain (#1883): a server test that saves or reads keys outside server mode (vaults, messenger tokens, voice keys) imports `server/testkeychain.ts` first. It pins the file store (`TASKDESK_KIT_SECRETS=file`) and refuses macOS's `security` tool; a test that still tries it fails. Without it a test on a Mac wrote vault keys into the login Keychain, or, with a temporary HOME, made macOS ask to create a new keychain.
 - UI: `web/Secrets.tsx` (G K; list logic `web/secretlist.ts`, tested), links back from Connectors and AI models with `SecretLink` (`web/secretlink.tsx`). The shared count is `GET /api/secrets/needs` (`needsOf`: the page's own needs, connectors, a total with a connector's missing key once); a key change and the move refresh the connectors' state first. A model provider's readiness check notes the key's check (`noteSecretCheck`): one result on both pages. Phones: a read-only pointer only.

@@ -1,0 +1,18 @@
+/* preview-list: the Preview tab's list of pages and dev servers (PreviewList.tsx). */
+.pl { display: flex; flex-direction: column; min-height: 100%; }
+.pl-title { font-weight: 600; }
+.pl-sec { padding: 8px 8px 4px; }
+.pl-sec h3 { margin: 6px 8px 6px; font-size: var(--fs-xs); font-weight: 600; color: var(--ink-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.pl-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 2px 8px; border-radius: var(--radius-sm); }
+.pl-row:hover, .pl-row.on { background: var(--surface-hover); }
+.pl-row > svg { width: 14px; height: 14px; flex: none; color: var(--ink-muted); }
+.pl-main { flex: 1; min-width: 0; height: auto; min-height: 34px; padding: 4px 0; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; background: none; text-align: left; }
+.pl-main:hover { background: none; }
+.pl-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); color: var(--ink); }
+.pl-sub { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-xs); color: var(--ink-muted); font-family: var(--font-mono); }
+.pl-when { font-size: var(--fs-xs); color: var(--ink-faint); flex: none; }
+.pl-note { margin: 4px 8px 8px; font-size: var(--fs-sm); color: var(--ink-muted); }
+.pl-note.err, .pl-err p { color: var(--danger); }
+.pl-err { flex-basis: 100%; padding: 0 0 6px 22px; font-size: var(--fs-sm); }
+.pl-err p { margin: 0 0 4px; }
+.pl-err pre { margin: 0; max-height: 160px; overflow: auto; padding: 8px; border-radius: var(--radius-sm); background: var(--surface-strong); font-family: var(--font-mono); font-size: var(--fs-xs); white-space: pre-wrap; }

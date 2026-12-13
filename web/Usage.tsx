@@ -1,4 +1,4 @@
-// Settings › Usage (⇧U): where the Claude capacity went, from the service's usage ledger (GET /api/usage).
+// Settings › Usage and costs (⇧U): where the Claude capacity went, from the service's usage ledger (GET /api/usage).
 // Shares per person (admins only), per kind (task turns, workflow runs, subagents, orchestrator, …), per category
 // (coding, ops, …: a small model on OpenRouter sorts each task) and per model, the reasons the limits fill fast, and
 // the tasks that cost most. Cost is the list price of the tokens (a price list the service fetches every 12 hours,
@@ -8,7 +8,7 @@
 import { keyAway } from "./surface.tsx";
 import { useEffect, useState } from "react";
 import { api, type Account, type UsagePlanList, type UsageShare, type UsageSummary, type UsageVendor } from "./api.ts";
-import { SetGroup, SetTitle } from "./Settings.tsx";
+import { SetAdvanced, SetGroup, SetTitle } from "./Settings.tsx";
 import { Progress, Select, Segmented, Badge, Button, Card, IconButton, SkeletonRows } from "./ui.tsx";
 import { UsageBars } from "./dialogs.tsx";
 import { personColor, personName } from "./team.ts";
@@ -273,7 +273,7 @@ export function UsagePage({ onOpenTask }: { onOpenTask?: (id: string) => void })
   }, [month, thisMonth]);
   return (
     <>
-      <SetTitle title={tr("Usage")}>
+      <SetTitle title={tr("Usage and costs")}>
         <Segmented
           as="span"
           label={tr("Period")}
@@ -347,14 +347,31 @@ export function UsagePage({ onOpenTask }: { onOpenTask?: (id: string) => void })
           )}
           {s.fees.length > 0 && <Subscriptions s={s} onChange={() => setReload((n) => n + 1)} />}
           {s.paid.length > 0 && (
-            <SetGroup title={tr("Paid per use")} tip={`${tr("What the calls paid per use cost, per model.")} ${priceNote(s)}`}>
+            <SetGroup title={tr("Pay-per-use costs")} tip={`${tr("What the calls paid per use cost, per model.")} ${priceNote(s)}`}>
               <Bars rows={s.paid} />
             </SetGroup>
           )}
+          <SetGroup title={tr("Most expensive tasks")}>
+            {s.top.map((t) => (
+              <div key={t.id} className={`mrow utop ${onOpenTask && !t.id.includes(":") ? "link" : ""}`} onClick={() => onOpenTask && !t.id.includes(":") && onOpenTask(t.id)}>
+                <div className="mrow-main">
+                  {s.scope === "all" && t.person && <span className="udot" style={{ background: personColor(t.person) }} data-tip={s.people.find((p) => p.id === t.person)?.label} />}
+                  <span className="mrow-name">{t.title}</span>
+                  <span className="mrow-fill" />
+                  <Badge>{s.categories.find((c) => c.id === t.category)?.label ?? t.category}</Badge>
+                  <b className="utop-cost">{money(t.cost)}</b>
+                </div>
+                <div className="utop-why muted">
+                  {t.why} · {tr("{n} calls · {ctx} avg · {hits} cache hits", { n: t.calls.toLocaleString(loc()), ctx: kTok(t.avgContext), hits: pct(t.cacheHit) })}
+                </div>
+              </div>
+            ))}
+          </SetGroup>
+          <SetAdvanced title={tr("Details")} groups>
           <SetGroup title={tr("Per kind")} tip={tr("Task turns: your tasks' own sessions. Workflow runs: scheduled runs. Orchestrator and router calls are recorded from 3 Dec on.")}>
             <Bars rows={s.kinds} />
           </SetGroup>
-          <SetGroup title={tr("Per category")} note={s.classifying ? tr("Sorting new tasks…") : undefined} tip={tr("A small model on OpenRouter sorts each task once.")}>
+          <SetGroup title={tr("Per category")} foot={s.classifying ? tr("Sorting new tasks…") : undefined} tip={tr("A small model on OpenRouter sorts each task once.")}>
             <Bars rows={s.categories} />
           </SetGroup>
           <SetGroup title={tr("Why the limits fill fast")}>
@@ -385,22 +402,7 @@ export function UsagePage({ onOpenTask }: { onOpenTask?: (id: string) => void })
               <span className="ubar-val">{pct(s.stats.night)}</span>
             </div>
           </SetGroup>
-          <SetGroup title={tr("Top tasks")}>
-            {s.top.map((t) => (
-              <div key={t.id} className={`mrow utop ${onOpenTask && !t.id.includes(":") ? "link" : ""}`} onClick={() => onOpenTask && !t.id.includes(":") && onOpenTask(t.id)}>
-                <div className="mrow-main">
-                  {s.scope === "all" && t.person && <span className="udot" style={{ background: personColor(t.person) }} data-tip={s.people.find((p) => p.id === t.person)?.label} />}
-                  <span className="mrow-name">{t.title}</span>
-                  <span className="mrow-fill" />
-                  <Badge>{s.categories.find((c) => c.id === t.category)?.label ?? t.category}</Badge>
-                  <b className="utop-cost">{money(t.cost)}</b>
-                </div>
-                <div className="utop-why muted">
-                  {t.why} · {tr("{n} calls · {ctx} avg · {hits} cache hits", { n: t.calls.toLocaleString(loc()), ctx: kTok(t.avgContext), hits: pct(t.cacheHit) })}
-                </div>
-              </div>
-            ))}
-          </SetGroup>
+          </SetAdvanced>
         </>
       )}
     </>

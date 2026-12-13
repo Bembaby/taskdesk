@@ -1,8 +1,9 @@
 // The conversation of one task, laid out like Claude Code desktop.
+import { ariaKeys } from "./keys.ts";
 import { withFace } from "./botface.ts";
 import { BotFace, parseFace } from "./BotFace.tsx";
 import { deferSend, keptKey, RefChips, useAttachments } from "./Attach.tsx";
-import { deleteRef, dropRef, goneRefs, imageRef, insertRef, parseFileLine, refParts } from "./imagerefs.ts";
+import { dropRef, goneRefs, imageRef, insertRef, parseFileLine, refParts } from "./imagerefs.ts";
 import { DictationState, useDictation, useVoice, VoiceBar, VoiceError, VoiceHead, VoiceLive, VoiceMic, VOICE_CANCEL, VOICE_RETRY, isVoiceCancelKey, isVoiceKey, isVoiceRetryKey } from "./Voice.tsx";
 import { around, dictate, insertAt, showBox, takeWorking, type Dictated } from "./voicetext.ts";
 import { watchDictationEdits } from "./dictlearn.ts";
@@ -26,7 +27,8 @@ import {
 } from "./api.ts";
 import { remindAtOf } from "./when.ts";
 import { pickName, splitPicks, type PickedShown } from "./picker.ts";
-import { ArtifactCards, artifactsIn, isArtifact, PICKED_EVENT, type PickedDetail } from "./Artifact.tsx";
+import { ArtifactCards, artifactsIn, isArtifact, PICK_NOTE_EVENT, PICKED_EVENT, type PickedDetail, type PickNoteDetail } from "./Artifact.tsx";
+import { SHOT_EVENT, type ShotDetail } from "./shot.ts";
 import { I } from "./icons.tsx";
 import { Badge, Button, Chip, Dialog, IconButton, Kbd } from "./ui.tsx";
 import { Button as UiButton } from "./components/ui/button.tsx";
@@ -74,6 +76,7 @@ const tipFor = (task: Task, action: OwnerAction, tip: string) => (canDo(task, ac
 const ASK_KEY = "taskdesk:ask";
 
 import { toItems, type Ev, type Item, type Tool } from "./chatitems.ts";
+import { StackRow } from "./Stack.tsx";
 
 /** An "Explain" click as a short message: only what it asks about, not the whole instruction to the agent. */
 function explainText(text: string): string {
@@ -802,6 +805,8 @@ function AnsweredWith({ ev, answer }: { ev: Ev<"ask">; answer?: CardAnswer }) {
         </span>
       </div>
     );
+  // The orchestrator answered it in the person's place: they never saw it (#1218).
+  if (ev.byOrchestrator) return <div className="fold-answer muted">{tr("Answered by Taskdesk")}</div>;
   if (!answer) return null;
   const picked = answer.picked.flatMap((i) => (ev.options[i] ? [{ o: ev.options[i], i }] : []));
   // Like Claude's: each picked option as a row with its letter, label, description and a check.
@@ -894,6 +899,7 @@ export function AskCard({
           )}
         </div>
       )}
+      {ev.byOrchestrator && <AnsweredWith ev={ev} />}
       {answer && !ev.closed && (answer.picked.length ? answer.note && <div className="fold-answer flush"><span className="fold-note">{answer.note}</span></div> : <AnsweredWith ev={ev} answer={answer} />)}
       {ev.commands.length > 0 && (
         <div className="cmds">
@@ -1496,8 +1502,9 @@ function RewindDialog({ task, events, start, onClose, onRestored }: {
                   disabled={busy || !allowed(c)}
                   tip={tr(c.tip)}
                   onClick={() => void run(c)}
+                  aria-keyshortcuts={ariaKeys(c.key)}
                 >
-                  <Kbd>{c.key}</Kbd> {tr(c.label)}
+                  <Kbd hint>{c.key}</Kbd> {tr(c.label)}
                 </Button>
               ))}
             </div>
@@ -1598,6 +1605,9 @@ export function Chat(props: {
   onShell: () => void;
   onOpenClaude: () => void;
   onTogglePanel: () => void;
+  /** The tabbed side panel (RightPanel.tsx) is open: it and Details take turns in the right column. */
+  sidePanelOpen?: boolean;
+  onToggleSidePanel?: () => void;
   /** Server mode: a button for the server browser's live view (⇧B), like on the iPhone; the globe (Chrome next to Taskdesk) stays. */
   onServerBrowser?: () => void;
   next?: { keys: string; left: number; run: () => void };
@@ -1620,8 +1630,9 @@ export function Chat(props: {
     setSwitchingTo(null);
   }, [task.id, task.pending, task.provider]);
   const canSwitchModel = task.pending === "limit" && task.status === "input" && !task.incognito && !task.limitLogin && canDo(task, "model");
-  const freeOffers = useMemo(() => (canSwitchModel ? freeFallbacks(providers, task.provider) : []), [canSwitchModel, providers, task.provider]);
-  const creditOffers = useMemo(() => (canSwitchModel ? creditFallbacks(providers, task.provider) : []), [canSwitchModel, providers, task.provider]);
+  const awayPlace = !!task.place && task.place !== "mac";
+  const freeOffers = useMemo(() => (canSwitchModel ? freeFallbacks(providers, task.provider, undefined, awayPlace) : []), [canSwitchModel, providers, task.provider, awayPlace]);
+  const creditOffers = useMemo(() => (canSwitchModel ? creditFallbacks(providers, task.provider, undefined, awayPlace) : []), [canSwitchModel, providers, task.provider, awayPlace]);
   const fallbackOffers = freeOffers.length > 0 ? freeOffers : creditOffers;
   const currentProviderName = useMemo(
     () => providers.find((p) => p.id === (task.provider || "claude"))?.name ?? (task.provider || "Claude"),
@@ -2059,6 +2070,39 @@ export function Chat(props: {
     window.addEventListener(PICKED_EVENT, on);
     return () => window.removeEventListener(PICKED_EVENT, on);
   }, [task.id, addFiles, addPick]);
+  // A comment typed on an element already in the reply box (the preview's comment field): right after its image label,
+  // or with the element itself when it has no picture.
+  const itemsRef = useRef(files.items);
+  itemsRef.current = files.items;
+  const commentPick = files.commentPick;
+  useEffect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<PickNoteDetail>).detail;
+      if (d?.taskId !== task.id || !d.note.trim()) return;
+      const note = d.note.trim();
+      const n = itemsRef.current.filter((it) => it.preview).findIndex((it) => it.pick === d.pick) + 1;
+      if (n <= 0) return void commentPick(d.pick, note);
+      const label = imageRef(n);
+      setDraft((cur) => {
+        const at = cur.indexOf(label);
+        if (at < 0) return cur.trim() ? `${cur.trimEnd()}\n${label} ${note}\n` : `${label} ${note}\n`;
+        const end = at + label.length;
+        return `${cur.slice(0, end).replace(/ $/, "")} ${note}\n${cur.slice(end).replace(/^[ \n]/, "")}`;
+      });
+      onOpenComposer();
+    };
+    window.addEventListener(PICK_NOTE_EVENT, on);
+    return () => window.removeEventListener(PICK_NOTE_EVENT, on);
+  }, [task.id, commentPick, onOpenComposer]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A screenshot from the preview or the server browser ("Attach to chat"): an image chip like a pasted one.
+  useEffect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<ShotDetail>).detail;
+      if (d?.taskId === task.id && d.file) addFiles([d.file]);
+    };
+    window.addEventListener(SHOT_EVENT, on);
+    return () => window.removeEventListener(SHOT_EVENT, on);
+  }, [task.id, addFiles]);
   // Dropped or pasted files need the reply box, so it opens for them: only when files come in. Files already there
   // never reopen it, so esc folds a box with an attachment (it reopened at once and esc did nothing).
   const fileCount = useRef(files.items.length);
@@ -2404,8 +2448,8 @@ export function Chat(props: {
                 {duration(Math.max(0, now - task.turnStartedAt))}
               </span>
             )}
-            <UiButton type="button" variant="link" size="sm" className="link-btn" data-hint="stop" onClick={() => actions.stop(task)}>
-              {tr("Stop")} <Kbd>X</Kbd>
+            <UiButton type="button" variant="link" size="sm" className="link-btn" data-hint="stop" onClick={() => actions.stop(task)} aria-keyshortcuts={ariaKeys("X")}>
+              {tr("Stop")} <Kbd hint>X</Kbd>
             </UiButton>
           </div>
           )}</Ticking>
@@ -2413,8 +2457,8 @@ export function Chat(props: {
         {canResume(task) && task.status !== "archived" && (
           <div className="working resume-line">
             <span className="muted">{task.pending === "error" ? tr("The agent stopped after an error") : tr("The agent stopped")}</span>
-            <UiButton type="button" variant="link" size="sm" className="link-btn" onClick={() => actions.resume(task)} data-tip={tr("Let the agent go on where it stopped · X")}>
-              {tr("Resume")} <Kbd>X</Kbd>
+            <UiButton type="button" variant="link" size="sm" className="link-btn" onClick={() => actions.resume(task)} data-tip={tr("Let the agent go on where it stopped · X")} aria-keyshortcuts={ariaKeys("X")}>
+              {tr("Resume")} <Kbd hint>X</Kbd>
             </UiButton>
           </div>
         )}
@@ -2573,6 +2617,8 @@ export function Chat(props: {
       // An open card shows at the end of the chat (OpenCards); a past one stays here, whole.
       if (live && askIsOpen(ev) && !byMsg.has(ev.id)) return null;
       return <AskCard key={ev.id} ev={ev} task={task} by={isMultiplayer() ? answeredBy(events ?? [], ev.id, task) : undefined} runs={cardRuns(events ?? [], ev)} answer={answers[ev.id]} />;
+    case "stack":
+      return <StackRow key={ev.id} stack={ev} />;
     case "done":
       return ev.id === dock.done?.id ? null : <DoneCard key={ev.id} ev={ev} answer={dones[ev.id]} />;
     case "orchestrator":
@@ -2795,6 +2841,9 @@ export function Chat(props: {
                 <I.server />
               </IconButton>
             )}
+          </div>
+          {/* Details and the side panel take turns in the right column: both buttons always show (also in a narrow header). */}
+          <div className="panel-toggles">
             <IconButton
               on={!!props.panelOpen}
               onClick={props.onTogglePanel}
@@ -2803,6 +2852,16 @@ export function Chat(props: {
             >
               <I.panel />
             </IconButton>
+            {props.onToggleSidePanel && (
+              <IconButton
+                on={!!props.sidePanelOpen}
+                onClick={props.onToggleSidePanel}
+                tip={tr("Side panel · ⇧⌘\\")}
+                label={tr("Side panel")}
+              >
+                <I.sidePanel />
+              </IconButton>
+            )}
           </div>
           <HeadMenu
             items={[
@@ -2816,6 +2875,7 @@ export function Chat(props: {
                 off: !canDo(task, task.status === "archived" ? "unarchive" : "archive"),
               },
               { icon: I.panel, label: props.panelOpen ? tr("Hide details") : tr("Details: folder, model, files"), keys: "⌘\\", run: props.onTogglePanel },
+              ...(props.onToggleSidePanel ? [{ icon: I.sidePanel, label: props.sidePanelOpen ? tr("Hide the side panel") : tr("Side panel: preview, changes, files, terminal"), keys: "⇧⌘\\", run: props.onToggleSidePanel }] : []),
               // An incognito task has no folder on the server: no terminal, no CLI TUI (server/incognito.ts).
               ...(!task.incognito
                 ? [
@@ -2921,6 +2981,10 @@ export function Chat(props: {
                   ? tr("The Claude login expired. Sign in again (or switch the account), then reply to go on.")
                   : creditOffers.length > 0
                     ? tr("Usage limit reached on all resetting providers. Continue with a credit-based provider or switch account.")
+                    : task.limitSignedOut && task.incognito && task.provider && task.provider !== "claude"
+                      ? tr("{provider} needs an API key in an incognito task: its sign-in stays out of the box. Add a key (⇧A → {provider} → API key) or start the task without incognito.", { provider: currentProviderName })
+                    : task.limitSignedOut && task.provider && task.provider !== "claude"
+                      ? tr("{provider} is not signed in here. Sign in (⇧A → {provider}) or switch the provider, then reply to go on.", { provider: currentProviderName })
                     : task.provider && task.provider !== "claude"
                       ? tr("{provider} hit its usage limit. Switch the account or provider and the task goes on.", { provider: currentProviderName })
                       : tr("The Claude account hit its usage limit. Switch the account and the task goes on.")}
@@ -3031,17 +3095,6 @@ export function Chat(props: {
                   e.preventDefault();
                   moveQuote(e.key === "ArrowUp" ? -1 : 1);
                   return;
-                }
-                // An image label goes as a whole, like a chip (imagerefs.ts).
-                const ta = e.currentTarget;
-                if ((e.key === "Backspace" || e.key === "Delete") && ta.selectionStart === ta.selectionEnd && !e.altKey && !e.metaKey && !e.ctrlKey) {
-                  const r = deleteRef(ta.value, ta.selectionStart, e.key === "Backspace");
-                  if (r) {
-                    e.preventDefault();
-                    setDraft(r.text);
-                    requestAnimationFrame(() => composerRef.current?.setSelectionRange(r.caret, r.caret));
-                    return;
-                  }
                 }
                 if (slashItems && !e.altKey && !e.metaKey && !e.ctrlKey && !e.nativeEvent.isComposing) {
                   const n = slashItems.length;
@@ -3182,14 +3235,14 @@ function HeadMenu({ items }: { items: { icon?: () => ReactNode; label: string; k
         </DropdownMenuTrigger>
         <DropdownMenuContent className="head-menu-list">
           {items.map((it) => (
-            <DropdownMenuItem key={it.label} disabled={it.off} title={it.hint} onSelect={() => it.run()}>
+            <DropdownMenuItem key={it.label} disabled={it.off} title={it.hint} onSelect={() => it.run()} aria-keyshortcuts={ariaKeys(it.keys)}>
               {it.icon && (
                 <span className="head-menu-ico" aria-hidden>
                   <it.icon />
                 </span>
               )}
               <span className="head-menu-label">{it.label}</span>
-              {it.keys && <Kbd>{it.keys}</Kbd>}
+              {it.keys && <Kbd hint>{it.keys}</Kbd>}
             </DropdownMenuItem>
           ))}
         </DropdownMenuContent>

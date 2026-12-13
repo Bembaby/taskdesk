@@ -14,12 +14,15 @@ export type InboxSearch = {
   /** -word: none may match. */
   not: string[];
   from: string[];
+  notFrom: string[];
   to: string[];
+  notTo: string[];
   subject: string[];
+  notSubject: string[];
   unread?: boolean;
   starred?: boolean;
   attachment?: boolean;
-  in?: "inbox" | "done" | "snoozed";
+  in?: "inbox" | "done" | "snoozed" | "not_snoozed";
   /** The tokens as typed (the channels' own search gets them). */
   tokens: Token[];
 };
@@ -55,7 +58,7 @@ function tokens(q: string): Token[] {
 
 /** Reads what the person typed. Pure. */
 export function parseSearch(q: string): InboxSearch {
-  const s: InboxSearch = { terms: [], not: [], from: [], to: [], subject: [], tokens: tokens(q) };
+  const s: InboxSearch = { terms: [], not: [], from: [], notFrom: [], to: [], notTo: [], subject: [], notSubject: [], tokens: tokens(q) };
   for (const t of s.tokens) {
     const v = norm(t.value.trim());
     if (!t.key) {
@@ -64,15 +67,15 @@ export function parseSearch(q: string): InboxSearch {
       continue;
     }
     if (!v) continue;
-    if (t.key === "from") s.from.push(v);
-    else if (t.key === "to" || t.key === "cc") s.to.push(v);
-    else if (t.key === "subject") s.subject.push(v);
+    if (t.key === "from") (t.neg ? s.notFrom : s.from).push(v);
+    else if (t.key === "to" || t.key === "cc") (t.neg ? s.notTo : s.to).push(v);
+    else if (t.key === "subject") (t.neg ? s.notSubject : s.subject).push(v);
     else if (t.key === "is" && (v === "unread" || v === "read")) s.unread = (v === "unread") !== t.neg;
     else if (t.key === "is" && v === "starred") s.starred = !t.neg;
     else if (t.key === "has" && (v === "attachment" || v === "attachments")) s.attachment = !t.neg;
     else if (t.key === "in" && v === "inbox") s.in = t.neg ? "done" : "inbox";
     else if (t.key === "in" && (v === "done" || v === "archive" || v === "archived")) s.in = t.neg ? "inbox" : "done";
-    else if (t.key === "in" && (v === "later" || v === "snoozed")) s.in = "snoozed";
+    else if (t.key === "in" && (v === "later" || v === "snoozed")) s.in = t.neg ? "not_snoozed" : "snoozed";
     // Anything else (after:, label:, in:anywhere, …) only Gmail's own search reads.
   }
   return s;
@@ -80,7 +83,7 @@ export function parseSearch(q: string): InboxSearch {
 
 /** Whether the query asks for anything the Inbox can check itself. */
 export const searchesLocally = (s: InboxSearch) =>
-  !!(s.terms.length || s.not.length || s.from.length || s.to.length || s.subject.length || s.unread !== undefined || s.starred !== undefined || s.attachment !== undefined || s.in);
+  !!(s.terms.length || s.not.length || s.from.length || s.notFrom.length || s.to.length || s.notTo.length || s.subject.length || s.notSubject.length || s.unread !== undefined || s.starred !== undefined || s.attachment !== undefined || s.in);
 
 const has = (hay: string, v: string) => norm(hay).includes(v);
 const textOf = (m: InboxMessage) => [m.from, m.text, m.to ?? "", ...(m.files ?? [])].join("\n");
@@ -90,6 +93,7 @@ export function matchThread(t: InboxThread & { starred?: boolean }, s: InboxSear
   if (!searchesLocally(s)) return false;
   const snoozed = !!t.snoozeUntil && t.snoozeUntil > now;
   if (s.in === "snoozed" && !snoozed) return false;
+  if (s.in === "not_snoozed" && snoozed) return false;
   if (s.in === "done" && (t.state !== "done" || snoozed)) return false;
   if (s.in === "inbox" && (t.state === "done" || snoozed)) return false;
   if (s.unread !== undefined && !!t.unread !== s.unread) return false;
@@ -97,15 +101,18 @@ export function matchThread(t: InboxThread & { starred?: boolean }, s: InboxSear
   if (s.attachment !== undefined && t.messages.some((m) => m.files?.length) !== s.attachment) return false;
   const subject = t.subject ?? "";
   if (!s.subject.every((v) => has(subject, v))) return false;
-  if (s.from.length) {
+  if (s.notSubject.some((v) => has(subject, v))) return false;
+  if (s.from.length || s.notFrom.length) {
     const senders = [...t.people, ...t.messages.filter((m) => !m.fromMe).flatMap((m) => [m.from, m.addr ?? ""])].join("\n");
     const mine = t.messages.some((m) => m.fromMe);
     if (!s.from.every((v) => (v === "me" ? mine : has(senders, v)))) return false;
+    if (s.notFrom.some((v) => (v === "me" ? mine : has(senders, v)))) return false;
   }
-  if (s.to.length) {
+  if (s.to.length || s.notTo.length) {
     const to = t.messages.map((m) => m.to ?? "").join("\n");
     const toMe = t.messages.some((m) => !m.fromMe);
     if (!s.to.every((v) => (v === "me" ? toMe : has(to, v)))) return false;
+    if (s.notTo.some((v) => (v === "me" ? toMe : has(to, v)))) return false;
   }
   if (s.terms.length || s.not.length) {
     const hay = norm([subject, t.people.join("\n"), t.summary ?? "", ...t.messages.map(textOf)].join("\n"));

@@ -1,0 +1,373 @@
+{
+  "about": "The decision stack on every client. web/stack.test.ts, ios/TaskdeskTests/StackTests.swift and android/app/src/test/java/dev/taskdesk/mobile/StackRuleTest.kt run every case. fn names the function of web/stack.ts; stack is the shared stack below unless a case has its own.",
+  "stack": {
+    "title": "PR round 2",
+    "cards": [
+      {
+        "id": "a",
+        "question": "Q a",
+        "links": [],
+        "options": [
+          {
+            "label": "Merge"
+          },
+          {
+            "label": "Later"
+          }
+        ],
+        "rev": 1,
+        "state": "done",
+        "decision": {
+          "option": 0,
+          "label": "Merge",
+          "reply": "Merge",
+          "at": 1
+        }
+      },
+      {
+        "id": "b",
+        "question": "Q b",
+        "links": [],
+        "options": [
+          {
+            "label": "Merge"
+          },
+          {
+            "label": "Later"
+          }
+        ],
+        "rev": 1,
+        "state": "open"
+      },
+      {
+        "id": "c",
+        "question": "Q c",
+        "links": [],
+        "options": [
+          {
+            "label": "Merge"
+          },
+          {
+            "label": "Later"
+          }
+        ],
+        "rev": 1,
+        "state": "withdrawn",
+        "note": "covered"
+      },
+      {
+        "id": "d",
+        "question": "Q d",
+        "links": [],
+        "options": [
+          {
+            "label": "Merge"
+          },
+          {
+            "label": "Later"
+          }
+        ],
+        "rev": 1,
+        "state": "back",
+        "note": "master moved"
+      },
+      {
+        "id": "e",
+        "question": "Q e",
+        "links": [],
+        "options": [
+          {
+            "label": "Merge"
+          },
+          {
+            "label": "Later"
+          }
+        ],
+        "rev": 1,
+        "state": "open",
+        "after": [
+          "b",
+          "a"
+        ]
+      },
+      {
+        "id": "f",
+        "question": "Q f",
+        "links": [],
+        "options": [
+          {
+            "label": "Merge"
+          },
+          {
+            "label": "Later"
+          }
+        ],
+        "rev": 1,
+        "state": "running",
+        "decision": {
+          "option": 0,
+          "label": "Merge",
+          "reply": "Merge",
+          "at": 1
+        }
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "queue: waiting cards in stack order",
+      "fn": "queueOf",
+      "skipped": [],
+      "want": [
+        "b",
+        "d",
+        "e"
+      ]
+    },
+    {
+      "name": "queue: skipped cards go to the end, in skip order",
+      "fn": "queueOf",
+      "skipped": [
+        "d",
+        "b"
+      ],
+      "want": [
+        "e",
+        "d",
+        "b"
+      ]
+    },
+    {
+      "name": "current: the first waiting card",
+      "fn": "currentOf",
+      "skipped": [],
+      "at": null,
+      "want": "b"
+    },
+    {
+      "name": "current: a decided card the person went back to",
+      "fn": "currentOf",
+      "skipped": [],
+      "at": "a",
+      "want": "a"
+    },
+    {
+      "name": "current: a withdrawn card is never shown",
+      "fn": "currentOf",
+      "skipped": [],
+      "at": "c",
+      "want": "b"
+    },
+    {
+      "name": "next after a pick: the next waiting card in order",
+      "fn": "nextAfter",
+      "skipped": [],
+      "from": "b",
+      "want": "d"
+    },
+    {
+      "name": "next wraps to the first waiting card",
+      "fn": "nextAfter",
+      "skipped": [],
+      "from": "e",
+      "want": "b"
+    },
+    {
+      "name": "next skips skipped cards while others wait",
+      "fn": "nextAfter",
+      "skipped": [
+        "d"
+      ],
+      "from": "b",
+      "want": "e"
+    },
+    {
+      "name": "next: only skipped ones left, they come back",
+      "fn": "nextAfter",
+      "skipped": [
+        "b",
+        "d"
+      ],
+      "from": "e",
+      "want": "b"
+    },
+    {
+      "name": "previous: the card before, decided ones too",
+      "fn": "previousOf",
+      "from": "b",
+      "want": "a"
+    },
+    {
+      "name": "previous skips withdrawn cards",
+      "fn": "previousOf",
+      "from": "d",
+      "want": "b"
+    },
+    {
+      "name": "previous at the start",
+      "fn": "previousOf",
+      "from": "a",
+      "want": null
+    },
+    {
+      "name": "waits for: only the cards not decided yet",
+      "fn": "waitsFor",
+      "card": "e",
+      "want": [
+        "b"
+      ]
+    },
+    {
+      "name": "counts",
+      "fn": "countsOf",
+      "want": {
+        "total": 5,
+        "waiting": 3,
+        "decided": 2,
+        "running": 1,
+        "done": 1,
+        "failed": 0,
+        "withdrawn": 1
+      }
+    },
+    {
+      "name": "position among shown cards",
+      "fn": "positionOf",
+      "card": "d",
+      "want": {
+        "n": 3,
+        "of": 5
+      }
+    },
+    {
+      "name": "the folded line",
+      "fn": "stackLine",
+      "want": "1 done · 1 running · 3 wait · 1 withdrawn"
+    },
+    {
+      "name": "undo on a decided card, ask once it runs",
+      "fn": "undoKind",
+      "card": "f",
+      "want": "ask"
+    },
+    {
+      "name": "no undo on an open card",
+      "fn": "undoKind",
+      "card": "b",
+      "want": null
+    },
+    {
+      "name": "open stack: the newest not closed one with a waiting card",
+      "fn": "openStackOf",
+      "events": [
+        {
+          "id": "s1",
+          "at": 1,
+          "kind": "stack",
+          "title": "old",
+          "cards": [
+            {
+              "id": "x",
+              "question": "Q x",
+              "links": [],
+              "options": [
+                {
+                  "label": "Merge"
+                },
+                {
+                  "label": "Later"
+                }
+              ],
+              "rev": 1,
+              "state": "open"
+            }
+          ]
+        },
+        {
+          "id": "s2",
+          "at": 2,
+          "kind": "stack",
+          "title": "new",
+          "cards": [
+            {
+              "id": "y",
+              "question": "Q y",
+              "links": [],
+              "options": [
+                {
+                  "label": "Merge"
+                },
+                {
+                  "label": "Later"
+                }
+              ],
+              "rev": 1,
+              "state": "open"
+            }
+          ]
+        },
+        {
+          "id": "s3",
+          "at": 3,
+          "kind": "stack",
+          "title": "closed",
+          "cards": [
+            {
+              "id": "z",
+              "question": "Q z",
+              "links": [],
+              "options": [
+                {
+                  "label": "Merge"
+                },
+                {
+                  "label": "Later"
+                }
+              ],
+              "rev": 1,
+              "state": "open"
+            }
+          ],
+          "closed": "Done"
+        }
+      ],
+      "want": "s2"
+    },
+    {
+      "name": "open stack: none when every card is decided",
+      "fn": "openStackOf",
+      "events": [
+        {
+          "id": "s1",
+          "at": 1,
+          "kind": "stack",
+          "title": "t",
+          "cards": [
+            {
+              "id": "x",
+              "question": "Q x",
+              "links": [],
+              "options": [
+                {
+                  "label": "Merge"
+                },
+                {
+                  "label": "Later"
+                }
+              ],
+              "rev": 1,
+              "state": "decided",
+              "decision": {
+                "option": 0,
+                "label": "Merge",
+                "reply": "Merge",
+                "at": 1
+              }
+            }
+          ]
+        }
+      ],
+      "want": null
+    }
+  ]
+}

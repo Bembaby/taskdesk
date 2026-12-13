@@ -35,9 +35,15 @@ object Quotes {
     private val SPACES = Regex("[$WS]+")
     private val LAST_WORD = Regex("[$WS]+[^$WS]*\\z")
 
+    // Elements picked in the preview (web picker.ts PICKED_HEAD): never part of a quote.
+    private const val PICKED = "\nElements picked in the preview ("
+
     /** The person's text without the quote it starts with and without the attached files' list. */
     private fun ownText(text: String): String {
-        return split(withoutFiles(text)).second.trim()
+        var body = withoutFiles(text)
+        val p = body.indexOf(PICKED)
+        if (p >= 0) body = body.substring(0, p)
+        return split(body).second.trim()
     }
 
     /** The text without the attached files' list (its header and "- path" lines); a voice message's transcript comes after it. */

@@ -189,9 +189,9 @@ export function dropLocalCopy(service, name, why = 'replaced') {
 }
 const guardMessage = (name, why) =>
   why === 'archived'
-    ? `No key ${name} (deleted in Settings › Secrets).`
+    ? `No key ${name} (deleted in Settings › Keys).`
     : why === 'conflict'
-      ? `${name} has another value in your vaults than the old copy on this computer, and Taskdesk does not answer: start Taskdesk, then pick the right value in Settings › Secrets.`
+      ? `${name} has another value in your vaults than the old copy on this computer, and Taskdesk does not answer: start Taskdesk, then pick the right value in Settings › Keys.`
       : `${name} is in your vaults${why === 'never' ? ' at "Never for agents"' : why === 'approval' ? ' at "Asks you"' : ' with a newer value'}, and Taskdesk does not answer: start Taskdesk, then run the command again.`
 
 /** A read in the vaults: { value } | { local } (not there, or Taskdesk does not answer: the old copy) | { error }. */
@@ -280,7 +280,7 @@ export function exists(service, name) {
 /** Why a store in the vaults failed, for the person. */
 function setError(r) {
   const url = vaultLink()?.url ?? 'its address'
-  if (r.status === 0) return `Taskdesk does not answer at ${url}, so the key was not stored: keys are kept in your vaults now (Settings › Secrets). Start Taskdesk (or wait until it is back), then run the command again.`
+  if (r.status === 0) return `Taskdesk does not answer at ${url}, so the key was not stored: keys are kept in your vaults now (Settings › Keys). Start Taskdesk (or wait until it is back), then run the command again.`
   if (!fromKitApi(r) || r.status === 401) return `Taskdesk at ${url} does not know this kit's link (an older version, or another Taskdesk), so the key was not stored. Taskdesk renews the link when it starts; run the command again then.`
   return r.body?.error ?? `Taskdesk answered ${r.status}.`
 }
@@ -297,7 +297,7 @@ function writeValue(service, name, value) {
   resetVaultCache()
   dropLocalCopy(service, name, 'replaced')
 }
-/** Deletes a key's old local copy. In the vaults deleting is the person's click (Settings › Secrets): `inVault`
+/** Deletes a key's old local copy. In the vaults deleting is the person's click (Settings › Keys): `inVault`
  *  says whether it is still there. */
 export function removeKey(service, name) {
   const linked = !isInternal(service, name) && vaultLink()

@@ -126,9 +126,11 @@ test('main.cjs restarts only through restart() (Linux: the waiter; Mac and Windo
   const src = fs.readFileSync(path.join(__dirname, 'main.cjs'), 'utf8');
   const direct = src.split('\n').filter((l) => /app\.relaunch\(/.test(l));
   assert.equal(direct.length, 1, direct.join('\n'));
-  assert.match(direct[0], /^\s+app\.relaunch\(opts\);$/);
-  const body = src.slice(src.indexOf('function restart(opts)'), src.indexOf('\n}\n', src.indexOf('function restart(opts)')));
-  assert.match(body, /if \(!LINUX\) \{\s+app\.relaunch\(opts\);\s+return void app\.exit\(0\);/);
-  assert.match(body, /linux\.restartApp\(\{ app, plan: linux\.restartPlan\(\{ appImage: APPIMAGE, args: opts\?\.args \}\)/);
+  assert.match(direct[0], /^\s+app\.relaunch\(\{ args \}\);$/);
+  const body = src.slice(src.indexOf('function restart()'), src.indexOf('\n}\n', src.indexOf('function restart()')));
+  // The new process never gets a taskdesk:// link or --server= of this run (platform.restartArgs, #2204).
+  assert.match(body, /platform\.restartArgs\(process\.argv\.slice\(1\)\)/);
+  assert.match(body, /if \(!LINUX\) \{\s+app\.relaunch\(\{ args \}\);\s+return void app\.exit\(0\);/);
+  assert.match(body, /linux\.restartApp\(\{ app, plan: linux\.restartPlan\(\{ appImage: APPIMAGE, args \}\)/);
   assert.match(src, /setupLinux\(\{[^}]*restart: \(\) => restart\(\)/, 'the AppImage\'s Update Now restarts the same way');
 });

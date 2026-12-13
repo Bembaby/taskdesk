@@ -5,8 +5,8 @@
 // (GetPhoneApp.tsx), so nothing has to be copied to the phone.
 // On a computer that is connected to a server, the phone belongs to the server: this page says so first, and this
 // computer's own code (its private side only) stays folded behind a button.
-// A server on the Taskdesk network (docs/mesh.md) shows the phone join code instead (POST /api/mesh/join, the same as
-// Settings › Places › Taskdesk network › Add a phone; one scan joins and pairs, no Tailscale on the phone). When the
+// A server on the Taskdesk network (docs/mesh.md) shows the phone invite link instead (POST /api/mesh/join, the same as
+// Settings › Environments › Taskdesk network › Add a phone; one scan connects and pairs, no Tailscale on the phone). When the
 // server runs Tailscale too, its code stays one click away ("Use Tailscale instead").
 import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
@@ -30,7 +30,7 @@ export function PairPhone({ onClose, serverHost }: { onClose: () => void; server
   const [link, setLink] = useState<{ url: string; host: string; port: number } | null>(null);
   const [qr, setQr] = useState('');
   const [error, setError] = useState('');
-  // The Taskdesk network: its phone join code (expires) and whether Tailscale's code is offered beside it.
+  // The Taskdesk network: its phone invite link (expires) and whether Tailscale's code is offered beside it.
   const [mesh, setMesh] = useState<{ expires: string; tailscale: boolean } | null>(null);
   const [useTailscale, setUseTailscale] = useState(false);
 
@@ -66,7 +66,8 @@ export function PairPhone({ onClose, serverHost }: { onClose: () => void; server
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
       if (keyAway()) return;
-      if (e.key !== 'Escape') return;
+      // An open ⓘ card takes Esc first (it closes only the card).
+      if (e.key !== 'Escape' || document.querySelector('.infotip.open')) return;
       e.preventDefault();
       e.stopImmediatePropagation();
       onClose();
@@ -121,7 +122,7 @@ export function PairPhone({ onClose, serverHost }: { onClose: () => void; server
       )}
       {showLocal && (
         <div className="mgroup">
-          <div className="mgroup-head" data-tip={mesh ? tr("The device joins this server's own network with it; no Tailscale or other account") : link ? tr('The phone must be on the same Tailscale network as {where}; the app connects to {host}:{port}', { where: tr(here()), host: link.host, port: link.port }) : tr('The phone must be on the same Tailscale network as {where}', { where: tr(here()) })}>
+          <div className="mgroup-head" data-tip={mesh ? tr("The device connects to this server's own network with it; no account needed") : link ? tr('The phone must be on the same Tailscale network as {where}; the app connects to {host}:{port}', { where: tr(here()), host: link.host, port: link.port }) : tr('The phone must be on the same Tailscale network as {where}', { where: tr(here()) })}>
             {serverHost ? tr("This computer's private side: scan it on the phone app's start screen, then confirm in the app") : tr("Scan it on the phone app's start screen, then confirm in the app")}
           </div>
           <p className="mgroup-note">{tr("iPhone: the Camera app opens the code too. Android: scan it on the app's own start screen, not with the camera app.")}</p>
@@ -135,7 +136,7 @@ export function PairPhone({ onClose, serverHost }: { onClose: () => void; server
           )}
           {!error && <p className="mgroup-note pair-warn">{tr("Keep this code private: whoever scans it controls your tasks.")}</p>}
           {!error && mesh && (
-            <p className="mgroup-note">{tr("Valid once, until {time}. No Tailscale needed on the phone.", { time: new Date(mesh.expires).toLocaleTimeString(uiLocale(), { hour: "2-digit", minute: "2-digit" }) })}</p>
+            <p className="mgroup-note">{tr("Valid once, until {time}.", { time: new Date(mesh.expires).toLocaleTimeString(uiLocale(), { hour: "2-digit", minute: "2-digit" }) })}</p>
           )}
           {(mesh?.tailscale || useTailscale) && (
             <div className="mrow">

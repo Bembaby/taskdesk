@@ -24,8 +24,8 @@ import kotlin.concurrent.thread
  * mic is used once. Older Android: no preview.
  */
 object LiveText {
-    /** "auto" (German or English, by the phone's language), "de-DE" or "en-US"; the iPhone's choices. */
-    val languages get() = listOf("auto" to tr("German + English"), "de-DE" to tr("German"), "en-US" to tr("English"))
+    /** "auto" (the phone's language when it is German or English, else English: SettingsRules.liveLocale), "de-DE" or "en-US". */
+    val languages get() = listOf("auto" to tr("The phone's language"), "de-DE" to tr("German"), "en-US" to tr("English"))
     val language = MutableStateFlow("auto")
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("behavior", 0)

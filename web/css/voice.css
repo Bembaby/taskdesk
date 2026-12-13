@@ -1,4 +1,4 @@
-/* Settings › Voice (web/VoiceSettings.tsx): rows with a description line, one grouped
+/* Settings › Dictation (web/VoiceSettings.tsx): rows with a description line, one grouped
    "Transcribe with" dropdown, a dictionary card. */
 .row-form { display: inline-flex; align-items: center; gap: 6px; }
 .speech-engine .select-btn { min-width: 180px; }

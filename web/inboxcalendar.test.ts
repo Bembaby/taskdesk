@@ -2,7 +2,7 @@
 // meeting link, one event's shape, the merge and sort of several accounts.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { dayOf, dayRange, joinKind, joinLink, mergeAgenda, nowIndex, onDay, parseDay, shiftDay, toEvent, zoneOf, type CalEvent } from './inboxcalendar.ts';
+import { dayOf, dayRange, joinKind, joinLink, mergeAgenda, nowIndex, onDay, parseDay, relativeDay, shiftDay, toEvent, zoneOf, type CalEvent } from './inboxcalendar.ts';
 
 const H = 3_600_000;
 
@@ -32,6 +32,22 @@ test('dayOf, shiftDay, parseDay, zoneOf', () => {
   assert.equal(zoneOf('Nowhere/City'), 'UTC');
   assert.equal(zoneOf(undefined), 'UTC');
   assert.equal(zoneOf('Europe/Berlin'), 'Europe/Berlin');
+});
+
+test('relativeDay: Tomorrow and Yesterday follow the calendar arrows across a 23-hour day', () => {
+  const saturday = dayOf(Date.parse('2026-03-28T23:30:00+01:00'), 'Europe/Zurich');
+  const monday = dayOf(Date.parse('2026-03-30T00:30:00+02:00'), 'Europe/Zurich');
+  assert.equal(relativeDay('2026-03-29', saturday), 'Tomorrow');
+  assert.equal(relativeDay(monday, saturday), null);
+  assert.equal(relativeDay('2026-03-29', monday), 'Yesterday');
+  assert.equal(relativeDay(saturday, monday), null);
+});
+
+test('relativeDay: the days either side of a 25-hour Sunday still get their labels', () => {
+  const sunday = dayOf(Date.parse('2026-10-25T00:30:00+02:00'), 'Europe/Zurich');
+  assert.equal(relativeDay('2026-10-24', sunday), 'Yesterday');
+  assert.equal(relativeDay('2026-10-25', sunday), 'Today');
+  assert.equal(relativeDay('2026-10-26', sunday), 'Tomorrow');
 });
 
 test('joinLink: Meet, a conference add-on, then a Zoom, Teams or Webex link in the location or description', () => {

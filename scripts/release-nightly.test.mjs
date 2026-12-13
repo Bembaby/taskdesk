@@ -115,7 +115,7 @@ test('beta notes name the Beta and Stable downloads and the edge switch', () => 
   const t = betaDownloadNotes('owner/repo')
   assert.match(t, /Beta \(this build\).*releases\/tag\/desktop-beta/)
   assert.match(t, /Stable: https:\/\/taskdesk\.dev\/download\.html/)
-  assert.match(t, /Settings › Care › Channel/)
+  assert.match(t, /Settings › Maintenance › Channel/)
 })
 
 test('the status text names the stable candidate, or why there is none', () => {

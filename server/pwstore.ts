@@ -15,7 +15,7 @@
 //   never     the token is only sealed to the devices for "keep": agents can never use it; only the person's own
 //             devices read it.
 //
-// Each device is a key holder of its own: a phone alone, a computer alone (Settings › Passwords › This computer), or
+// Each device is a key holder of its own: a phone alone, a computer alone (Settings › Passwords and keys › This computer), or
 // both. Linking them (the pairing) gives each device the other's vaults: the phone seals its copies to the computer
 // (setMacKey + `setKeepMac`), the computer seals its copies to the phone (`macShareNeeds` + `setKeepPhone`).
 //
@@ -30,10 +30,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createECDH, createHash, randomBytes, randomInt } from 'node:crypto';
 import { DATA_DIR } from './store.ts';
-import { type Sealed, aadFor, isSealed, open, seal } from './sealed.ts';
+import { type Sealed, aadFor, isSealed, keyCode as keyCodeOf, open, seal } from './sealed.ts';
 import { type Manager, decodeToken, encodeToken, managerFor } from './pwmanagers.ts';
 import { type CardMeta, type CardSecrets, type ItemMeta, type ItemSecrets, hostOf, parseTotp, slugOf, totpCode, totpLeft } from './onepass.ts';
-import { byName, macKeyOf, phoneKeyOf, putVault, setPhoneRelease, removeVault as removeLoginVault, renameVault as renameLoginVault, setIndex, tokenHashOf, vaultsOf as loginVaultsOf } from './sitelogins.ts';
+import { type MacKey, COMPUTERS_COMPAT_UNTIL, boxFor, byName, computersOf, macKeyOf, onComputerRemoved, phoneKeyOf, withBox, withoutBox, putVault, setPhoneRelease, removeVault as removeLoginVault, renameVault as renameLoginVault, setIndex, tokenHashOf, vaultsOf as loginVaultsOf } from './sitelogins.ts';
 import { readLoginToken as readVaultToken } from './tokenstore.ts';
 import type { ImportedItem } from './pwimport.ts';
 import { suggestProtected, type SplitSuggestion } from './pwsplit.ts';
@@ -42,7 +42,7 @@ export type Level = 'free' | 'approval' | 'never';
 export const LEVELS: Level[] = ['free', 'approval', 'never'];
 const RANK: Record<Level, number> = { free: 0, approval: 1, never: 2 };
 /** `secret`: a key that programs and agents use (an API key, a token, an OAuth client secret), not typed into a
- *  website: Settings › Secrets, `taskdesk secret`, server/secrets.ts. Its one sealed field is `value`. */
+ *  website: Settings › Keys, `taskdesk secret`, server/secrets.ts. Its one sealed field is `value`. */
 export type Kind = 'login' | 'card' | 'note' | 'passkey' | 'secret';
 export type Field = 'username' | 'password' | 'otp' | 'notes' | 'card' | 'passkey' | 'value';
 const FIELDS: Field[] = ['username', 'password', 'otp', 'notes', 'card', 'passkey', 'value'];
@@ -67,7 +67,7 @@ export type SecretMeta = {
   /** When a new value replaced the one it had: an old copy on the kit's computer is stale (never read, deleted). */
   replaced?: number;
   /** The move found another value for this name in an older store (`from`) than the vaults keep: the person picks
-   *  (Settings › Secrets shows it as needing them); a new value settles it. */
+   *  (Settings › Keys shows it as needing them); a new value settles it. */
   conflict?: { at: number; from: string };
 };
 
@@ -108,8 +108,10 @@ export type StoredVault = {
   createdAt: number;
   /** The token sealed to the phone for "keep" (the phone's own reading; never handed back to the server). */
   keep?: Sealed;
-  /** The same, sealed to the computer's logins key (sitelogins.ts MacKey): the computer's own reading, and what it
-   *  seals to a newly linked phone. */
+  /** The same, sealed to each computer's logins key (sitelogins.ts MacKey; one box per computer, its `kid` says whose):
+   *  that computer's own reading, and what it seals to a newly linked phone. */
+  keepComputers?: Sealed[];
+  /** Before several computers (12.2026): the one computer's box, read into `keepComputers` until COMPUTERS_COMPAT_UNTIL. */
   keepMac?: Sealed;
   from?: SyncFrom;
   /** Source keys of items moved out to a protected vault: re-imports and syncs skip them without keeping any secrets here. */
@@ -123,19 +125,16 @@ const MAX_ITEMS = 20_000;
 
 // ---------- devices ----------
 
-const NO_DEVICE = 'A vault that needs your approval opens on your devices: set up the phone app (Settings › Protected › Website logins) or this computer (Settings › Passwords › This computer) first.';
-/** The computer's logins key, once it is set up (by itself or added by the phone). */
+const NO_DEVICE = 'A vault that needs your approval opens on your devices: set up the phone app (Settings › Protected › Website logins) or this computer (Settings › Passwords and keys › This computer) first.';
+/** The computer the phone's linking is about (its last pairing), once it is set up (by itself or added by the phone). */
 const computerKey = (person: string) => {
   const m = macKeyOf(person);
   return m?.at ? m : undefined;
 };
-/** Whether the person has a device that can hold a vault's key (the phone, the computer). */
-export const hasDevice = (person: string) => !!phoneKeyOf(person) || !!computerKey(person);
-/** The computer's keep copy, only while it is sealed to the computer key the server has now. */
-const keepMacOf = (person: string, v: StoredVault): Sealed | undefined => {
-  const m = computerKey(person);
-  return m && v.keepMac && isSealed(v.keepMac, m.publicKey) ? v.keepMac : undefined;
-};
+/** Whether the person has a device that can hold a vault's key (the phone, any computer). */
+export const hasDevice = (person: string) => !!phoneKeyOf(person) || computersOf(person).length > 0;
+/** A computer's keep copy, only while it is sealed to that computer's key. */
+const keepMacOf = (person: string, v: StoredVault, m: MacKey | undefined = computerKey(person)): Sealed | undefined => (m ? boxFor(v.keepComputers, m.publicKey) : undefined);
 const keepPhoneOf = (person: string, v: StoredVault): Sealed | undefined => {
   const p = phoneKeyOf(person);
   return p && v.keep && isSealed(v.keep, p.publicKey) ? v.keep : undefined;
@@ -161,8 +160,9 @@ export function setKeepMac(person: string, given: unknown): number {
   for (const [slug, box] of Object.entries(given as Record<string, unknown>)) {
     const v = SLUG.test(slug) ? read(person, slug) : null;
     if (!v) continue;
-    if (!isSealed(box, m.publicKey)) throw new Error(`The copy of ${v.name} is not sealed to the computer key.`);
-    v.keepMac = box as Sealed;
+    // Sealed to the computer of the phone's pairing, or to another computer of the person's (one box per computer).
+    if (!isSealed(box, m.publicKey) && !computersOf(person).some((x) => isSealed(box, x.publicKey))) throw new Error(`The copy of ${v.name} is not sealed to the computer key.`);
+    v.keepComputers = withBox(v.keepComputers, box as Sealed);
     write(person, v);
     n++;
   }
@@ -172,10 +172,10 @@ export function setKeepMac(person: string, given: unknown): number {
 /** For linking, on the computer's side: the vaults the phone has no copy of, with the computer's keep copy (the
  *  computer opens them with Touch ID and seals them to the phone key it trusts, then they come back to `setKeepPhone`).
  *  Only when a phone key is there. */
-export function macShareNeeds(person: string): { slug: string; name: string; level: Level; keepMac: Sealed }[] {
-  if (!phoneKeyOf(person)) return [];
+export function macShareNeeds(person: string, m: MacKey | undefined = computerKey(person)): { slug: string; name: string; level: Level; keepMac: Sealed }[] {
+  if (!phoneKeyOf(person) || !m) return [];
   return storedVaults(person).flatMap((v) => {
-    const k = keepMacOf(person, v);
+    const k = keepMacOf(person, v, m);
     return k && !keepPhoneOf(person, v) ? [{ slug: v.slug, name: v.name, level: v.level, keepMac: k }] : [];
   });
 }
@@ -215,11 +215,31 @@ const fileOf = (person: string, slug: string) => {
 function read(person: string, slug: string): StoredVault | null {
   try {
     const v = JSON.parse(fs.readFileSync(fileOf(person, slug), 'utf8')) as StoredVault;
-    return v && v.v === 1 && Array.isArray(v.items) ? v : null;
+    if (!v || v.v !== 1 || !Array.isArray(v.items)) return null;
+    migrateKeep(v);
+    return v;
   } catch {
     return null;
   }
 }
+/** A vault file from before several computers: its one computer box goes into the list (once; not after the day). */
+export function migrateKeep(v: StoredVault, now = Date.now()): boolean {
+  if (!v.keepMac) return false;
+  const box = v.keepMac;
+  if (now < COMPUTERS_COMPAT_UNTIL && typeof box.kid === 'string' && !(v.keepComputers ?? []).some((b) => b.kid === box.kid)) (v.keepComputers ??= []).push(box);
+  delete v.keepMac;
+  return true;
+}
+// A removed computer's keep copies go with it; the other devices keep theirs.
+onComputerRemoved((person, publicKey) => {
+  for (const v of storedVaults(person)) {
+    if (!v.keepComputers?.some((b) => b.kid === keyCodeOf(publicKey))) continue;
+    const rest = withoutBox(v.keepComputers, publicKey);
+    if (rest) v.keepComputers = rest;
+    else delete v.keepComputers;
+    write(person, v);
+  }
+});
 function write(person: string, v: StoredVault) {
   fs.mkdirSync(dirOf(person), { recursive: true, mode: 0o700 });
   const f = fileOf(person, v.slug);
@@ -422,7 +442,9 @@ function applyItem(person: string, v: StoredVault, input: ItemInput & { id?: unk
   }
   if (input.value !== undefined && input.value !== null) {
     if (typeof input.value !== 'string') throw new Error('value must be text.');
-    if (input.value.length > 64 * 1024 || input.value.includes('\0')) throw new Error('That is not a key.');
+    // A connector's sign-in (secrets.ts CRED_SERVICE: a token cache) may be larger than a key.
+    const max = ((input.secret as { service?: unknown } | null | undefined) ?? it.secret)?.service === 'taskdesk-connector' ? 256 : 64;
+    if (input.value.length > max * 1024 || input.value.includes('\0')) throw new Error('That is not a key.');
     if (input.value === '') delete it.fields.value;
     else it.fields.value = sealField(person, v, it.id, 'value', input.value);
   }
@@ -492,7 +514,7 @@ export function phoneVaultsOf(person: string) {
     keep: v.keep ?? null,
     from: v.from ?? null,
     // Secrets (kind `secret`) stay off the phones for now: their apps list and edit website items only, and a phone
-    // that does not know the kind must never turn one into a login. Settings › Secrets on the web has them.
+    // that does not know the kind must never turn one into a login. Settings › Keys on the web has them.
     items: v.items.filter((i) => i.kind !== 'secret').map((i) => ({ id: i.id, kind: i.kind, title: i.title, urls: i.urls, hosts: i.hosts, folder: i.folder ?? null, last4: i.last4 ?? null, exp: i.exp ?? null, updatedAt: i.updatedAt, archived: !!i.archivedAt, versions: i.history?.length ?? 0, fields: i.fields })),
   }));
 }
@@ -707,9 +729,11 @@ function publish(person: string, v: StoredVault, token: string) {
   // Checked before anything is written.
   if (had && had.manager !== 'taskdesk') throw new Error(`A vault "${had.name}" from another password manager uses the same name; rename one of them.`);
   const phone = phoneKeyOf(person);
-  const mac = computerKey(person);
+  const computers = computersOf(person);
   v.keep = phone ? seal(phone.publicKey, token, aadFor('keep', person, v.slug)) : undefined;
-  v.keepMac = mac ? seal(mac.publicKey, token, aadFor('keep', person, v.slug)) : undefined;
+  // Every computer set up gets its own copy (each opens it alone).
+  v.keepComputers = computers.length ? computers.map((m) => seal(m.publicKey, token, aadFor('keep', person, v.slug))) : undefined;
+  delete v.keepMac;
   write(person, v);
   const tier = v.level === 'free' ? 'free' : v.level === 'approval' ? 'request' : null;
   if (had && had.tier !== tier) removeLoginVault(person, v.slug);
@@ -725,7 +749,7 @@ function publish(person: string, v: StoredVault, token: string) {
       tier,
       manager: 'taskdesk',
       ...(phone ? { sealed: seal(phone.publicKey, token, aadFor('release', person, v.slug)) } : {}),
-      ...(mac ? { sealedMac: seal(mac.publicKey, token, aadFor('release', person, v.slug)) } : {}),
+      ...(computers.length ? { sealedMac: computers.map((m) => seal(m.publicKey, token, aadFor('release', person, v.slug))) } : {}),
       tokenHash: tokenHashOf(token),
       index,
     });
@@ -834,7 +858,9 @@ export function overviewOf(person: string) {
     secrets: live(v).filter((i) => i.kind === 'secret').length,
     archived: v.items.length - live(v).length,
     onPhone: !!v.keep,
-    onComputer: !!keepMacOf(person, v),
+    onComputer: computersOf(person).some((m) => !!keepMacOf(person, v, m)),
+    // Which computers hold it (their key codes): Your devices counts what only one computer holds.
+    onComputers: computersOf(person).filter((m) => !!keepMacOf(person, v, m)).map((m) => keyCodeOf(m.publicKey)),
     from: v.from ?? null,
     createdAt: v.createdAt,
   }));
@@ -847,7 +873,7 @@ export function itemsOf(person: string, slug: unknown) {
     const t = readVaultToken(person, v.slug);
     priv = t ? keyOfToken(t).priv : null;
   }
-  // Secrets have a page of their own (Settings › Secrets, server/secrets.ts).
+  // Secrets have a page of their own (Settings › Keys, server/secrets.ts).
   return v.items.filter((i) => i.kind !== 'secret').map((i) => itemView(i, priv ? (openField(person, v, priv, i, 'username') ?? '') : undefined)).sort((a, b) => a.title.localeCompare(b.title));
 }
 
@@ -1107,22 +1133,22 @@ export function agentChange(person: string, a: { op?: string; vault?: string; it
   }
   const it = v.items.find((i) => i.id === a.item_id && !i.archivedAt);
   if (!it) throw new Error('No such item in that vault (item_id from login_list).');
-  if (it.kind === 'secret') throw new Error(`"${it.title}" is a secret: use \`taskdesk secret set|rm ${it.secret?.name ?? ''}\`, or the person changes it in Settings › Secrets.`);
-  if (it.kind !== 'login' && a.op !== 'delete') throw new Error(`"${it.title}" is a ${it.kind}, not a login: only the person changes it (Settings › Passwords).`);
+  if (it.kind === 'secret') throw new Error(`"${it.title}" is a secret: use \`taskdesk secret set|rm ${it.secret?.name ?? ''}\`, or the person changes it in Settings › Keys.`);
+  if (it.kind !== 'login' && a.op !== 'delete') throw new Error(`"${it.title}" is a ${it.kind}, not a login: only the person changes it (Settings › Passwords and keys).`);
   if (a.op === 'edit') {
     // Where a login is filled and what it is called stay the person's: an agent that moves "Bank" to another site
     // could then fill the password there. And an agent never empties a field (the history would be all that is left).
-    if (input.urls !== undefined || input.title !== undefined) throw new Error(`Only the person changes the website or the title of a saved login (Settings › Passwords). Create a new login for another site.`);
+    if (input.urls !== undefined || input.title !== undefined) throw new Error(`Only the person changes the website or the title of a saved login (Settings › Passwords and keys). Create a new login for another site.`);
     const empty = (['username', 'password', 'otp', 'notes'] as const).filter((k) => input[k] === '');
-    if (empty.length) throw new Error(`Only the person empties a field (${empty.join(', ')}) in Settings › Passwords.`);
+    if (empty.length) throw new Error(`Only the person empties a field (${empty.join(', ')}) in Settings › Passwords and keys.`);
     putItem(person, v.slug, { id: it.id, ...input, agent: true });
     const what = Object.entries(input).filter(([, x]) => x !== undefined).map(([k]) => (k === 'urls' ? 'url' : k));
     return { item: it.id, text: `Changed ${what.join(', ') || 'nothing'} of "${it.title}" in ${v.name}${generated ? ' (a new strong password)' : ''}. The old values stay in its history.`, line: `Changed ${what.join(', ')} of the login "${it.title}" in ${v.name}` };
   }
   if (a.op === 'delete') {
-    if (a.archive === false) throw new Error(`Only the person deletes an item for good (Settings › Passwords). Without archive: false it goes to the archive.`);
+    if (a.archive === false) throw new Error(`Only the person deletes an item for good (Settings › Passwords and keys). Without archive: false it goes to the archive.`);
     deleteItem(person, v.slug, it.id, true);
-    return { item: it.id, text: `"${it.title}" is in the archive of ${v.name} now (restorable in Settings › Passwords).`, line: `Moved the login "${it.title}" of ${v.name} to the archive` };
+    return { item: it.id, text: `"${it.title}" is in the archive of ${v.name} now (restorable in Settings › Passwords and keys).`, line: `Moved the login "${it.title}" of ${v.name} to the archive` };
   }
   if (a.op === 'move') {
     const to = mustRead(person, a.to);

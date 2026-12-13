@@ -138,6 +138,8 @@ test('the prompt names the configured folder and no fixed person, path or routin
   assert.match(p, /~\/assistant\/wa\/threads\.md/);
   assert.doesNotMatch(p, /\.claude\/wa/);
   assert.doesNotMatch(p, /\bTim\b|Janik|reminders\.json|7:30/);
+  assert.match(p, /no ask_user for it/, 'the routine question goes out once, not as text and card');
+  assert.match(p, /Never both a question in your text and the same question on ask_user/);
   assert.match(whatsappNote('Cara'), /~\/\.claude\/wa\/threads\.md/);
 });
 
@@ -178,4 +180,89 @@ test('incoming messages of one line go one after the other: a voice note is not 
   void ch.inOrder('line-d', () => new Promise(() => {}));
   await ch.inOrder('line-d', async () => void got.push('after hung'), 20);
   assert.deepEqual(got.slice(-2), ['after failure', 'after hung']);
+});
+
+test('unlink while connect() is awaiting version check aborts without creating a socket', async () => {
+  let resolveVersion!: (v: { version: [number, number, number] }) => void;
+  const versionPromise = new Promise<{ version: [number, number, number] }>((r) => (resolveVersion = r));
+  let onVersionCalled!: () => void;
+  const versionCalled = new Promise<void>((r) => (onVersionCalled = r));
+  let socketsMade = 0;
+  wa.setBaileysForTest({
+    useMultiFileAuthState: async () => ({ state: { creds: {}, keys: {} }, saveCreds: async () => {} }),
+    fetchLatestWaWebVersion: () => {
+      onVersionCalled();
+      return versionPromise;
+    },
+    makeWASocket: () => {
+      socketsMade++;
+      return { ev: { on() {} }, end() {}, logout: async () => {} };
+    },
+    makeCacheableSignalKeyStore: (k: unknown) => k,
+    Browsers: { ubuntu: () => ['Ubuntu', 'Chrome', '1'] },
+    DisconnectReason: { loggedOut: 401, restartRequired: 515 },
+  } as never);
+  try {
+    const linking = wa.link('race-user');
+    await versionCalled;
+    await wa.unlink('race-user');
+    resolveVersion({ version: [2, 3000, 1] });
+    const st = await linking;
+    assert.equal(socketsMade, 0);
+    assert.equal(st.state, 'off');
+  } finally {
+    wa.setBaileysForTest(null);
+  }
+});
+
+// A config.json that does not read is kept as config.json.broken-<time> (setaside.ts), never written over: it holds
+// the allowlist, the people who joined the number, the chat task and the notes folder.
+function quietErrors(): { lines: string[]; done: () => void } {
+  const lines: string[] = [];
+  const was = console.error;
+  console.error = (...a: unknown[]) => void lines.push(a.map(String).join(' '));
+  return { lines, done: () => (console.error = was) };
+}
+const waDir = (person: string) => path.join(dir, 'data', 'whatsapp', person);
+const keptAside = (person: string) => fs.readdirSync(waDir(person)).filter((f) => f.startsWith('config.json.broken-'));
+
+test('a config.json that does not read is kept; the next change writes a new one beside it', () => {
+  fs.mkdirSync(waDir('dana'), { recursive: true });
+  const file = path.join(waDir('dana'), 'config.json');
+  const cut = '{"allow":["15550100"],"taskId":"task_1","guests":{"15550199":"erin"},"notes":".claude/wa"'; // no closing brace
+  fs.writeFileSync(file, cut);
+  const err = quietErrors();
+  try {
+    assert.deepEqual(wa.readConfig('dana'), { allow: [] });
+    wa.invite({ person: 'dana', actor: { kind: 'person', person: 'dana' } } as const, 'frank');
+  } finally {
+    err.done();
+  }
+  const aside = keptAside('dana');
+  assert.equal(aside.length, 1, 'kept once');
+  assert.equal(fs.readFileSync(path.join(waDir('dana'), aside[0]), 'utf8'), cut, 'kept as it was');
+  const now = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.deepEqual(Object.values(now.invites).map((v) => (v as { person: string }).person), ['frank'], 'the new file holds the change');
+  assert.ok(err.lines.some((l) => /config\.json does not read/.test(l) && l.includes(aside[0])), 'one log line names the copy');
+});
+
+test('a config.json that is not an object is kept too; a missing one is a first start', () => {
+  fs.mkdirSync(waDir('gus'), { recursive: true });
+  const file = path.join(waDir('gus'), 'config.json');
+  for (const text of ['[]', 'null', '"15550100"']) {
+    fs.writeFileSync(file, text);
+    const err = quietErrors();
+    try {
+      assert.deepEqual(wa.readConfig('gus'), { allow: [] });
+    } finally {
+      err.done();
+    }
+    const aside = keptAside('gus');
+    assert.equal(aside.length, 1, `${text} kept`);
+    assert.equal(fs.readFileSync(path.join(waDir('gus'), aside[0]), 'utf8'), text);
+    fs.rmSync(path.join(waDir('gus'), aside[0]));
+  }
+  assert.ok(!fs.existsSync(file));
+  assert.deepEqual(wa.readConfig('gus'), { allow: [] });
+  assert.deepEqual(keptAside('gus'), [], 'a missing file sets nothing aside');
 });

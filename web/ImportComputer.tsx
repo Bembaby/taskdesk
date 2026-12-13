@@ -4,6 +4,7 @@
 // computer. Keys: S scans again, L looks for a password export (on a Mac only then: macOS asks for Downloads, Desktop
 // and Documents, and the row says so before), 1–9 tick a part, ⌘↵ imports. The person's own click only (the server
 // refuses agents).
+import { ariaKeys } from "./keys.ts";
 import { keyAway } from "./surface.tsx";
 import { Button } from "./ui/parts.tsx";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
@@ -11,7 +12,7 @@ import { api, type ImportComputerState, type ImportPart, type ImportPartId, type
 import { SetGroup, SetRow } from "./Settings.tsx";
 import { CopyBtn } from "./Chat.tsx";
 import { ago } from "./md.tsx";
-import { firstTicks, partKeys } from "./importcomputer.ts";
+import { firstTicks, partBadge, partKeys } from "./importcomputer.ts";
 import { Notice, Badge, Select, Kbd, SkeletonRows } from "./ui.tsx";
 import { Checkbox } from "./components/ui/checkbox.tsx";
 import { Label } from "./components/ui/label.tsx";
@@ -19,7 +20,7 @@ import { useT } from "./i18n.ts";
 import { inOverlay } from "./typing.ts";
 
 export type ImportOpen = "accounts" | "github" | "passwords" | "mac";
-export type ImportControls = { ticked: number; busy: boolean; reading: boolean; unread: boolean; results: ImportResult[] | null; run: () => void; scan: () => void };
+export type ImportControls = { ticked: number; busy: boolean; reading: boolean; unread: boolean; failed: boolean; results: ImportResult[] | null; run: () => void; scan: () => void };
 
 const stateWord = { done: "Done", skipped: "Skipped", failed: "Failed" } as const;
 const stateBadge = { done: "ok", skipped: "neutral", failed: "bad" } as const;
@@ -29,7 +30,11 @@ export function ImportComputer({
   bindKeys,
   serverHost,
   onControls,
+  fresh = false,
 }: {
+  /** The tour: only a read of this visit counts. An older read the server still has (Settings shows it as "Read
+   *  {when}") is never shown as the tour's result: the screen starts unread. */
+  fresh?: boolean;
   /** Opens a step of this server (an account, GitHub's sign-in, passwords, Your computer); none in the tour. */
   onOpen?: (what: ImportOpen) => void;
   /** The tour owns the keys: it hands them on through this. Without it the list listens itself. */
@@ -47,6 +52,8 @@ export function ImportComputer({
   const [pw, setPw] = useState<{ path: string; vault: string }>({ path: "", vault: "" });
   const [busy, setBusy] = useState<"scan" | "run" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** The last read failed (its reason in `error`): said as such, never as "nothing found". */
+  const [failed, setFailed] = useState(false);
   const [results, setResults] = useState<ImportResult[] | null>(null);
 
   const take = useCallback((s: ImportScan) => {
@@ -62,11 +69,15 @@ export function ImportComputer({
     setBusy("scan");
     setLooking(passwords);
     setError(null);
+    setFailed(false);
     setResults(null);
     api
       .importComputerScan(state?.computer?.id, passwords)
       .then(take)
-      .catch((e) => setError((e as Error).message))
+      .catch((e) => {
+        setError((e as Error).message);
+        setFailed(true);
+      })
       .finally(() => setBusy(null));
   }, [state, take]);
 
@@ -79,13 +90,13 @@ export function ImportComputer({
         setState(s);
         // No read at once: the computer asks before it runs the scan, and that question must come after the
         // person has read what this is for and pressed Read (S), never over the explanation.
-        if (s.scan) take(s.scan);
+        if (s.scan && !fresh) take(s.scan);
       })
       .catch((e) => live && setError((e as Error).message));
     return () => {
       live = false;
     };
-  }, [take]);
+  }, [take, fresh]);
 
   const run = useCallback(() => {
     if (!scan || !ticks.size || busy) return;
@@ -99,11 +110,11 @@ export function ImportComputer({
       .finally(() => setBusy(null));
   }, [scan, ticks, pw, busy]);
   const ready = !!state?.computer?.online && !!scan;
-  const unread = !!state?.computer?.online && !scan;
+  const unread = !!state?.computer?.online && !scan && !failed;
   const scanNow = useCallback(() => doScan(), [doScan]);
   useEffect(() => {
-    onControls?.({ ticked: ready ? ticks.size : 0, busy: !!busy, reading: busy === "scan", unread, results, run, scan: scanNow });
-  }, [onControls, ready, unread, ticks, busy, results, run, scanNow]);
+    onControls?.({ ticked: ready ? ticks.size : 0, busy: !!busy, reading: busy === "scan", unread, failed: failed && !scan, results, run, scan: scanNow });
+  }, [onControls, ready, unread, failed, ticks, busy, results, run, scanNow]);
   const compact = !!onControls;
 
   const toggle = useCallback((id: ImportPartId) => setTicks((t) => {
@@ -170,7 +181,7 @@ export function ImportComputer({
               </Button>
             )}
           </SetRow>
-          <SetRow label={tr("Or from a terminal on your computer")} sub={<>{tr("Copies connectors, keys, memory, skills and rules over SSH:")} <code>{fallback}</code></>}>
+          <SetRow label={tr("Or from a terminal on your computer")} status={<>{tr("Copies connectors, keys, memory, skills and rules over SSH:")} <code>{fallback}</code></>}>
             <CopyBtn text={fallback} tip={tr("Copy the command")} />
           </SetRow>
         </SetGroup>
@@ -184,25 +195,40 @@ export function ImportComputer({
 
   return (
     <>
-      {error && <Notice tone="danger" inline>{error}</Notice>}
+      {error && !failed && <Notice tone="danger" inline>{error}</Notice>}
       <SetGroup
         title={tr("On {name}", { name: computer.name })}
         note={scan && !compact ? tr("Read {when}: names and counts only. Keys go only into this server's key store.", { when: ago(scan.at) }) : undefined}
         actions={
-          <Button busy={busy === "scan"} size="sm" disabled={!!busy} tip={tr("Read your computer again · S")} onClick={() => doScan()}>
-            {busy === "scan" ? tr("Reading…") : scan ? tr("Scan again") : tr("Scan")} <Kbd>S</Kbd>
-          </Button>
+          // In the tour the primary button reads the computer the first time; a second button for the same thing
+          // would only make people wonder which one to press. It shows once a scan is there, to read again.
+          compact && !scan ? undefined : (
+            <Button busy={busy === "scan"} size="sm" disabled={!!busy} tip={scan ? tr("Read your computer again · S") : tr("Read your computer · S")} onClick={() => doScan()} kbd="S">
+              {busy === "scan" ? tr("Reading…") : scan ? tr("Read it again") : tr("Read my computer")}
+            </Button>
+          )
         }
       >
-        {!scan && busy === "scan" && <div className="mrow muted">{tr("Reading what is on {name}…", { name: computer.name })}</div>}
-        {!scan && busy !== "scan" && (
-          <div className="mrow muted">{tr("Read shows what {name} has: only names and counts. {name} asks you once to allow it. Nothing is copied until you tick parts and import.", { name: computer.name })}</div>
+        {busy === "scan" && (!scan || compact) && <div className="mrow muted" role="status">{tr("Reading what is on {name}…", { name: computer.name })}</div>}
+        {!scan && busy !== "scan" && failed && (
+          <div className="mrow import-failed" role="alert">
+            <b>{tr("Could not read {name}", { name: computer.name })}</b>
+            <span className="muted">{error}</span>
+          </div>
         )}
-        {scan?.parts.map((p) => {
+        {!scan && busy !== "scan" && !failed && (
+          <div className="mrow import-unread">
+            <b>{tr("{name} has not been read yet", { name: computer.name })}</b>
+            <span className="muted">{tr("Read shows what {name} has: only names and counts. {name} asks you once to allow it. Nothing is copied until you pick parts and import.", { name: computer.name })}</span>
+          </div>
+        )}
+        {!(compact && busy === "scan") && scan?.parts.map((p) => {
           const r = resultOf(p.id);
+          const badge = partBadge(p);
+          const sub = r ? tr(r.detail) : badge === "none" ? tr("Nothing found on {name}", { name: computer.name }) : p.why && p.why !== p.detail ? `${tr(p.detail)} · ${tr(p.why)}` : tr(p.detail);
           return (
             <Fragment key={p.id}>
-            <SetRow label={tr(p.title)} sub={r ? tr(r.detail) : p.why ? `${tr(p.detail)} · ${tr(p.why)}` : tr(p.detail)} tip={compact ? (r ? tr(r.detail) : tr(p.detail)) : undefined}>
+            <SetRow label={tr(p.title)} status={r || badge === "none" ? sub : undefined} tip={r || badge === "none" ? undefined : compact ? tr(p.detail) : sub}>
               {r ? (
                 <Badge tone={stateBadge[r.state]}>{tr(stateWord[r.state])}</Badge>
               ) : results && p.importable ? (
@@ -210,13 +236,13 @@ export function ImportComputer({
               ) : p.importable ? (
                 <span className="import-tick" data-tip={tr("Import it · {key}", { key: keys[p.id] ?? "" })}>
                   <Label htmlFor={`import-${p.id}`} className="import-tick-key">
-                    <Kbd>{keys[p.id]}</Kbd>
+                    <Kbd hint>{keys[p.id]}</Kbd>
                   </Label>
-                  <Checkbox id={`import-${p.id}`} checked={ticks.has(p.id)} disabled={!!busy} onCheckedChange={() => toggle(p.id)} aria-label={tr("Import {name}", { name: tr(p.title) })} />
+                  <Checkbox id={`import-${p.id}`} aria-keyshortcuts={ariaKeys(keys[p.id])} checked={ticks.has(p.id)} disabled={!!busy} onCheckedChange={() => toggle(p.id)} aria-label={tr("Import {name}", { name: tr(p.title) })} />
                 </span>
               ) : p.look && !results ? (
-                <Button busy={busy === "scan" && looking} size="sm" disabled={!!busy} tip={tr("Look in Downloads, Desktop and Documents · L")} onClick={() => doScan(true)}>
-                  {busy === "scan" && looking ? tr("Looking…") : p.look === "again" ? tr("Look again") : tr("Look for an export file")} <Kbd>L</Kbd>
+                <Button busy={busy === "scan" && looking} size="sm" disabled={!!busy} tip={tr("Look in Downloads, Desktop and Documents · L")} onClick={() => doScan(true)} kbd="L">
+                  {busy === "scan" && looking ? tr("Looking…") : p.look === "again" ? tr("Look again") : tr("Look for an export file")}
                 </Button>
               ) : p.here ? (
                 <Badge tone="ok">{tr("Ready here")}</Badge>
@@ -226,8 +252,10 @@ export function ImportComputer({
                 </Button>
               ) : p.guide ? (
                 <Badge>{tr("Later in the setup")}</Badge>
+              ) : badge === "none" ? (
+                <Badge>{tr("Nothing found")}</Badge>
               ) : (
-                <Badge>{tr("Nothing to import")}</Badge>
+                <Badge tip={p.why ? tr(p.why) : undefined}>{tr("Not available")}</Badge>
               )}
             </SetRow>
             {p.runs && !r && (
@@ -251,8 +279,8 @@ export function ImportComputer({
       {scan && !results && !compact && (
         <div className="import-bar">
           <span className="muted">{ticked.length ? tr("{n} ticked", { n: ticked.length }) : tr("Tick what to import")}</span>
-          <Button busy={busy === "run"} variant="primary" disabled={!ticked.length || !!busy} tip={tr("Import the ticked parts · ⌘↵")} onClick={run}>
-            {busy === "run" ? tr("Importing…") : tr("Import")} <Kbd>⌘↵</Kbd>
+          <Button busy={busy === "run"} variant="primary" disabled={!ticked.length || !!busy} tip={tr("Import the ticked parts · ⌘↵")} onClick={run} kbd="⌘↵">
+            {busy === "run" ? tr("Importing…") : tr("Import")}
           </Button>
         </div>
       )}

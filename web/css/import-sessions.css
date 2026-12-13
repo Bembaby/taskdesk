@@ -1,4 +1,4 @@
-/* Bring in sessions (web/ImportSessions.tsx): the tour's sessions screen and Settings › General. The choice uses the
+/* Bring in sessions (web/ImportSessions.tsx): the tour's sessions screen and Settings › Updates and system. The choice uses the
    tour's choice cards (TourChoice); the pick list is a card with day groups, one row per session. */
 .imp { display: flex; flex-direction: column; gap: 12px; outline: none; }
 .imp-choices { margin: 0; }

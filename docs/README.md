@@ -24,10 +24,10 @@ Let an AI agent install the desktop app from one prompt: [AGENTS-SETUP.md](AGENT
 ## More
 
 - [recipes.md](recipes.md): worked examples to copy, starting with a daily GitHub check that costs nothing on quiet days
-- [mesh.md](mesh.md): the Taskdesk network: your devices reach the server with a join code, no VPN app
+- [mesh.md](mesh.md): the Taskdesk network: your devices reach the server with an invite link, no VPN app
 - [passwords.md](passwords.md): Taskdesk's own password manager for logins, cards and one-time codes
 - [deploy.md](deploy.md): your own server in one step (cloud-init or one command), with the providers and sizes
-- [hosted.md](hosted.md): hosted Taskdesk (pilot): the operator's script that creates a customer's private server and its join code
+- [hosted.md](hosted.md): hosted Taskdesk (pilot): the operator's script that creates a customer's private server and its invite link
 - [security-model.md](security-model.md): who can reach Taskdesk, what agents can see, what leaves the machine
 - [server-parity.md](server-parity.md): what works on a server compared with a local install
 - [iphone.md](iphone.md): build the iPhone and iPad app with your own Apple ID, pair it, push (optional)
@@ -46,6 +46,7 @@ Let an AI agent install the desktop app from one prompt: [AGENTS-SETUP.md](AGENT
 
 ## For contributors
 
+- [windows-wsl.md](windows-wsl.md): develop Taskdesk on Windows with WSL, from a fresh Ubuntu to passing tests
 - [design-system.md](design-system.md): the design system: tokens, shared parts, the gallery `#/design` and the checks (lint, audit, screenshots)
 - [ui.md](ui.md): the UI rules for the web, desktop and phone apps: buttons, form controls, colors, type sizes, screenshots in PRs
 - [session-reattach.md](session-reattach.md): the design that keeps agent sessions on a shared server running through a deploy, and its trade-offs

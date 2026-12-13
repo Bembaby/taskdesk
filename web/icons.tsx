@@ -236,11 +236,18 @@ export const I = {
       <path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M12 18v-6M9.5 14.5L12 12l2.5 2.5" />
     </Svg>
   ),
-  // The preview's element picker: a mouse pointer on a dashed box (like the Claude desktop app's).
+  // Pick an element: a pointer that clicks.
   pick: () => (
     <Svg>
-      <path d="M9 3H5a2 2 0 0 0-2 2v4M3 13v2M13 3h2M19 3a2 2 0 0 1 2 2v2M3 19a2 2 0 0 0 2 2h4"/>
-      <path d="M12 12l3.6 9 1.4-3.9 3.9-1.4z" />
+      <path d="M14 4.1 12 6M5.1 8l-2.9-.8M6 12l-1.9 2M7.2 2.2 8 5.1" />
+      <path d="M9.04 9.69a.5.5 0 0 1 .65-.65l11 4.5a.5.5 0 0 1-.07.95l-4.35 1.04a1 1 0 0 0-.74.74l-1.04 4.35a.5.5 0 0 1-.95.07z" />
+    </Svg>
+  ),
+  // A screenshot of the page.
+  camera: () => (
+    <Svg>
+      <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z" />
+      <circle cx="12" cy="13" r="3" />
     </Svg>
   ),
   artifact: () => (
@@ -378,6 +385,13 @@ export const I = {
       <path d="M8 8v8" />
     </Svg>
   ),
+  /** The tabbed side panel: a right column with a tab bar on top. */
+  sidePanel: () => (
+    <Svg>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M12 4v16M12 8.5h9" />
+    </Svg>
+  ),
   panel: () => (
     <Svg>
       <rect x="3" y="4" width="18" height="16" rx="2" />
@@ -396,6 +410,12 @@ export const I = {
     <Svg size={14}>
       <path d="M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z" />
     </Svg>
+  ),
+  /** GitHub's mark (simple-icons, CC0), filled in the text colour: the GitHub page's tile in Settings. */
+  github: () => (
+    <svg width={14} height={14} viewBox="0 0 1024 1024" fill="currentColor" aria-hidden="true">
+      <path fillRule="evenodd" d="M512 0C229.12 0 0 229.12 0 512c0 226.56 146.56 417.92 350.08 485.76 25.6 4.48 35.2-10.88 35.2-24.32 0-12.16-.64-52.48-.64-95.36-128.64 23.68-161.92-31.36-172.16-60.16-5.76-14.72-30.72-60.16-52.48-72.32-17.92-9.6-43.52-33.28-.64-33.92 40.32-.64 69.12 37.12 78.72 52.48 46.08 77.44 119.68 55.68 149.12 42.24 4.48-33.28 17.92-55.68 32.64-68.48-113.92-12.8-232.96-56.96-232.96-252.8 0-55.68 19.84-101.76 52.48-137.6-5.12-12.8-23.04-65.28 5.12-135.68 0 0 42.88-13.44 140.8 52.48 40.96-11.52 84.48-17.28 128-17.28s87.04 5.76 128 17.28c97.92-66.56 140.8-52.48 140.8-52.48 28.16 70.4 10.24 122.88 5.12 135.68 32.64 35.84 52.48 81.28 52.48 137.6 0 196.48-119.68 240-233.6 252.8 18.56 16 34.56 46.72 34.56 94.72 0 68.48-.64 123.52-.64 140.8 0 13.44 9.6 29.44 35.2 24.32C877.44 929.92 1024 737.92 1024 512 1024 229.12 794.88 0 512 0" />
+    </svg>
   ),
   chevron: () => (
     <Svg size={14}>
@@ -570,6 +590,12 @@ export const I = {
     <Svg size={12}>
       <rect x="5" y="11" width="14" height="10" rx="2" />
       <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+    </Svg>
+  ),
+  key: () => (
+    <Svg size={14}>
+      <circle cx="7.5" cy="15.5" r="4.5" />
+      <path d="M10.7 12.3 20 3M16 7l3 3M14 9l2 2" />
     </Svg>
   ),
   calendar: () => (

@@ -1,4 +1,4 @@
-// Settings › Voice (⌘K "Voice"): where your speech becomes text.  One
+// Settings › Dictation (⌘K "Voice"): where your speech becomes text.  One
 // "Transcribe with" choice (off, Apple's speech on a Mac, a model on this computer or server, a cloud service with your
 // key), silence filtering, filler words and your dictionary. Everything else picks itself: the model for your languages
 // (Recommended / Faster / More accurate from the catalog), the language, the hardware, and the clean-up on a cheap
@@ -7,9 +7,9 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties } from "re
 import { api, type SpeechCloudId, type SpeechPrefs, type SpeechStatus, type SpeechTestResult } from "./api.ts";
 import { micErrorHere, Recorder } from "./voice.ts";
 import { langLocale, useLang, useT } from "./i18n.ts";
-import { SetGroup, SetRow, SetSwitch, SetTitle } from "./Settings.tsx";
+import { SetAdvanced, SetGroup, SetRow, SetSwitch, SetTitle } from "./Settings.tsx";
 import { Button as UiButton } from "./components/ui/button.tsx";
-import { Badge, Button, Dialog, IconButton, Notice, Select, SkeletonRows, Switch, type SelectOption } from "./ui.tsx";
+import { Badge, Button, Dialog, IconButton, InfoTip, Notice, Select, SkeletonRows, Switch, type SelectOption } from "./ui.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { Embedded } from "./surface.tsx";
 import { I } from "./icons.tsx";
@@ -26,7 +26,7 @@ const GrokMark = () => (
     <path d="M9.27 15.29l7.978-5.897c.391-.29.95-.177 1.137.272.98 2.369.542 5.215-1.41 7.169-1.951 1.954-4.667 2.382-7.149 1.406l-2.711 1.257c3.889 2.661 8.611 2.003 11.562-.953 2.341-2.344 3.066-5.539 2.388-8.42l.006.007c-.983-4.232.242-5.924 2.75-9.383.06-.082.12-.164.179-.248l-3.301 3.305v-.01L9.267 15.292M7.623 16.723c-2.792-2.67-2.31-6.801.071-9.184 1.761-1.763 4.647-2.483 7.166-1.425l2.705-1.25a7.808 7.808 0 00-1.829-1A8.975 8.975 0 005.984 5.83c-2.533 2.536-3.33 6.436-1.962 9.764 1.022 2.487-.653 4.246-2.34 6.022-.599.63-1.199 1.259-1.682 1.925l7.62-6.815" />
   </svg>
 );
-/** The cloud service Settings › Voice recommends: its free tier needs no card (Google AI Studio key). */
+/** The cloud service Settings › Dictation recommends: its free tier needs no card (Google AI Studio key). */
 const RECOMMENDED_CLOUD: SpeechCloudId = "gemini";
 
 const CLOUD_ICON: Record<SpeechCloudId, () => React.ReactNode> = {
@@ -119,7 +119,7 @@ export function VoicePage({ flash, server }: { flash: (text: string) => void; se
   if (!s)
     return (
       <>
-        <SetTitle title={tr("Voice##settings section")} />
+        <SetTitle title={tr("Dictation##settings section")} />
         <SetGroup>
           <SkeletonRows rows={4} label={tr("Loading")} className="set-skel" />
         </SetGroup>
@@ -273,8 +273,8 @@ export function VoicePage({ flash, server }: { flash: (text: string) => void; se
 
   const transcribe = (
     <>
-      <SetRow label={tr("Transcribe with")} sub={subShown}>
-        <Select ariaLabel={tr("Transcribe with")} className="speech-engine" value={value} placeholder={tr("Not set")} options={options} onChange={pick} withIcon />
+      <SetRow label={tr("Speech service")} {...(mac?.on || loading || failed || (s.route.slow && p.engine === "auto") || recommend ? { status: subShown } : { tip: sub })}>
+        <Select ariaLabel={tr("Speech service")} className="speech-engine" value={value} placeholder={tr("Not set")} options={options} onChange={pick} withIcon />
       </SetRow>
       {cloud && !mac?.on && <CloudRows s={s} p={p} cloud={cloud} save={save} reload={load} flash={flash} />}
       {askFor && (
@@ -299,10 +299,15 @@ export function VoicePage({ flash, server }: { flash: (text: string) => void; se
   const everywhere = (
     <>
       <Languages s={s} save={save} />
-      <SetRow label={tr("Silence filtering")} sub={tr("Skip silence and background noise before transcribing.")}>
-        <Toggle on={p.filterSilence} label={tr("Silence filtering")} onChange={(on) => void save({ filterSilence: on })} />
+    </>
+  );
+  // Rarely changed: what happens to a transcript after the speech is turned into text.
+  const advanced = (
+    <>
+      <SetRow label={tr("Skip silence")}>
+        <Toggle on={p.filterSilence} label={tr("Skip silence")} onChange={(on) => void save({ filterSilence: on })} />
       </SetRow>
-      <SetRow label={tr("Remove filler words")} sub={tr("Drop “um” and “uh” from transcripts.")}>
+      <SetRow label={tr("Remove filler words")}>
         <Toggle on={p.removeFillers} label={tr("Remove filler words")} onChange={(on) => void save({ removeFillers: on })} />
       </SetRow>
       <SetRow label={tr("Clean up transcripts")} sub={tr("Fixes punctuation and spoken corrections with a fast model. Only text, never audio.")}>
@@ -314,21 +319,20 @@ export function VoicePage({ flash, server }: { flash: (text: string) => void; se
   // One order on every device: where speech is turned into text and how, then the microphone of this device last.
   return (
     <div className="speech-page">
-      <SetTitle title={tr("Voice##settings section")} />
+      <SetTitle title={tr("Dictation##settings section")} />
       <SetGroup>
         {transcribe}
         {everywhere}
       </SetGroup>
       <Microphones />
-      <h2 className="speech-section">{tr("Dictionary")}</h2>
       <Dictionary p={p} save={save} />
-      <h2 className="speech-section">{tr("Snippets")}</h2>
       <Snippets p={p} save={save} />
+      <SetAdvanced>{advanced}</SetAdvanced>
     </div>
   );
 }
 
-/** Settings › Voice › Microphone: this device's microphones in your order; voice input uses the first
+/** Settings › Dictation › Microphone: this device's microphones in your order; voice input uses the first
  *  one that is connected (web/mics.ts; the desktop app's dictation gets the same order). */
 const modelName = (m: string) => (/^(sonnet|haiku|opus)$/.test(m) ? m[0].toUpperCase() + m.slice(1) : m);
 
@@ -426,9 +430,9 @@ function Microphones() {
   return (
     <SetGroup>
       <div className="speech-dict-head speech-mic-head">
-        <span className="set-label set-label-2">
+        <span className="set-label">
           <span>{tr("Microphone")}</span>
-          <span className="set-sub">{tr("Voice input uses the first connected microphone in this list.")}</span>
+          <InfoTip>{tr("Voice input uses the first connected microphone in this list.")}</InfoTip>
         </span>
         <Button size="sm" variant="ghost" onClick={() => void refresh()} aria-label={tr("Look for microphones again")} data-tip={tr("Look for microphones again")}>
           <I.refresh />
@@ -511,7 +515,7 @@ function CloudRows({ s, p, cloud, save, reload, flash }: { s: SpeechStatus; p: S
         <SetRow label={tr("Free tier")} sub={tr("A key from Google AI Studio (aistudio.google.com) of a personal Google account transcribes free, without a card (work accounts often need billing). Google may use free-tier audio to improve its products; with billing it does not.")} />
       )}
       {s.keysHere ? (
-        <SetRow label={label} sub={cloud.hasKey ? tr("Saved and checked.") : cloud.id === "custom" ? tr("Only if your server needs one.") : tr("Needed to transcribe with {name}.", { name: cloud.label })}>
+        <SetRow label={label} status={cloud.hasKey ? tr("Saved and checked.") : undefined} tip={cloud.hasKey ? undefined : cloud.id === "custom" ? tr("Only if your server needs one.") : tr("Needed to transcribe with {name}.", { name: cloud.label })}>
           <span className="speech-key-state">
             {cloud.hasKey ? <Badge tone="ok" size="sm">{tr("Saved")}</Badge> : <Badge size="sm">{tr("Not set")}</Badge>}
             <Button size="sm" onClick={() => setOpen(true)}>
@@ -520,7 +524,7 @@ function CloudRows({ s, p, cloud, save, reload, flash }: { s: SpeechStatus; p: S
           </span>
         </SetRow>
       ) : (
-        <SetRow label={label} sub={cloud.hasKey ? tr("Saved") : tr("On this server the key goes into /etc/taskdesk/env as TASKDESK_SECRET_{name}", { name: cloud.key })}>
+        <SetRow label={label} status={cloud.hasKey ? tr("Saved") : undefined} tip={cloud.hasKey ? undefined : tr("On this server the key goes into /etc/taskdesk/env as TASKDESK_SECRET_{name}", { name: cloud.key })}>
           {!cloud.hasKey && <KeyPageLink id={cloud.id} name={cloud.label} />}
         </SetRow>
       )}
@@ -695,13 +699,16 @@ function TestRow({ onMac, cleanup }: { onMac: boolean; cleanup: boolean }) {
   const changed = !!result && cleanup && result.text.trim() !== result.raw.trim();
   return (
     <div className="speech-test">
-      <SetRow label={tr("Test it")} sub={
+      <SetRow
+        label={tr("Test dictation")}
+        status={
           state === "recording"
             ? tr("Speak now, then press Stop.")
             : state === "working" && onMac && now - started > 6000
               ? tr("The first time in a language, this Mac downloads Apple's speech model. This can take a minute.")
-              : tr("Record a few words and see the text.")
-        }>
+              : undefined
+        }
+      >
         {state === "recording" ? (
           <span className="speech-test-rec" role="status" aria-label={tr("Recording")}>
             <span className="voice-dot" />
@@ -876,9 +883,9 @@ function Dictionary({ p, save }: { p: SpeechPrefs; save: (patch: Partial<SpeechP
   return (
     <SetGroup>
       <div className="speech-dict-head">
-        <span className="set-label set-label-2">
+        <span className="set-label">
           <span>{tr("Your dictionary")}</span>
-          <span className="set-sub">{tr("Names and terms to spell your way; words you correct after dictating are added automatically.")}</span>
+          <InfoTip>{tr("Names and terms to spell your way; words you correct after dictating are added automatically.")}</InfoTip>
         </span>
       </div>
       <form
@@ -927,13 +934,13 @@ function Snippets({ p, save }: { p: SpeechPrefs; save: (patch: Partial<SpeechPre
   return (
     <SetGroup>
       <div className="speech-dict-head">
-        <span className="set-label set-label-2">
+        <span className="set-label">
           <span>{tr("Your snippets")}</span>
-          <span className="set-sub">{tr("Say the cue while dictating and its text goes in instead; a dictation of only the cue becomes the whole text.")}</span>
+          <InfoTip>{tr("Say the cue while dictating and its text goes in instead; a dictation of only the cue becomes the whole text.")}</InfoTip>
         </span>
       </div>
       {snippets.map((s) => (
-        <SetRow key={s.cue} label={s.cue} sub={s.text.length > 80 ? `${s.text.slice(0, 80)}…` : s.text}>
+        <SetRow key={s.cue} label={s.cue} status={s.text.length > 80 ? `${s.text.slice(0, 80)}…` : s.text}>
           <IconButton size="xs" className="speech-word-x" label={tr("Remove {name}", { name: s.cue })} onClick={() => void save({ snippets: snippets.filter((x) => x.cue !== s.cue) })}>
             <I.close />
           </IconButton>

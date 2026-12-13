@@ -7,6 +7,7 @@
 //   GET  /api/mac-permissions          (Mac) { installed, accessibility, screenRecording }: Cua Driver's own permissions (read-only)
 //   POST /api/mac-permissions/cua      (Mac) opens Cua Driver's guide that walks through both switches
 //   POST /api/github/login             { star? }: the GitHub sign-in in a terminal; star: true stars Taskdesk after it worked
+//   GET  /api/github/login/<id>        { code, url, done, ok }: that sign-in's one-time code (the phone apps, no terminal view)
 //   GET  /api/github/app               the GitHub App the sign-in uses { slug, clientId, own, installUrl, signedIn }
 //   POST /api/github/app               { slug, clientId } the person's own app | { reset: true } Taskdesk Agents (the
 //                                      person only; another app drops the old sign-in: { signedOut: true })
@@ -17,8 +18,9 @@ import os from 'node:os';
 import path from 'node:path';
 import type { Router } from './router.ts';
 import { DEMO, json, readBody, route } from './router.ts';
-import type { Ctx } from '../ctx.ts';
-import { ctxPerson, personHome, trackTerminal } from '../authz.ts';
+import { byAgent, type Ctx } from '../ctx.ts';
+import { canAttachTerminal, ctxPerson, personHome, trackTerminal } from '../authz.ts';
+import { githubDeviceOf } from '../ghdevice.ts';
 import { MODE, isServer } from '../mode.ts';
 import { getProvider, listProviders } from '../providers.ts';
 import { defaultProvider } from '../modelready.ts';
@@ -37,7 +39,7 @@ import { starRepo } from '../githubstar.ts';
 import { modelFor } from './accounts.ts';
 import { claudeConfigured } from '../accounts.ts';
 import { broadcast, createTask, getTask, type Task } from '../store.ts';
-import { STEP_ACTIONS, cleanSteps, computerEffect, computerOn, defaultSteps, isStepId, loadTour, mark, saveTour, usesOf, view, type Action as StepAction, type StepId, type Tour, type Who } from '../onboarding.ts';
+import { STEP_ACTIONS, cleanSteps, computerEffect, computerOn, defaultSteps, isRetiredStep, isStepId, loadTour, retiredNote, mark, saveTour, usesOf, view, type Action as StepAction, type StepId, type Tour, type Who } from '../onboarding.ts';
 import { invalidateClaudeLogin, modelsReady } from '../modelready.ts';
 import { INSTALL_IDS, demoStatus, installStatus, startInstall, type InstallId } from '../installer.ts';
 import { claudeBin } from '../runner.ts';
@@ -50,7 +52,7 @@ import { capsFor, setupBase } from './system.ts';
 import { dictationStatus } from '../dictate.ts';
 import { cuaPermissions, startCuaGrant } from '../macperms.ts';
 import { GH_LOGIN_CARD, forgetGithubLogin, ghLoginCommand, githubApp, githubAppProblem, githubLoginSettled, setGithubApp } from '../github.ts';
-import { openTerminal } from '../terminal.ts';
+import { openTerminal, terminalOutput } from '../terminal.ts';
 import { ACTIONS, applyAction, isItemId, sessionItems, isMailConnector, itemsFor, loadStored, loginsState, openItems, phoneItemFor, phoneState, resolve, saveStored, serverCuaState, type Action, type Detected, type ItemId, type Platform } from '../setupitems.ts';
 import { createServerPreset, desktopOpen } from '../desktopwindows.ts';
 
@@ -115,7 +117,7 @@ async function detect(ctx: Ctx): Promise<Partial<Record<ItemId, Detected>>> {
   // The GitHub CLI's login (as the person): known within a minute of a sign-in; the app asks again by itself.
   const gh = await githubLoginSettled(isMultiplayer() ? ctxPerson(ctx) : undefined);
   out.github = gh ? { ok: true, detail: gh } : { ok: false };
-  out.dictation = dictationStatus(person).installed ? { ok: true, detail: 'Installed' } : { ok: false, detail: 'Not set up (Settings › Voice)' };
+  out.dictation = dictationStatus(person).installed ? { ok: true, detail: 'Installed' } : { ok: false, detail: 'Not set up (Settings › Dictation)' };
   if (platform === 'server') {
     out.logins = loginsState(vaultsOf(isMultiplayer() ? (person ?? '') : ''));
     const sec = serverSecurity();
@@ -140,7 +142,7 @@ async function checklist(ctx: Ctx) {
   const states = resolve(items, await detect(ctx), loadStored(ctx.person));
   return {
     platform,
-    items: items.map((i, n) => ({ title: i.title, about: i.about, optional: !!i.optional, ...(i.recommended ? { recommended: true } : {}), manual: i.manual, you: i.agent.you, ...states[n] })),
+    items: items.map((i, n) => ({ title: i.title, about: i.about, optional: !!i.optional, ...(i.recommended ? { recommended: true } : {}), manual: i.manual, ...(i.phone ? { phone: i.phone } : {}), you: i.agent.you, ...states[n] })),
     open: states.filter((s) => s.state === 'todo' || s.state === 'running').length,
     agentTask: setupTaskOf(ctx.person)?.status === 'working' ? setupTaskOf(ctx.person)!.id : null,
     // The setup task while it is not archived (working or waiting for the person): the app shows the checklist next to it.
@@ -176,7 +178,7 @@ async function startSetupAgent(ctx: Ctx, want: string[] | null): Promise<{ task:
   const states = resolve(items, await detect(ctx), loadStored(ctx.person));
   const left = want ? items.filter((i) => want.includes(i.id) && states.find((s) => s.id === i.id)?.state !== 'na') : openItems(items, states);
   if (!left.length) return { error: 'Nothing open on the checklist.' };
-  // The whole setup: only what the session asks, in its order; the rest goes into "Set up the rest later" at its end.
+  // The whole setup: only what the session asks, in its order; the rest goes into "Set up the rest" at its end.
   const { ask: todo, later } = want ? { ask: left, later: [] } : sessionItems(left, { platform, developer: getSettings(ctx.person ?? null).features.developer });
   // The person's default model (⇧A), else Claude when signed in, else the first provider that is ready.
   const use = defaultProvider(ctx.person);
@@ -185,7 +187,7 @@ async function startSetupAgent(ctx: Ctx, want: string[] | null): Promise<{ task:
   if (model === null) return { error: `Pick a model for ${getProvider(provider).name} first.` };
   const name = ctxPerson(ctx)?.name ?? userName();
   const task = createTask({
-    prompt: setupAgentPrompt({ platform, items: todo, later, name, only: !!want }),
+    prompt: setupAgentPrompt({ platform, items: todo, later, name, only: !!want, language: getSettings(ctx.person ?? null).language }),
     cwd: homeOf(ctx), provider, model, place: 'mac',
     title: todo.length === 1 ? `Set up ${todo[0].title.toLowerCase()}` : 'Set up Taskdesk',
     ...origin(ctx),
@@ -210,7 +212,7 @@ export async function startMovedSetup(ctx: Ctx, o: { title: string; lead: string
   const model = (await modelFor(getProvider(use.provider), use.model)) ?? '';
   const name = ctxPerson(ctx)?.name ?? userName();
   const task = createTask({
-    prompt: setupAgentPrompt({ platform, items: todo, later, name }),
+    prompt: setupAgentPrompt({ platform, items: todo, later, name, language: getSettings(ctx.person ?? null).language }),
     cwd: homeOf(ctx), provider: use.provider, model, place: 'mac',
     title: o.title,
     ...origin(ctx),
@@ -272,13 +274,6 @@ async function stepEffect(ctx: Ctx, step: StepId, action: StepAction, value: unk
       if (!u) throw new Refused('value: {everyday: boolean, dev: boolean} with at least one true (or "everyday", "dev", "both").', 400);
       saveSettings({ features: featuresOf({ ...getSettings(ctx.person ?? null).features, developer: u.dev }) }, ctx.person ?? null);
       return u;
-    }
-    case 'install': {
-      if (action !== 'done') return value;
-      if (DEMO) return value;
-      const st = installStatus();
-      if (!st.ready) throw new Refused(`Not everything is installed yet (${st.items.filter((i) => i.state !== 'present' && i.state !== 'done').map((i) => i.title).join(', ')}): POST /api/install, then GET /api/install until ready. Or skip this step.`);
-      return st.items.map((i) => i.id);
     }
     case 'model': {
       if (action === 'skip') {
@@ -347,6 +342,8 @@ async function onboardingRoute(ctx: Ctx, body: Record<string, unknown>) {
     return { ...tourView(person), ...(note ? { note } : {}) };
   }
   const step = body.step;
+  // A step the tour no longer has ('install'): an older agent's call goes through unchanged, with a note.
+  if (isRetiredStep(step)) return { ...tourView(person), note: retiredNote(step) };
   if (!isStepId(step)) throw new Refused(`step: one of ${stepsOf(t).join(', ')}`, 400);
   if (!stepsOf(t).includes(step)) throw new Refused(`The step "${step}" is not part of the tour here (${stepsOf(t).join(', ')}).`, 404);
   const action = String(body.action ?? 'done') as StepAction;
@@ -401,6 +398,18 @@ export function register(router: Router) {
     }
     return false;
   });
+  // The GitHub sign-in for an app without a terminal view (the phone apps' tour and checklist): the one-time code and
+  // GitHub's device page, read from the sign-in's terminal (ghdevice.ts); only the person it runs for.
+  //   GET /api/github/login/<terminalId>   { code, url, done, ok }
+  router.add(async (ctx, req, res, url) => {
+    const { parts, method } = route(req, url);
+    if (parts[0] !== 'api' || parts[1] !== 'github' || parts[2] !== 'login' || parts.length !== 4 || method !== 'GET') return false;
+    if (ctx.actor.kind === 'agent' || ctx.via) return json(res, 403, { error: 'The GitHub sign-in is the person\'s own.' });
+    const out = canAttachTerminal(ctx, parts[3]) ? terminalOutput(parts[3]) : null;
+    if (!out) return json(res, 404, { error: 'No such sign-in.' });
+    res.setHeader('cache-control', 'no-store');
+    return json(res, 200, githubDeviceOf(out.output, out.exitCode));
+  });
   // The GitHub sign-in in a terminal of the app (the setup checklist's GitHub item): as the person, a device code.
   router.add(async (ctx, req, res, url) => {
     const { parts, method } = route(req, url);
@@ -414,7 +423,7 @@ export function register(router: Router) {
     const star = (await readBody(req).catch(() => ({} as Record<string, unknown>))).star === true;
     const person = ctx.person ?? null;
     forgetGithubLogin(who);
-    const id = openTerminal({ cwd: homeOf(ctx), command: ghLoginCommand(), onExit: (code) => {
+    const id = openTerminal({ cwd: homeOf(ctx), command: ghLoginCommand(), person: !byAgent(ctx), onExit: (code) => {
       forgetGithubLogin(who);
       broadcast({ type: 'setup-items', ...(person ? { person } : {}) });
       if (star && code === 0 && getSettings(person).githubStar !== 'starred') void starRepo(who).then((ok) => { if (ok) saveSettings({ githubStar: 'starred' }, person); });
@@ -471,8 +480,9 @@ export function register(router: Router) {
     }
     return false;
   });
-  // "Create my server" (electron/createpage.cjs) in the person's desktop app: the window gets `create-server` and asks
-  // the app (preload openCreateServer). The provider token is still pasted there by the person, never through here.
+  // "Create my server" in the person's desktop app: the window gets `create-server` and asks the app (preload
+  // openCreateServer), which opens the setup wizard at its hosting companies (web/ServerWizard.tsx). The provider's API
+  // key is still pasted there by the person, never through here.
   router.add(async (ctx, req, res, url) => {
     const { parts, method } = route(req, url);
     if (parts[0] !== 'api' || parts[1] !== 'setup' || parts[2] !== 'create-server' || parts.length !== 3 || method !== 'POST') return false;

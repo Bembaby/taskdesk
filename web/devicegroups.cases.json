@@ -1,0 +1,53 @@
+{
+  "about": "Settings › Environments: the server (one per Taskdesk network) and My devices, each machine once. web/devicegroups.ts, iOS DeviceGroups.swift, Android DeviceGroups.kt run these cases: change them together. A place is the server's own (no `mac`, no `ssh`), the person's computer (`mac`) or an SSH machine (`ssh`); a device is on the Taskdesk network and has `place` when the server found it to be that computer. Input: places (id, name, mac, ssh, ok = reachable) and devices (id, name, online, place). Output: server = ids of the server's places; rows = the device rows in order, each as `key` (device:<id> or place:<id>), `name`, `device` (device id or null), `place` (place id or null), `online`.",
+  "cases": [
+    {
+      "name": "the server alone",
+      "places": [{ "id": "mac", "name": "box", "ok": true }],
+      "devices": [],
+      "server": ["mac"],
+      "rows": []
+    },
+    {
+      "name": "my computer is one row: its device and its place together, under the place's name",
+      "places": [{ "id": "mac", "name": "box", "ok": true }, { "id": "my-mac", "name": "Alice's Laptop", "mac": true, "ok": true }],
+      "devices": [{ "id": "2", "name": "alices-laptop", "online": true, "place": "my-mac" }, { "id": "3", "name": "alice-phone", "online": true }],
+      "server": ["mac"],
+      "rows": [
+        { "key": "device:2", "name": "Alice's Laptop", "device": "2", "place": "my-mac", "online": true },
+        { "key": "device:3", "name": "alice-phone", "device": "3", "place": null, "online": true }
+      ]
+    },
+    {
+      "name": "a computer that runs tasks but is not on the network yet: its place alone, after the devices",
+      "places": [{ "id": "mac", "name": "box", "ok": true }, { "id": "my-mac", "name": "Alice's Laptop", "mac": true, "ok": false }],
+      "devices": [{ "id": "3", "name": "alice-phone", "online": false }],
+      "server": ["mac"],
+      "rows": [
+        { "key": "device:3", "name": "alice-phone", "device": "3", "place": null, "online": false },
+        { "key": "place:my-mac", "name": "Alice's Laptop", "device": null, "place": "my-mac", "online": false }
+      ]
+    },
+    {
+      "name": "an SSH machine is a device row too",
+      "places": [{ "id": "mac", "name": "box", "ok": true }, { "id": "build", "name": "Build server", "ssh": "build.example.com", "ok": true }],
+      "devices": [],
+      "server": ["mac"],
+      "rows": [{ "key": "place:build", "name": "Build server", "device": null, "place": "build", "online": true }]
+    },
+    {
+      "name": "a device whose place is gone stays a plain device",
+      "places": [{ "id": "mac", "name": "box", "ok": true }],
+      "devices": [{ "id": "2", "name": "alices-laptop", "online": true, "place": "my-mac" }],
+      "server": ["mac"],
+      "rows": [{ "key": "device:2", "name": "alices-laptop", "device": "2", "place": null, "online": true }]
+    },
+    {
+      "name": "Auto is no machine",
+      "places": [{ "id": "auto", "name": "Auto", "ok": true }, { "id": "mac", "name": "box", "ok": true }],
+      "devices": [],
+      "server": ["mac"],
+      "rows": []
+    }
+  ]
+}

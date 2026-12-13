@@ -28,9 +28,12 @@ import { isMultiplayer, getPerson } from './people.ts';
 import { DATA_DIR, getEvents, getTask, listTasks, onChange, type ChatEvent, type Task } from './store.ts';
 import { joinVoice, saveVoice, voiceResult } from './voice.ts';
 import { agentEntry, appendChat } from './chatlog.ts';
-import { uploadsDir } from './routes/media.ts';
+import { uploadsDir, writeUnique } from './routes/media.ts';
+import { safeFileName } from './filenames.ts';
 import { DEFAULT_SERVICE, findSecret, oldStoresRead, pw, putSecret, removeSecret, serverSecret } from './secrets.ts';
 import { archivedSecretOf } from './pwstore.ts';
+import { getSettings, type Language } from './settings.ts';
+import { serverTextIn } from '../web/i18n/server.ts';
 
 export type ChannelId = 'whatsapp' | 'telegram' | 'slack' | 'discord' | 'email' | 'imessage';
 export const CHANNEL_IDS: ChannelId[] = ['whatsapp', 'telegram', 'slack', 'discord', 'email', 'imessage'];
@@ -151,7 +154,7 @@ export function readJson<T>(file: string, fallback: T): T {
   }
 }
 
-/** The plain keys of a messenger: kept as secrets in the person's vaults (Settings › Secrets, secrets.ts), under
+/** The plain keys of a messenger: kept as secrets in the person's vaults (Settings › Keys, secrets.ts), under
  *  these names; secret.json keeps only the rest (an email account's servers). */
 export const MESSENGER_KEYS: Partial<Record<ChannelId, Record<string, string>>> = {
   telegram: { token: 'MESSENGER_TELEGRAM_TOKEN' },
@@ -300,22 +303,37 @@ function openFence(text: string): string | null {
   return open;
 }
 
+/** `at`, or one less when a cut there would split an emoji (a surrogate pair) in two. */
+export function pairSafe(text: string, at: number): number {
+  const c = text.charCodeAt(at - 1);
+  return at > 0 && at < text.length && c >= 0xd800 && c <= 0xdbff ? at - 1 : at;
+}
+
+/** The first `max` characters of `text`, without half an emoji at the end. */
+export const clip = (text: string, max: number) => text.slice(0, pairSafe(text, max));
+
 /** Long text in parts, cut at paragraph or line ends; a code block cut in two stays a code block in both. */
 export function chunks(text: string, max = 3500): string[] {
   const out: string[] = [];
   let rest = text;
   while (rest.length > max) {
+    const prevLen = rest.length;
     let cut = rest.lastIndexOf('\n\n', max);
     if (cut < max / 2) cut = rest.lastIndexOf('\n', max);
     if (cut < max / 2) cut = rest.lastIndexOf(' ', max);
-    if (cut < max / 2) cut = max;
+    if (cut < max / 2) cut = pairSafe(rest, max);
+    if (cut < 1) cut = rest.length;
     let part = rest.slice(0, cut).trim();
     rest = rest.slice(cut).trim();
     // A cut inside a code block: close it here and open it again in the next part, so both render as code.
     const fence = openFence(part);
-    if (fence !== null) {
-      part += '\n```';
-      rest = '```' + fence + '\n' + rest;
+    if (fence !== null && rest) {
+      const tag = fence.length <= 32 ? fence : '';
+      const reopened = '```' + tag + '\n' + rest;
+      if (reopened.length < prevLen) {
+        part += '\n```';
+        rest = reopened;
+      }
     }
     out.push(part);
   }
@@ -336,27 +354,40 @@ export function picks(text: string, n: number): number[] | null {
   return nums.length && nums.every((x) => x >= 1 && x <= n) ? nums : null;
 }
 
-/** A question card as one message (markdown). With `buttons` the hint says to tap. */
-export function cardAsk(ev: AskEv, buttons = false): string {
+/** The person's app language (Settings › Language) for the cards' own texts; English if the settings do not read. */
+export function langOf(person: string | null): Language {
+  try {
+    return getSettings(person).language;
+  } catch {
+    return 'en';
+  }
+}
+
+/** A question card as one message (markdown). With `buttons` the hint says to tap. Taskdesk's own words (the hints,
+ *  "Reply with one line each") follow `lang` (German from web/i18n/de/server.ts); the agent's words stay as they are.
+ *  `repeat`: the agent's text right before already asked it (`repeatsAsk`), so only the hint and what waits elsewhere
+ *  go out, and the person does not read the same question twice. */
+export function cardAsk(ev: AskEv, buttons = false, lang: Language = 'en', repeat = false): string {
+  const tr = (s: string) => serverTextIn(lang, s);
   // Bold only a plain question: markdown inside it would break the outer ** ("**a **b** c**").
-  const lines = [`❓ ${/[*_`]/.test(ev.question) ? ev.question : `**${ev.question}**`}`];
+  const lines = repeat ? [] : [`❓ ${/[*_`]/.test(ev.question) ? ev.question : `**${ev.question}**`}`];
   // A callout's marker ("> [!WARNING]", web/cardparts.ts) reads as a sign here.
   const signs: Record<string, string> = { NOTE: 'ℹ️', TIP: '💡', IMPORTANT: '❗', WARNING: '⚠️', CAUTION: '⛔' };
-  if (ev.context) lines.push('', ev.context.replace(/\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]/gi, (_, k: string) => signs[k.toUpperCase()]));
-  if (ev.fields?.length) lines.push('', '✏️ Reply with one line each:', ...ev.fields.map((f) => `${f.label}: ${f.value ?? (f.placeholder ? `(e.g. ${f.placeholder})` : '…')}`));
+  if (ev.context && !repeat) lines.push('', ev.context.replace(/\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]/gi, (_, k: string) => signs[k.toUpperCase()]));
+  if (ev.fields?.length) lines.push('', `✏️ ${tr('Reply with one line each:')}`, ...ev.fields.map((f) => `${f.label}: ${f.value ?? (f.placeholder ? tr(`(e.g. ${f.placeholder})`) : '…')}`));
   const opts = ev.options.filter((o) => o.kind !== 'remind');
   if (opts.length) {
-    lines.push('');
-    opts.forEach((o, i) => lines.push(`${i + 1}. ${o.label}${o.description ? ` – ${o.description}` : ''}`));
+    if (!repeat) lines.push('', ...opts.map((o, i) => `${i + 1}. ${o.label}${o.description ? ` – ${o.description}` : ''}`));
     const how = buttons ? 'Tap a choice' : 'Answer with a number';
-    lines.push('', ev.input ? `_${how} or answer in your own words._` : ev.multi ? `_${buttons ? 'Tap one, or write several numbers (e.g. 1, 3)' : 'Answer with one or more numbers (e.g. 1, 3), or write'}._` : `_${how}, or write._`);
+    const hint = ev.input ? `${how} or answer in your own words.` : ev.multi ? (buttons ? 'Tap one, or write several numbers (e.g. 1, 3).' : 'Answer with one or more numbers (e.g. 1, 3), or write.') : `${how}, or write.`;
+    lines.push('', `_${tr(hint)}_`);
   }
-  for (const c of ev.commands ?? []) lines.push('', `▶ ${c.label}:`, '```' + c.command + '```');
-  if (ev.commands?.length) lines.push('_Commands run from the Taskdesk app._');
-  if (ev.approval) lines.push('', `🔑 ${ev.approval.label ?? 'A passkey approval'} waits in the Taskdesk app.`);
-  if (ev.browser) lines.push('', `🔐 A sign-in waits in the Taskdesk live view: ${ev.browser}`);
-  for (const l of ev.links ?? []) lines.push(linkLine(l));
-  return lines.join('\n');
+  for (const c of ev.commands ?? []) lines.push('', `▶ ${c.label}:`, '```\n' + c.command + '\n```');
+  if (ev.commands?.length) lines.push(`_${tr('Commands run from the Taskdesk app.')}_`);
+  if (ev.approval) lines.push('', `🔑 ${ev.approval.label ? tr(`${ev.approval.label} waits in the Taskdesk app.`) : tr('A passkey approval waits in the Taskdesk app.')}`);
+  if (ev.browser) lines.push('', `🔐 ${tr('A sign-in waits in the Taskdesk live view:')} ${ev.browser}`);
+  for (const l of ev.links ?? []) lines.push(linkLine(l, tr));
+  return lines.join('\n').trim();
 }
 
 /**
@@ -379,50 +410,77 @@ export function messengerLink(url: string, hosts: string[] = [...publicHosts(), 
   return u.href;
 }
 
-const linkLine = (l: { label: string; url: string }) => {
+const linkLine = (l: { label: string; url: string }, tr: (s: string) => string) => {
   const url = messengerLink(l.url);
-  return url ? `🔗 ${l.label}: ${url}` : `🔗 ${l.label} (open it in the Taskdesk app)`;
+  return url ? `🔗 ${l.label}: ${url}` : `🔗 ${l.label} ${tr('(open it in the Taskdesk app)')}`;
 };
 
-/** A done card as one message (markdown). */
-export function cardDone(ev: DoneEv, buttons = false): string {
+/** A done card as one message (markdown), its own words in `lang` like cardAsk. */
+export function cardDone(ev: DoneEv, buttons = false, lang: Language = 'en'): string {
+  const tr = (s: string) => serverTextIn(lang, s);
   const lines = [`✅ ${ev.summary}`];
   const steps = (ev.nextSteps ?? []).filter((s) => s.kind !== 'remind');
   if (steps.length) {
-    lines.push('', '**Next:**');
+    lines.push('', `**${tr('Next:')}**`);
     steps.forEach((s, i) => lines.push(`${i + 1}. ${s.label}${s.description ? ` – ${s.description}` : ''}`));
-    lines.push('', buttons ? '_Tap a step to go on._' : '_Reply with a number (or several) to go on._');
+    lines.push('', `_${tr(buttons ? 'Tap a step to go on.' : 'Reply with a number (or several) to go on.')}_`);
   }
-  for (const l of ev.links ?? []) lines.push(linkLine(l));
+  for (const l of ev.links ?? []) lines.push(linkLine(l, tr));
   return lines.join('\n');
 }
 
 /** What an event of the chat task sends (markdown, media, a card's choices), or null. */
-export function outgoingMd(ev: ChatEvent, buttons = false): { text: string; media: string[]; choices?: { label: string }[]; card?: string } | null {
+/** `before`: the agent's text right before the event (`textBefore`); a card that only repeats it leaves its question out. */
+export function outgoingMd(ev: ChatEvent, buttons = false, lang: Language = 'en', before: string | null = null): { text: string; media: string[]; choices?: { label: string }[]; card?: string } | null {
   if (ev.hidden) return null;
   if (ev.kind === 'assistant') return ev.text.trim() ? { text: ev.text, media: [] } : null;
   if (ev.kind === 'ask') {
     if (ev.deciding || ev.proposal) return null;
     const opts = ev.options.filter((o) => o.kind !== 'remind');
-    return { text: cardAsk(ev, buttons), media: ev.media ?? [], ...(opts.length ? { choices: opts.map((o) => ({ label: o.label })), card: ev.id } : {}) };
+    return { text: cardAsk(ev, buttons, lang, !!before && repeatsAsk(ev, before)), media: ev.media ?? [], ...(opts.length ? { choices: opts.map((o) => ({ label: o.label })), card: ev.id } : {}) };
   }
   if (ev.kind === 'done') {
     const steps = (ev.nextSteps ?? []).filter((s) => s.kind !== 'remind');
-    return { text: cardDone(ev, buttons), media: ev.media ?? [], ...(steps.length ? { choices: steps.map((s) => ({ label: s.label })), card: ev.id } : {}) };
+    return { text: cardDone(ev, buttons, lang), media: ev.media ?? [], ...(steps.length ? { choices: steps.map((s) => ({ label: s.label })), card: ev.id } : {}) };
   }
   if (ev.kind === 'error') return { text: `⚠️ ${ev.text}`, media: [] };
   return null;
 }
 
-/** Whether the event comes right after the open question card (only the orchestrator's and Taskdesk's own rows between). */
-export function afterOpenAsk(events: ChatEvent[], id: string): boolean {
+/** The event right before `id`, past the orchestrator's and Taskdesk's own rows. */
+function eventBefore(events: ChatEvent[], id: string): ChatEvent | null {
   const i = events.findIndex((e) => e.id === id);
   for (let j = (i < 0 ? events.length : i) - 1; j >= 0; j--) {
     const e = events[j];
     if (e.kind === 'orchestrator' || e.kind === 'activity' || e.hidden) continue;
-    return e.kind === 'ask' && openAsk([e])?.id === e.id;
+    return e;
   }
-  return false;
+  return null;
+}
+
+/** Whether the event comes right after the open question card (only the orchestrator's and Taskdesk's own rows between). */
+export function afterOpenAsk(events: ChatEvent[], id: string): boolean {
+  const e = eventBefore(events, id);
+  return e?.kind === 'ask' && openAsk([e])?.id === e.id;
+}
+
+/** The agent's text right before the event (only the orchestrator's and Taskdesk's own rows between), if any. */
+export function textBefore(events: ChatEvent[], id: string): string | null {
+  const e = eventBefore(events, id);
+  return e?.kind === 'assistant' ? e.text : null;
+}
+
+/** Text compared loosely: lower case, no markdown marks or punctuation, single spaces. */
+const loose = (s: string) => s.toLowerCase().replace(/[*_`~#>\[\]()"'„“”‘’.,:;!?¿¡-]/g, ' ').replace(/\s+/g, ' ').trim();
+
+/** Whether the agent's text already asks the card's question: it holds the question itself, or every choice of it
+ *  (the agent wrote the question in its text and put it up with ask_user as well; both would reach the messenger). */
+export function repeatsAsk(ev: AskEv, text: string): boolean {
+  const t = loose(text);
+  const q = loose(ev.question);
+  if (q.length >= 8 && t.includes(q)) return true;
+  const opts = ev.options.filter((o) => o.kind !== 'remind').map((o) => loose(o.label));
+  return opts.length >= 2 && opts.every((o) => o.length >= 3 && t.includes(o));
 }
 
 /** Whether a card of the person's chat (its event id) still takes a pick: the open question or the open done card. */
@@ -529,12 +587,10 @@ export function wavOf(audio: Buffer): Promise<Buffer> {
 
 /** A file the person sent, under their uploads folder (the agent reads it by path; /media knows whose it is). */
 export function saveFile(buf: Buffer, name: string, tag: string, person: string | null): string {
-  const safe = path.basename(name).replace(/[^\w.\- ]+/g, '_').slice(-120) || 'file';
+  const safe = safeFileName(name, 'file');
   const dir = path.join(uploadsDir(person), new Date().toISOString().slice(0, 10));
   fs.mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, `${Date.now().toString(36)}-${tag}-${safe}`);
-  fs.writeFileSync(file, buf);
-  return file;
+  return writeUnique(dir, `${Date.now().toString(36)}-${tag}-${safe}`, buf);
 }
 
 /** One message of the person from a messenger. The adapter checked the sender already. */
@@ -585,7 +641,6 @@ const startingFor = new Set<string>();
 
 /** The person's message into the chat task (starting it when there is none). */
 export async function deliver(person: string | null, text: string, voice?: string, ref?: number, ch?: ChannelId) {
-  const { callApi } = await import('./tools.ts');
   const ctx: Ctx = person ? { person, actor: { kind: 'person', person } } : { person: null, actor: { kind: 'system' } };
   const st = chatState(person);
   const live = (t: Task | undefined): t is Task => !!t && (person === null || t.owner === person);
@@ -597,6 +652,8 @@ export async function deliver(person: string | null, text: string, voice?: strin
     newChat(person);
     return say(person, 'OK, the next message starts a fresh chat.');
   }
+  // After help and new, which do not call the API: the first load of tools.ts is slow (a test that sends /new should not wait for it).
+  const { callApi } = await import('./tools.ts');
   if (cmd === 'stop') {
     if (live(task)) await callApi(ctx, 'POST', `/api/tasks/${task.id}/stop`);
     return say(person, 'Stopped.');
@@ -718,7 +775,9 @@ export function startChannels() {
     // A short line right after an open question ("Waiting for your pick."): the question is the message.
     if (m.event.kind === 'assistant' && m.event.text.trim().length < 100 && afterOpenAsk(getEvents(task.id), m.event.id)) return;
     const c = replyChannel(person);
-    const out = outgoingMd(m.event, !!c?.buttons);
+    // The card's question already went out as the agent's text just before: only the hint (and buttons) follow.
+    const before = m.event.kind === 'ask' ? textBefore(getEvents(task.id), m.event.id) : null;
+    const out = outgoingMd(m.event, !!c?.buttons, langOf(person), before);
     if (!out) return;
     remember(m.event.id);
     // The same messenger the text was made for (buttons or numbers), even if `via` changes meanwhile.

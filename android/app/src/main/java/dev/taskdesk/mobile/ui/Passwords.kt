@@ -73,13 +73,13 @@ internal fun counts(v: PwVault): String = listOfNotNull(
 ).joinToString(" · ")
 
 /**
- * Settings › Protected › Passwords: the person's Taskdesk vaults (docs/passwords.md). A tap opens one (its own page),
+ * Settings › Access › Passwords and keys: the person's Taskdesk vaults (docs/passwords.md). A tap opens one (its own page),
  * and the last row turns Taskdesk on as this phone's password service for other apps and browsers.
  */
 internal fun LazyListScope.passwordsSection(list: PwList?, onOpen: (String) -> Unit) {
     if (list == null || !list.available) return
     item { Head(tr("Passwords")) }
-    if (list.vaults.isEmpty()) item { Foot(tr("No Taskdesk vaults yet. Make one in Settings › Passwords in the app on your computer.")) }
+    if (list.vaults.isEmpty()) item { Foot(tr("No Taskdesk vaults yet. Make one in Settings › Passwords and keys.")) }
     list.vaults.forEach { v ->
         item(key = "pw-" + v.slug) {
             val p = LocalPalette.current
@@ -94,7 +94,7 @@ internal fun LazyListScope.passwordsSection(list: PwList?, onOpen: (String) -> U
     }
     item { FillServiceRow() }
     // Secrets (docs/secrets.md): keys for programs live on the web page; their approvals come here.
-    item { Foot(tr("Keys and tokens for agents, connectors and models are on Settings › Secrets in Taskdesk on your computer or the web. Keys that ask you are approved here.")) }
+    item { Foot(tr("Keys and tokens for agents, connectors and models are on Settings › Keys in Taskdesk on your computer or the web. Keys that ask you are approved here.")) }
 }
 
 private fun autofillOn(ctx: Context): Boolean = runCatching { ctx.getSystemService(AutofillManager::class.java)?.hasEnabledAutofillServices() == true }.getOrDefault(false)
@@ -209,7 +209,7 @@ fun PasswordVaultScreen(vm: VaultModel, slug: String, onBack: () -> Unit) {
         AlertDialog(
             onDismissRequest = { deleting = null },
             title = { Text(tr("Delete {name}?", "name" to i.title.ifEmpty { tr("this item") })) },
-            text = { Text(tr("It goes to the vault's archive; you can bring it back in Settings › Passwords.")) },
+            text = { Text(tr("It goes to the vault's archive; you can bring it back in Settings › Passwords and keys.")) },
             confirmButton = { TextButton(onClick = { deleting = null; vm.deletePassword(v, i) }) { Text(tr("Delete"), color = p.danger) } },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text(tr("Cancel")) } },
         )

@@ -1,4 +1,4 @@
-// Settings › General › Versions: one row per device of the person (server/devices.ts, GET /api/devices) with the
+// Settings › Updates and system › Versions: one row per device of the person (server/devices.ts, GET /api/devices) with the
 // Taskdesk version it runs and its channel (stable, beta, edge). Pure, tested (devices.test.ts).
 import { t as tr } from "./i18n.ts";
 import { appVersionLabel, serverVersionLabel } from "./serverinfo.ts";
@@ -83,7 +83,7 @@ export type DesktopReportDeps = {
 
 /**
  * Reports this desktop app's current version and channel to the server (POST /api/devices/seen).
- * Re-reads the channel on every call so an edit to the channel file outside the UI shows up in Settings › General ›
+ * Re-reads the channel on every call so an edit to the channel file outside the UI shows up in Settings › Updates and system ›
  * Versions without waiting for a restart (#1347). Skips duplicate reports unless `force` is set.
  */
 export function desktopReporter(deps: DesktopReportDeps) {

@@ -1,2 +1,2 @@
-/* Settings › Care › Version: the server's (or this computer's) version and the desktop app's, one line each (#1180). */
+/* Settings › Maintenance › Version: the server's (or this computer's) version and the desktop app's, one line each (#1180). */
 .set-versions { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }

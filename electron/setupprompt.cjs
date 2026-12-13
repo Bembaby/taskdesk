@@ -1,5 +1,5 @@
-// "Copy for my agent" of the separate "Set up a new server" window (setuppage.cjs; main.cjs copies it on
-// taskdesk-setup://copy?what=agent): the setup's problem as a prompt for a coding agent, in English like every prompt.
+// "Copy for my agent" once of the separate "Set up a new server" window (now gone: the tour's wizard uses web/setupprompt.ts;
+// this copy stays only for web/setupprompt.test.ts): the setup's problem as a prompt for a coding agent, in English like every prompt.
 // A copy of web/setupprompt.ts, which the tour's watch screen uses: the app's files cannot load web code.
 // web/setupprompt.test.ts runs both on the same views, so change them together (#1333).
 
@@ -50,7 +50,7 @@ function helpPrompt(v) {
   return '';
 }
 
-/** What the window's button copies: nothing once the watch is over (as the tour, web/TourWhere.tsx). */
+/** What the window's button copies: nothing once the watch is over (as the tour, web/ServerWizard.tsx). */
 function agentPrompt(v) {
   return v && !ENDED.includes(v.phase) ? helpPrompt(v) : '';
 }

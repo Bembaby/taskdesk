@@ -1,5 +1,5 @@
-// Regression for #1364: setup-token installs put their join code on the setup page,
-// while interactive installs print a join link. The final hint must name the right one.
+// Regression for #1364: setup-token installs put their invite link on the setup page,
+// while interactive installs print an invite link. The final hint must name the right one.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -15,7 +15,7 @@ const joinTail = source.slice(start)
 function runJoinHint(withClaim) {
   const dir = mkdtempSync(join(tmpdir(), 'taskdesk-1364-'))
   try {
-    writeFileSync(join(dir, 'mesh.sh'), '#!/bin/sh\nif [ "${3:-}" = "--raw" ]; then printf "test-code"; else printf "JOIN LINK\\n"; fi\n', { mode: 0o755 })
+    writeFileSync(join(dir, 'mesh.sh'), '#!/bin/sh\nif [ "${3:-}" = "--raw" ]; then printf "test-code"; else printf "INVITE LINK\\n"; fi\n', { mode: 0o755 })
     if (withClaim) writeFileSync(join(dir, 'claim'), 'test-token\n')
     const script = [
       'set -euo pipefail',
@@ -37,12 +37,12 @@ function runJoinHint(withClaim) {
 
 test('setup-token install refers to code on setup page, not nonexistent link above', () => {
   const output = runJoinHint(true)
-  assert.match(output, /The join code on your setup page is for a computer:/)
-  assert.doesNotMatch(output, /The join link above/)
+  assert.match(output, /The invite link on your setup page is for a computer:/)
+  assert.doesNotMatch(output, /The invite link above/)
 })
 
 test('interactive install keeps link-above message', () => {
   const output = runJoinHint(false)
-  assert.match(output, /JOIN LINK/)
-  assert.match(output, /The join link above is for a computer:/)
+  assert.match(output, /INVITE LINK/)
+  assert.match(output, /The invite link above is for a computer:/)
 })

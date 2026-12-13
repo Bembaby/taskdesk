@@ -41,6 +41,10 @@ export function harmlessIp(ip) {
   if (a === 192 && b === 0 && c === 2) return true // TEST-NET-1
   if (a === 198 && b === 51 && c === 100) return true // TEST-NET-2
   if (a === 203 && b === 0 && c === 113) return true // TEST-NET-3
+  if (a === 192 && b === 0 && c === 0) return true // IETF protocol assignments (192.0.0.0/24)
+  if (a === 192 && b === 31 && c === 196) return true // AS112-v4
+  if (a === 192 && b === 52 && c === 193) return true // AMT
+  if (a === 192 && b === 175 && c === 48) return true // Direct Delegation AS112
   if (a === 198 && (b === 18 || b === 19)) return true // benchmarking
   if (a === 100 && b >= 64 && b <= 127) return false // Tailscale / CGNAT: its own rule
   const known = ['1.1.1.1', '1.0.0.1', '8.8.8.8', '8.8.4.4', '9.9.9.9', '149.112.112.112', '208.67.222.222', '208.67.220.220']

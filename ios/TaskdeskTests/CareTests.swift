@@ -1,7 +1,7 @@
 import XCTest
 @testable import Taskdesk
 
-/// Settings › Care's words: every case of web/care.cases.json, the same cases web/care.test.ts and the Android app's
+/// Settings › Maintenance's words: every case of web/care.cases.json, the same cases web/care.test.ts and the Android app's
 /// CareTest run.
 final class CareTests: XCTestCase {
     struct FailureIn: Decodable { var fixedAt: Double?; var repair: CareFailure.Repair?; var report: CareFailure.Report? }

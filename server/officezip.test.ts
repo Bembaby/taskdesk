@@ -1,0 +1,58 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { Zip, decodeEntities } from './officezip.ts';
+
+function buildZip(entries: { name: string; data: Buffer }[], comment = Buffer.alloc(0)): Buffer {
+  const locals: Buffer[] = [];
+  const cds: Buffer[] = [];
+  let offset = 0;
+  for (const e of entries) {
+    const nameBuf = Buffer.from(e.name, 'utf8');
+    const lh = Buffer.alloc(30);
+    lh.writeUInt32LE(0x04034b50, 0);
+    lh.writeUInt16LE(20, 4);
+    lh.writeUInt16LE(0, 8);
+    lh.writeUInt32LE(e.data.length, 18);
+    lh.writeUInt32LE(e.data.length, 22);
+    lh.writeUInt16LE(nameBuf.length, 26);
+    locals.push(lh, nameBuf, e.data);
+
+    const cd = Buffer.alloc(46);
+    cd.writeUInt32LE(0x02014b50, 0);
+    cd.writeUInt16LE(20, 4);
+    cd.writeUInt16LE(20, 6);
+    cd.writeUInt16LE(0, 10);
+    cd.writeUInt32LE(e.data.length, 20);
+    cd.writeUInt32LE(e.data.length, 24);
+    cd.writeUInt16LE(nameBuf.length, 28);
+    cd.writeUInt32LE(offset, 42);
+    cds.push(cd, nameBuf);
+
+    offset += 30 + nameBuf.length + e.data.length;
+  }
+  const cdBuf = Buffer.concat(cds);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(cdBuf.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  eocd.writeUInt16LE(comment.length, 20);
+  return Buffer.concat([...locals, cdBuf, eocd, comment]);
+}
+
+test('Zip: ignores embedded EOCD signature inside archive comment by verifying comment length', () => {
+  const commentWithFakeEocd = Buffer.concat([
+    Buffer.from('note: '),
+    Buffer.from([0x50, 0x4b, 0x05, 0x06]),
+    Buffer.alloc(22),
+  ]);
+  const buf = buildZip([{ name: 'doc.xml', data: Buffer.from('<a/>') }], commentWithFakeEocd);
+  const z = new Zip(buf);
+  assert.equal(z.text('doc.xml'), '<a/>');
+});
+
+test('decodeEntities: uses Object.hasOwn so Object.prototype properties are not expanded', () => {
+  assert.equal(decodeEntities('&lt;&amp;&gt;&quot;&apos;'), '<&>"\'');
+  assert.equal(decodeEntities('&toString;&constructor;&valueOf;&__proto__;'), '&toString;&constructor;&valueOf;&__proto__;');
+});

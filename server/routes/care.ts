@@ -1,4 +1,4 @@
-// Care (care.ts, docs/care.md): the one status and settings API of Settings › Care, and the calls the repair turns and
+// Care (care.ts, docs/care.md): the one status and settings API of Settings › Maintenance, and the calls the repair turns and
 // the nightly care run make. Each person's own (their failure log, their settings).
 //   GET  /api/care[?days=7]                the status: settings, nightly care, updates, the failure log
 //   POST /api/care/settings                {repair?, reports?, nightly?}: the person or their own agents
@@ -99,7 +99,7 @@ export function register(router: Router) {
       if (parts.length === 5 && parts[4] === 'send' && method === 'POST') {
         // The private way for the nightly care run without a GitHub login (docs/care.md): allowed by the person's own
         // setting, so no click; never while they turned upstream reports off.
-        if (getSettings(person).careReports === 'off') return json(res, 403, { error: 'Upstream reports are off (Settings › Care).' });
+        if (getSettings(person).careReports === 'off') return json(res, 403, { error: 'Upstream reports are off (Settings › Maintenance).' });
         if (!reportUrl()) return json(res, 409, { error: 'Private reports are off on this install (TASKDESK_REPORT_URL=off).' });
         if (overLimit(person)) return json(res, 429, { error: 'Too many reports this hour. Try again later.' });
         const r = reportOf(person, f);

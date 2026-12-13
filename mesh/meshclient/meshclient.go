@@ -48,6 +48,12 @@ const SecretName = "X-Taskdesk-Net"
 // the connection".
 const ErrorHeader = "X-Taskdesk-Net-Error"
 
+// ShareHeader names the share a request of a per-share origin (`<id>.share.localhost:<port>`) is for. The server's
+// node answers only its own names (`tailscale serve` has no wildcard), so the share cannot ride in the Host: the
+// request goes to the server's own name with this header, and the server routes it like `<id>.share.<name>`
+// (server/meshshare.ts, shareIdOf). Never sent for the app's own page.
+const ShareHeader = "X-Taskdesk-Share"
+
 // DialTimeout bounds how long the proxy looks for a path to the server before it answers 502 "unreachable". Shorter
 // than the apps' own timeout per try (10 s and more), so they learn that nothing went out and can try again at once.
 const DialTimeout = 8 * time.Second
@@ -55,7 +61,7 @@ const DialTimeout = 8 * time.Second
 // Config of one node.
 type Config struct {
 	ControlURL string // https://<server's public mesh host> (the Headscale it runs)
-	AuthKey    string // a one-time join key from the join code; empty once the node is registered (StateDir keeps it)
+	AuthKey    string // a one-time join key from the invite link; empty once the node is registered (StateDir keeps it)
 	StateDir   string // where the node keeps its keys; one folder per server
 	Hostname   string // the device's name on the mesh, e.g. "janiks-macbook"
 	Target     string // the server on the mesh, "taskdesk.mesh.internal:80"
@@ -378,7 +384,9 @@ func parseShareLocalHost(reqHost, localPort string) (string, bool) {
 	return id, true
 }
 
-func (n *Node) handler(target string) http.Handler {
+// rewrite is the proxy's Rewrite: every request goes to target, and only the app's own page or a share's own origin
+// keeps its Origin.
+func (n *Node) rewrite(target string) func(*httputil.ProxyRequest) {
 	host, port, _ := net.SplitHostPort(target)
 	_, localPort, _ := net.SplitHostPort(n.Addr)
 	origin := "http://" + host
@@ -387,45 +395,52 @@ func (n *Node) handler(target string) http.Handler {
 	}
 	self := "http://" + n.Addr
 	targetHost := strings.TrimSuffix(target, ":80")
+	return func(r *httputil.ProxyRequest) {
+		r.Out.URL.Scheme = "http"
+		r.Out.URL.Host = target
+		if shareID, isShare := parseShareLocalHost(r.In.Host, localPort); isShare {
+			// Per-share origin (#1240): the server routes it exclusively to the shared port and never to
+			// Taskdesk's `/api` or `/ws`. It goes to the server's own name with ShareHeader: the server's node
+			// answers only its own names, so `<id>.share.<targetHost>` never reached Taskdesk (a plain 404).
+			r.Out.Host = targetHost
+			r.Out.Header.Set(ShareHeader, shareID)
+			shareSelf := "http://" + strings.ToLower(r.In.Host)
+			shareOrigin := "http://" + shareID + ".share." + host
+			if port != "80" {
+				shareOrigin += ":" + port
+			}
+			if strings.EqualFold(r.In.Header.Get("Origin"), shareSelf) {
+				r.Out.Header.Set("Origin", shareOrigin)
+			}
+			if ref := r.In.Header.Get("Referer"); strings.HasPrefix(strings.ToLower(ref), shareSelf+"/") || strings.EqualFold(ref, shareSelf) {
+				r.Out.Header.Set("Referer", shareOrigin+ref[len(shareSelf):])
+			}
+		} else {
+			r.Out.Host = targetHost
+			r.Out.Header.Del(ShareHeader)
+			pageHeaders(r.In.Header, r.Out.Header, self, origin)
+		}
+		r.Out.Header.Del(SecretName)
+		dropSecretCookie(r.Out)
+		// Never let the device claim an identity: the server's serve sets these from the node.
+		for k := range r.Out.Header {
+			if strings.HasPrefix(strings.ToLower(k), "tailscale-") {
+				r.Out.Header.Del(k)
+			}
+		}
+	}
+}
+
+func (n *Node) handler(target string) http.Handler {
+	host, _, _ := net.SplitHostPort(target)
+	_, localPort, _ := net.SplitHostPort(n.Addr)
+	origin := "http://" + host
+	if _, port, _ := net.SplitHostPort(target); port != "80" {
+		origin = "http://" + target
+	}
+	self := "http://" + n.Addr
 	rp := &httputil.ReverseProxy{
-		Rewrite: func(r *httputil.ProxyRequest) {
-			r.Out.URL.Scheme = "http"
-			r.Out.URL.Host = target
-			if shareID, isShare := parseShareLocalHost(r.In.Host, localPort); isShare {
-				// Per-share origin (#1240): forward under `<id>.share.<targetHost>` so the server routes it
-				// exclusively to the shared port and never to Taskdesk's `/api` or `/ws`.
-				r.Out.Host = shareID + ".share." + targetHost
-				shareSelf := "http://" + strings.ToLower(r.In.Host)
-				shareOrigin := "http://" + shareID + ".share." + host
-				if port != "80" {
-					shareOrigin += ":" + port
-				}
-				if strings.EqualFold(r.In.Header.Get("Origin"), shareSelf) {
-					r.Out.Header.Set("Origin", shareOrigin)
-				}
-				if ref := r.In.Header.Get("Referer"); strings.HasPrefix(strings.ToLower(ref), shareSelf+"/") || strings.EqualFold(ref, shareSelf) {
-					r.Out.Header.Set("Referer", shareOrigin+ref[len(shareSelf):])
-				}
-			} else {
-				r.Out.Host = targetHost
-				// The server checks Origin against its own name: a request of the app's own page is the server's page.
-				// Any other Origin (a foreign site) goes on unchanged and the server refuses it.
-				if r.In.Header.Get("Origin") == self {
-					r.Out.Header.Set("Origin", origin)
-				}
-				if ref := r.In.Header.Get("Referer"); strings.HasPrefix(ref, self+"/") || ref == self {
-					r.Out.Header.Set("Referer", origin+strings.TrimPrefix(ref, self))
-				}
-			}
-			r.Out.Header.Del(SecretName)
-			dropSecretCookie(r.Out)
-			// Never let the device claim an identity: the server's serve sets these from the node.
-			for k := range r.Out.Header {
-				if strings.HasPrefix(strings.ToLower(k), "tailscale-") {
-					r.Out.Header.Del(k)
-				}
-			}
-		},
+		Rewrite: n.rewrite(target),
 		Transport: &http.Transport{
 			DialContext:           n.dial,
 			ForceAttemptHTTP2:     false,
@@ -485,6 +500,21 @@ func (n *Node) handler(target string) http.Handler {
 		}
 		rp.ServeHTTP(w, r)
 	})
+}
+
+// pageHeaders turns the app's own page (self, the proxy's address) into the server's page (origin) for the server's
+// Origin check. Any other Origin never goes on as it came: a page on another port of this computer (a dev server, any
+// local web app) is a foreign site, but the server cannot tell it from a loopback page of its own, so it becomes
+// "null", which the server refuses. No Origin (not a browser page) stays none.
+func pageHeaders(in, out http.Header, self, origin string) {
+	if o := in.Get("Origin"); o == self {
+		out.Set("Origin", origin)
+	} else if o != "" {
+		out.Set("Origin", "null")
+	}
+	if ref := in.Get("Referer"); strings.HasPrefix(ref, self+"/") || ref == self {
+		out.Set("Referer", origin+strings.TrimPrefix(ref, self))
+	}
 }
 
 // proxyError answers 502 with ErrorHeader: "unreachable" when the dial failed (nothing went out), else "broken".

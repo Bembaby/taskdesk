@@ -131,3 +131,8 @@ test('find a server by name after a failed create call', async () => {
   f = fake({ 'GET /servers?name=taskdesk-acme': { servers: [{ id: 5 }] } });
   assert.deepEqual(await hetzner.findByName(f.http, 'taskdesk-acme'), ['5']);
 });
+
+test('hetzner has no reinstall method so destroy and create --reuse treat it as non-pooled', () => {
+  assert.equal(hetzner.reinstall, undefined);
+  assert.equal(typeof contabo.reinstall, 'function');
+});

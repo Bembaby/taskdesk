@@ -1,5 +1,5 @@
 // Setting up a new Taskdesk server without SSH (docs/deploy.md, "Without SSH"): the pure parts shared by the desktop
-// app (electron/main.cjs, setuppage.cjs, setupwatch.cjs) and the website's /setup page (taskdeskdev/website copies this
+// app (electron/main.cjs, setupwatch.cjs, the tour's wizard) and the website's /setup page (taskdeskdev/website copies this
 // file to /setup/setupclaim.js; in a browser it is window.TaskdeskSetup). No Electron, no Node-only modules: crypto is
 // WebCrypto (globalThis.crypto), which Node 22, Electron and every browser have.
 //
@@ -122,7 +122,7 @@
     return state;
   }
 
-  /** The host of a join code's control server (taskdesk://join?control=https://<host>&…), '' when it has none. */
+  /** The host of an invite link's control server (taskdesk://join?control=https://<host>&…), '' when it has none. */
   function joinHost(code) {
     const m = /^taskdesk:\/\/join\?(.*)$/i.exec(String(code || '').trim());
     if (!m) return '';
@@ -140,7 +140,7 @@
    * - seq must grow: an older report sent again is ignored;
    * - the server's network host and IP are pinned from the report that first names them; a later report that names
    *   another one ends the watch ('tampered');
-   * - a join code counts only when its control host is the pinned network host (viewOf);
+   * - an invite link counts only when its control host is the pinned network host (viewOf);
    * - a 404 after any report means the setup is over (the server deleted it after the join, or it expired): 'gone',
    *   and nothing that comes after it is shown or joined;
    * - joined and expired end it too.
@@ -206,7 +206,7 @@
     { id: 'network', label: 'The Taskdesk network and its certificate' },
     { id: 'person', label: 'You, the first person' },
     { id: 'harden', label: 'Firewall and automatic updates' },
-    { id: 'join', label: 'Your join code' },
+    { id: 'join', label: 'Your invite link' },
   ];
 
   /**
@@ -234,28 +234,28 @@
   const providerOf = (id) => PROVIDERS[id] || PROVIDERS.other;
 
   /**
-   * Where to create the server, for the desktop app's tour (web/TourWhere.tsx), from the website's get-started page
+   * Where to create the server, for the desktop app's tour (web/ServerWizard.tsx), from the website's get-started page
    * (taskdeskdev/website get-started.html: create links, sizes and where the user data goes), so the two can share this
    * list later. In this order; the first is preselected; `more`: behind "More providers". Each: where it runs (in world
-   * terms), its create page, `field` where the user data goes, `plan` (only where the website names one), `kind` what to
+   * terms), its public VPS page where a new person signs up or buys (not a console that only signs in), `field` where the user data goes, `plan` (only where the website names one), `kind` what to
    * paste: cloud-config, the script (fields that take only a script) or the script's one line in the server's browser
    * terminal (no user-data field), and `fw` the key of its firewall fix in PROVIDERS when a provider firewall is in front.
    */
   const SIZE = '4 vCPU and 8 GB memory';
   const CREATE = [
-    { id: 'digitalocean', name: 'DigitalOcean', where: 'North America, Europe, Asia and Australia', url: 'https://cloud.digitalocean.com/droplets/new?image=ubuntu-24-04-x64&size=s-4vcpu-8gb', kind: 'cloud', field: 'Additional Options › Startup scripts', plan: 's-4vcpu-8gb (4 vCPU, 8 GB)', prefilled: true },
-    { id: 'vultr', name: 'Vultr', where: 'Data centers worldwide', url: 'https://my.vultr.com/deploy/', kind: 'cloud', field: 'Cloud-init user data', plan: '' },
-    { id: 'linode', name: 'Akamai (Linode)', where: 'Data centers worldwide', url: 'https://cloud.linode.com/linodes/create', kind: 'cloud', field: 'Add user data', plan: 'Linode 8 GB' },
-    { id: 'lightsail', name: 'AWS Lightsail', where: 'AWS regions worldwide', url: 'https://lightsail.aws.amazon.com/', kind: 'bash', field: 'Add launch script', plan: '', fw: 'aws' },
-    { id: 'ec2', name: 'AWS EC2', where: 'AWS regions worldwide', url: 'https://console.aws.amazon.com/ec2/home#LaunchInstances:', kind: 'cloud', field: 'Advanced details › User data', plan: 't3.large', fw: 'aws', more: true },
-    { id: 'gcp', name: 'Google Cloud', where: 'Google Cloud regions worldwide', url: 'https://console.cloud.google.com/compute/instancesAdd', kind: 'cloud', field: 'Advanced › Management › Metadata, key user-data', plan: 'e2-standard-4', fw: 'gcp', more: true },
-    { id: 'hetzner', name: 'Hetzner', where: 'US, Europe and Singapore', url: 'https://console.hetzner.com/', kind: 'cloud', field: 'Add server › Cloud config', plan: 'CX33', more: true },
-    { id: 'scaleway', name: 'Scaleway', where: 'Paris, Amsterdam and Warsaw', url: 'https://console.scaleway.com/instance/servers', kind: 'cloud', field: 'Create instance › Cloud-init', plan: '', more: true },
-    { id: 'ovh', name: 'OVHcloud', where: 'North America, Europe and Asia-Pacific', url: 'https://www.ovh.com/manager/', kind: 'cloud', field: 'Public Cloud › Create an instance › Post-installation script', plan: '', more: true },
-    { id: 'ionos', name: 'IONOS Cloud', where: 'US and Europe', url: 'https://dcd.ionos.com/', kind: 'cloud', field: 'the server’s volume › Cloud-Init user data', plan: '', more: true },
-    { id: 'upcloud', name: 'UpCloud', where: 'US, Europe, Asia and Australia', url: 'https://hub.upcloud.com/', kind: 'bash', field: 'Initialization script', plan: '', more: true },
-    { id: 'hostinger', name: 'Hostinger', where: 'US, Europe, Asia and South America', url: 'https://hpanel.hostinger.com/', kind: 'line', field: '', plan: '', more: true },
-    { id: 'contabo', name: 'Contabo', where: 'US, Europe, Asia and Australia', url: 'https://my.contabo.com/', kind: 'line', field: '', plan: '', more: true },
+    { id: 'digitalocean', name: 'DigitalOcean', where: 'North America, Europe, Asia and Australia', url: 'https://www.digitalocean.com/products/droplets', kind: 'cloud', field: 'Additional Options › Startup scripts', plan: 's-4vcpu-8gb' },
+    { id: 'vultr', name: 'Vultr', where: 'Data centers worldwide', url: 'https://www.vultr.com/products/cloud-compute/', kind: 'cloud', field: 'Cloud-init user data', plan: '' },
+    { id: 'linode', name: 'Akamai (Linode)', where: 'Data centers worldwide', url: 'https://www.akamai.com/products/cpu', kind: 'cloud', field: 'Add user data', plan: 'Linode 8 GB' },
+    { id: 'lightsail', name: 'AWS Lightsail', where: 'AWS regions worldwide', url: 'https://aws.amazon.com/lightsail/', kind: 'bash', field: 'Add launch script', plan: '', fw: 'aws' },
+    { id: 'ec2', name: 'AWS EC2', where: 'AWS regions worldwide', url: 'https://aws.amazon.com/ec2/', kind: 'cloud', field: 'Advanced details › User data', plan: 't3.large', fw: 'aws', more: true },
+    { id: 'gcp', name: 'Google Cloud', where: 'Google Cloud regions worldwide', url: 'https://cloud.google.com/products/compute', kind: 'cloud', field: 'Advanced › Management › Metadata, key user-data', plan: 'e2-standard-4', fw: 'gcp', more: true },
+    { id: 'hetzner', name: 'Hetzner', where: 'US, Europe and Singapore', url: 'https://www.hetzner.com/cloud/', kind: 'cloud', field: 'Add server › Cloud config', plan: 'CX33', more: true },
+    { id: 'scaleway', name: 'Scaleway', where: 'Paris, Amsterdam and Warsaw', url: 'https://www.scaleway.com/en/virtual-instances/', kind: 'cloud', field: 'Create instance › Cloud-init', plan: '', more: true },
+    { id: 'ovh', name: 'OVHcloud', where: 'North America, Europe and Asia-Pacific', url: 'https://www.ovhcloud.com/en/public-cloud/', kind: 'cloud', field: 'Public Cloud › Create an instance › Post-installation script', plan: '', more: true },
+    { id: 'ionos', name: 'IONOS Cloud', where: 'US and Europe', url: 'https://www.ionos.com/cloud/cloud-servers', kind: 'cloud', field: 'the server’s volume › Cloud-Init user data', plan: '', more: true },
+    { id: 'upcloud', name: 'UpCloud', where: 'US, Europe, Asia and Australia', url: 'https://upcloud.com/products/cloud-servers/', kind: 'bash', field: 'Initialization script', plan: '', more: true },
+    { id: 'hostinger', name: 'Hostinger', where: 'US, Europe, Asia and South America', url: 'https://www.hostinger.com/vps-hosting', kind: 'line', field: '', plan: '', more: true },
+    { id: 'contabo', name: 'Contabo', where: 'US, Europe, Asia and Australia', url: 'https://contabo.com/en/vps/', kind: 'line', field: '', plan: '', more: true },
     { id: 'other', name: 'Other provider', where: 'Any Ubuntu 24.04 machine', url: '', kind: 'cloud', field: 'its “user data”, “cloud-init” or “startup script” field', plan: '', more: true },
   ];
   const createOf = (id) => CREATE.find((x) => x.id === id) || CREATE[CREATE.length - 1];
@@ -329,7 +329,7 @@
       '- Use my existing login for the CLI. If it is not installed or not signed in, tell me what to run. Never ask me to paste an API token into the chat, and never print one.',
       '- Before you create anything that costs money, tell me the plan and its monthly price and wait for my OK.',
       '',
-      'You are done once the server is created and running with this user data: tell me its IP address. The Taskdesk desktop app on my computer watches the install (10 to 15 minutes) and joins the server by itself once the server reports that it is ready.',
+      'You are done once the server is created and running with this user data: tell me its IP address. The Taskdesk desktop app on my computer watches the install (10 to 15 minutes) and connects to the server by itself once the server reports that it is ready.',
       '',
       `${p.kind === 'line' ? 'The line' : `User data (${what})`}:`,
       '```',
@@ -361,7 +361,7 @@
       '- Before you create anything that costs money, tell me the plan and its monthly price and wait for my OK.',
       '- The line and the user data carry a one-time setup token: do not change them and never post them anywhere public.',
       '',
-      'You are done once the install runs on the server: tell me its IP address. The Taskdesk desktop app on my computer watches the install and joins the server by itself once the server reports that it is ready.',
+      'You are done once the install runs on the server: tell me its IP address. The Taskdesk desktop app on my computer watches the install and connects to the server by itself once the server reports that it is ready.',
       '',
       'The line (for a server I already have, run as root):',
       '```',
@@ -395,12 +395,12 @@
       const title = ended === 'tampered' ? 'This setup report changed its server' : 'The server deleted its setup report';
       const body =
         ended === 'tampered'
-          ? 'A newer report names another server than the first one did, so Taskdesk stopped watching it. Someone else may have your setup token (it is in the user data). Join only with a code you make on your server: sudo taskdesk-join'
-          : 'It does that once the first device joined, or when the token ran out. Make a join code on the server with: sudo taskdesk-join';
+          ? 'A newer report names another server than the first one did, so Taskdesk stopped watching it. Someone else may have your setup token (it is in the user data). Connect only with an invite link you make on your server: sudo taskdesk-join'
+          : 'It does that once the first device connected, or when the token ran out. Make an invite link on the server with: sudo taskdesk-join';
       return { phase: ended, title, body, steps: [], server: { ip: (pin && pin.ip) || '', meshHost: (pin && pin.meshHost) || '', provider: 'other', providerName: PROVIDERS.other.name }, log: [], join: null, checks: { due: false }, fix: null, at: 0, error: '' };
     }
     if (!state) {
-      return { phase: 'waiting', title: 'Waiting for your server', body: 'Your server reports here once it has started and downloaded the installer, usually a minute or two after you created it. (Once your first device joined, the server deletes its report, and this stays empty.)', steps: STEPS.map((s) => ({ ...s, status: 'pending', text: '' })), server: { ip: '', meshHost: '', provider: 'other', providerName: PROVIDERS.other.name }, log: [], join: null, checks: { due: false }, fix: null, at: 0, error };
+      return { phase: 'waiting', title: 'Waiting for your server', body: 'Your server reports here once it has started and downloaded the installer, usually a minute or two after you created it. (Once your first device is connected, the server deletes its report, and this stays empty.)', steps: STEPS.map((s) => ({ ...s, status: 'pending', text: '' })), server: { ip: '', meshHost: '', provider: 'other', providerName: PROVIDERS.other.name }, log: [], join: null, checks: { due: false }, fix: null, at: 0, error };
     }
     const byId = new Map((state.steps || []).map((s) => [s.id, s]));
     const steps = STEPS.map((s) => {
@@ -412,7 +412,7 @@
     if (pin && pin.meshHost) server.meshHost = pin.meshHost;
     if (pin && pin.ip) server.ip = pin.ip;
     const provider = providerOf(server.provider);
-    // A join code only for the server this setup named: its control host must be the (pinned) network host.
+    // An invite link only for the server this setup named: its control host must be the (pinned) network host.
     const host = String(server.meshHost || '').toLowerCase();
     const join = state.join && typeof state.join.code === 'string' && host && joinHost(state.join.code) === host ? { code: state.join.code, until: Number(state.join.until) || 0, host } : null;
     const fwBad = checks.tcp === 'fail' || checks.udp === 'fail';
@@ -421,11 +421,11 @@
     let title = 'Setting up your server';
     let body = state.current || '';
     if (state.noReport) (phase = 'noreport'), (title = 'This release cannot report its setup'), (body = String(state.noReport));
-    else if (state.expired) (phase = 'expired'), (title = 'This setup token has expired'), (body = 'It lives 48 hours. Make a join code on the server with: sudo taskdesk-join');
-    else if (state.joined) (phase = 'joined'), (title = 'Your device joined the server'), (body = 'The setup is finished. This token no longer works.');
+    else if (state.expired) (phase = 'expired'), (title = 'This setup token has expired'), (body = 'It lives 48 hours. Make an invite link on the server with: sudo taskdesk-join');
+    else if (state.joined) (phase = 'joined'), (title = 'Your device is connected to the server'), (body = 'The setup is finished. This token no longer works.');
     else if (failed) (phase = 'failed'), (title = `The setup stopped: ${failed.label}`), (body = failed.text || state.current || '');
-    else if (join && join.until > now) (phase = 'ready'), (title = 'Your server is ready'), (body = 'Join it with the code below. It works once, for one device.');
-    else if (join) (phase = 'running'), (title = 'Your server is ready'), (body = 'The last join code ran out. A fresh one comes within a few minutes.');
+    else if (join && join.until > now) (phase = 'ready'), (title = 'Your server is ready'), (body = 'Connect to it with the invite link below. It works once, for one device.');
+    else if (join) (phase = 'running'), (title = 'Your server is ready'), (body = 'The last invite link ran out. A fresh one comes within a few minutes.');
     return {
       phase,
       title,

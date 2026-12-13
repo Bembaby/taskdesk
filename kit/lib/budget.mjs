@@ -20,7 +20,7 @@ export function claudeMdFiles(home = HOME) {
     if (seen.has(file) || depth > 5 || !fs.existsSync(file)) return
     seen.add(file)
     const text = fs.readFileSync(file, 'utf8')
-    out.push({ file, lines: text.split('\n').length, bytes: Buffer.byteLength(text) })
+    out.push({ file, lines: text.split('\n').length - (text.endsWith('\n') ? 1 : 0), bytes: Buffer.byteLength(text) })
     for (const m of text.matchAll(/^@(\S+)\s*$/gm)) {
       const p = m[1].replace(/^~(?=\/)/, home)
       walk(path.isAbsolute(p) ? p : path.resolve(path.dirname(file), p), depth + 1)
@@ -35,7 +35,7 @@ export function memoryFile(cwd = process.cwd(), home = HOME) {
   const file = path.join(home, '.claude', 'projects', cwd.replace(/[^A-Za-z0-9]/g, '-'), 'memory', 'MEMORY.md')
   if (!fs.existsSync(file)) return null
   const text = fs.readFileSync(file, 'utf8')
-  return { file, lines: text.split('\n').length, bytes: Buffer.byteLength(text) }
+  return { file, lines: text.split('\n').length - (text.endsWith('\n') ? 1 : 0), bytes: Buffer.byteLength(text) }
 }
 
 const tooBig = f => f.lines > MAX_LINES || f.bytes > MAX_BYTES
@@ -64,9 +64,10 @@ export function recentTranscripts(home = HOME, { days = 3, max = 10, now = Date.
 
 /**
  * Sessions that went past the auto-compact threshold + 10 points without compacting: the override was
- * probably ignored there. Returns [{file, pct, limit}].
+ * probably ignored there. Returns [{file, pct, limit}]. `env`: where CLAUDE_CODE_AUTO_COMPACT_WINDOW and
+ * CLAUDE_CODE_DISABLE_1M_CONTEXT are read (tests pass their own, so the shell that runs them does not count).
  */
-export function missedCompactions(files, { pct, settings = {}, config = {} }) {
+export function missedCompactions(files, { pct, settings = {}, config = {}, env = process.env }) {
   if (!pct) return []
   const out = []
   for (const f of files) {
@@ -77,7 +78,7 @@ export function missedCompactions(files, { pct, settings = {}, config = {} }) {
       continue
     }
     if (!scan.tokens) continue
-    const window = compactWindow({ model: scan.model, settings, config })
+    const window = compactWindow({ model: scan.model, settings, env, config })
     const limit = Number(pct) + 10
     const worst = Math.max(scan.peak, ...scan.peaks)
     const reached = Math.round((worst / window) * 100)

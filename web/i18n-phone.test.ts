@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DE } from './i18n/de.ts';
 // @ts-ignore: plain .mjs script
-import { scanApp, keysUsed, dictFiles, german } from '../scripts/i18n-phone-scan.mjs';
+import { scanApp, scanSource, keysUsed, dictFiles, german, engineKeys } from '../scripts/i18n-phone-scan.mjs';
 
 const APPS = ['ios', 'android'] as const;
 const marks = (s: string) => (s.match(/\{\w+\}/g) ?? []).sort().join(',');
@@ -38,9 +38,30 @@ for (const app of APPS) {
     assert.deepEqual(hits.map((h) => `${h.file}:${h.line} ${h.text}`), []);
   });
 
+  test(`${app}: every busy and error key of Create my server's engine has German (createflow.cjs, cloudcreate.cjs)`, () => {
+    const de = german(app) as Record<string, string>;
+    const keys = engineKeys() as string[];
+    assert.ok(keys.length > 30, `found the engine's keys (${keys.length})`);
+    assert.ok(keys.includes('Reading your {provider} account…') && keys.includes('{provider} answered with an error ({status}).'));
+    assert.deepEqual(keys.filter((k) => !(k in de)), []);
+  });
+
   test(`${app}: every key passed to tr() has German`, () => {
     const de = german(app) as Record<string, string>;
     const missing = (keysUsed(app) as { file: string; key: string; interpolated?: boolean }[]).filter((k) => k.interpolated || !(k.key in de)).map((k) => `${k.file}: ${k.key}`);
     assert.deepEqual(missing, []);
   });
 }
+
+// A fallback after ?? / ?: and a done: argument reach the screen too (#1399).
+test('the scan finds text in a fallback and in a done: argument', () => {
+  const hits = (app: string, src: string) => (scanSource(app, 'x', src) as { text: string }[]).map((h) => h.text);
+  assert.deepEqual(hits('ios', 'Label(t.warning ?? "Not on the channel.", systemImage: "x")'), ['Not on the channel.']);
+  assert.deepEqual(hits('ios', 'await ask(["now": true], done: "Update started.")'), ['Update started.']);
+  assert.deepEqual(hits('android', 'val label = hostName ?: "A computer"'), ['A computer']);
+  assert.deepEqual(hits('android', 'ask(body, done = "Saved")'), ['Saved']);
+  // Through tr(), empty, or a code: nothing.
+  assert.deepEqual(hits('ios', 'let s = name ?? tr("A computer")'), []);
+  assert.deepEqual(hits('ios', 'let s = name ?? ""'), []);
+  assert.deepEqual(hits('android', 'val id = x ?: "default"'), []);
+});

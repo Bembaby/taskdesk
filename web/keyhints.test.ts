@@ -77,3 +77,15 @@ test('every hint has its buttons in the UI', async () => {
   assert.match(read('Chat.tsx'), /data-hint=\{task\.status === "archived" \? undefined : "archive"\}/, 'Archive in the header');
   assert.ok(count(read('Chat.tsx'), 'archive') >= 1 && count(read('Dock.tsx'), 'archive') >= 1, 'Archive in the chat and the card');
 });
+
+test('first-time hints: once each, never after the key was used', async () => {
+  const { onFirst } = await import('./keyhints.ts');
+  const m = new Map<string, string>();
+  const s = { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) };
+  assert.equal(onFirst(s, 'option', 1), true);
+  assert.equal(onFirst(s, 'option', 2), false);
+  onKey(s, { key: 'e', metaKey: false, ctrlKey: false, altKey: false, shiftKey: false });
+  assert.equal(onFirst(s, 'archive', 3), false);
+  m.set('keyHints', '0');
+  assert.equal(onFirst({ getItem: (k: string) => (k === 'keyHints' ? '0' : null), setItem: () => {} }, 'archive', 4), false);
+});

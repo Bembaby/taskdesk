@@ -1139,7 +1139,7 @@ function Offers({ offers, reload, flash }: { offers: Offer[] | null; reload: () 
         {offers.length ? tr("Another account?") : tr("No Gmail or Slack connector to add.")} {tn("Connect Gmail or Slack under Connectors ({key}); it shows here then.", { key: <Kbd>⇧M</Kbd> })}
       </p>
       <p className="muted">
-        {tn("These are your own accounts. To write with your personal assistant itself (its own WhatsApp, Telegram, Slack, Discord or mailbox), see {link}.", { link: <a href="#/settings/whatsapp">{tr("Settings › Personal assistant")}</a> })}
+        {tn("These are your own accounts. To write with your personal assistant itself (its own WhatsApp, Telegram, Slack, Discord or mailbox), see {link}.", { link: <a href="#/settings/whatsapp">{tr("Settings › Chat apps")}</a> })}
       </p>
     </>
   );
@@ -1306,7 +1306,7 @@ function Channels({ sources, auto, rules, flash }: { sources: InboxSource[]; aut
         {tr("Each channel has its own writing style: people write differently in mail and in Slack. With automatic drafts on, adding a channel makes the agent read your own sent messages there and write a profile; every draft for that channel follows it. Read it, change it, or let the agent study again.")}
       </p>
       <Notice tone="info" as="p" className="pa-note">
-        <b>{tr("Your own accounts.")}</b> {tn("Here agents read your mail and Slack and write drafts for you. The personal assistant's own channels, where you write with it (WhatsApp, Telegram, Slack, Discord, Email), are in {link}.", { link: <a href="#/settings/whatsapp">{tr("Settings › Personal assistant")}</a> })}
+        <b>{tr("Your own accounts.")}</b> {tn("Here agents read your mail and Slack and write drafts for you. The personal assistant's own channels, where you write with it (WhatsApp, Telegram, Slack, Discord, Email), are in {link}.", { link: <a href="#/settings/whatsapp">{tr("Settings › Chat apps")}</a> })}
       </Notice>
       <DraftSettings auto={auto} flash={flash} />
       <SortRules rules={rules} flash={flash} />
@@ -1927,8 +1927,8 @@ export function InboxThreadPane(props: {
           page
           title={error ? tr("This conversation is gone") : <span className="td-shimmer-text">{tr("Loading…")}</span>}
           actions={
-            <Button onClick={props.onBack}>
-              {tr("Back to the Inbox")} <Kbd>Esc</Kbd>
+            <Button onClick={props.onBack} kbd="Esc">
+              {tr("Back to the Inbox")}
             </Button>
           }
         />
@@ -2387,9 +2387,9 @@ export function InboxThreadPane(props: {
           </div>
           {t.draft?.note && <div className="ib-used">{tr("Used: {note}", { note: t.draft.note })}</div>}
           <div className="snd-hints">
-            <span>{tn("{key} send", { key: <kbd>⌘↵</kbd> })}</span>
-            <span>{tn("{key} send later", { key: <kbd>⌘⇧↵</kbd> })}</span>
-            <span>{tn("{key} remind me if no reply", { key: <kbd>⇧H</kbd> })}</span>
+            <span>{tn("{key} send", { key: <Kbd>⌘↵</Kbd> })}</span>
+            <span>{tn("{key} send later", { key: <Kbd>⌘⇧↵</Kbd> })}</span>
+            <span>{tn("{key} remind me if no reply", { key: <Kbd>⇧H</Kbd> })}</span>
           </div>
         </div>
         {laterOpen && <TimePicker onPick={(r) => (setLaterOpen(false), r.at && sendIt(r.at))} onClose={() => setLaterOpen(false)} />}

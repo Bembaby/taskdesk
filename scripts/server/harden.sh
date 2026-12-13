@@ -167,7 +167,7 @@ if [ "$MODE" = lockdown ]; then
       from="${SSH_CONNECTION%% *}"
       case "$from" in
         127.0.0.1 | ::1 | 100.* | fd7a:115c:a1e0:*) ok "this shell came in over the Taskdesk network ($from)" ;;
-        *) [ "${FORCE:-0}" = 1 ] || die "this shell came in over a public address ($from). Connect over the Taskdesk network first (Settings › Places › Taskdesk network), check it works, then run again (or FORCE=1)." ;;
+        *) [ "${FORCE:-0}" = 1 ] || die "this shell came in over a public address ($from). Connect over the Taskdesk network first (Settings › Environments › Taskdesk network), check it works, then run again (or FORCE=1)." ;;
       esac
     fi
     run install -d -m 0700 "$STATE"
@@ -369,7 +369,7 @@ echo
 if locked_down; then
   ok "done"
 elif mesh_way_in; then
-  echo "  Next, once a computer has joined and SSH over the Taskdesk network works (Settings › Places › Taskdesk network):"
+  echo "  Next, once a computer is connected and SSH over the Taskdesk network works (Settings › Environments › Taskdesk network):"
   echo "    sudo $0 --lockdown"
 else
   echo "  Next, once \`sudo tailscale up --ssh\` ran and SSH over Tailscale works from another device:"

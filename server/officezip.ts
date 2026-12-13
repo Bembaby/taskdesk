@@ -18,7 +18,7 @@ export class Zip {
     // End of central directory: 22 bytes plus a comment of up to 64 KB, at the end.
     let eocd = -1;
     for (let i = buf.length - 22; i >= Math.max(0, buf.length - 22 - 0xffff); i--) {
-      if (buf.readUInt32LE(i) === 0x06054b50) {
+      if (buf.readUInt32LE(i) === 0x06054b50 && i + 22 + buf.readUInt16LE(i + 20) === buf.length) {
         eocd = i;
         break;
       }
@@ -81,7 +81,7 @@ export function decodeEntities(s: string): string {
       const n = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
       return Number.isFinite(n) && n >= 0 && n <= 0x10ffff ? String.fromCodePoint(n) : m;
     }
-    return ENT[e] ?? m;
+    return Object.hasOwn(ENT, e) ? ENT[e]! : m;
   });
 }
 

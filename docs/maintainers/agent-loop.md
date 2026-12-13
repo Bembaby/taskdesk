@@ -90,7 +90,7 @@ a cut file says so and names the file to read for the rest.
 
 - One JSON file per session: `<data>/loop/<sessionId>.json` (`{id, messages, updatedAt}`, mode 600), written after every
   step (temp file + rename). The system prompt is not stored; it is built every turn (`loopIntro` + `agentAppend` +
-  memory + `LOOP_NOTE`).
+  memory + `LOOP_NOTE`). `loopIntro` names today's date where the person is (Settings `timeZone`, else this computer's).
 - `Task.sessionId` = `loop-<uuid>`, `sessionProvider` = the provider. The runner's handover rules work unchanged: a move
   to another provider, place or owner starts a new session with the conversation so far. The same provider on another
   engine (the setting changed, or Claude Code was installed) is a move too (`foreignSession` in `engines.ts`, checked

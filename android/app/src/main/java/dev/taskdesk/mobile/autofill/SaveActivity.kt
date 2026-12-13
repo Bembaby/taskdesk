@@ -194,8 +194,8 @@ class SaveActivity : ComponentActivity() {
                 TextButton(onClick = ::cancel) { Text(tr("Not now")) }
             }
             error?.let { Text(it, color = p.danger, style = MaterialTheme.typography.bodyMedium) }
-            if (!Passwords.usable()) { Text(tr("Open Taskdesk › Settings › Protected and set up website logins first."), color = p.inkMuted); return@Column }
-            if (vaults.isEmpty()) { Text(tr("No Taskdesk vaults on this phone yet. Open Taskdesk › Settings › Protected once while your server is reachable."), color = p.inkMuted); return@Column }
+            if (!Passwords.usable()) { Text(tr("Open Taskdesk › Settings › Passwords and keys and set up website logins first."), color = p.inkMuted); return@Column }
+            if (vaults.isEmpty()) { Text(tr("No Taskdesk vaults on this phone yet. Open Taskdesk › Settings › Passwords and keys once while your server is reachable."), color = p.inkMuted); return@Column }
             OutlinedTextField(title, { title = it }, singleLine = true, label = { Text(tr("Title")) }, modifier = Modifier.fillMaxWidth())
             // An app's address is fixed (it is how the fill finds the app again); a page's can be corrected.
             OutlinedTextField(url, { url = it }, singleLine = true, enabled = !appUrl, label = { Text(if (appUrl) tr("App") else tr("Website")) }, modifier = Modifier.fillMaxWidth())

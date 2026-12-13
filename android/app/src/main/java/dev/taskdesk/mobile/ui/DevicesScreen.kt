@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -43,6 +44,7 @@ import dev.taskdesk.mobile.api.MeshDevice
 import dev.taskdesk.mobile.api.Me
 import dev.taskdesk.mobile.api.MeshPage
 import dev.taskdesk.mobile.api.Place
+import dev.taskdesk.mobile.DeviceGroups
 import dev.taskdesk.mobile.tr
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -52,9 +54,10 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 /**
- * Settings › Places (the iPhone's DevicesView, the web's Settings › Places): the places where tasks run (an admin adds
- * an SSH place, removes one and picks the default, as on the web), and the person's devices on the server's own
- * Taskdesk network (server/mesh.ts, docs/mesh.md): a one-time code to add one, removing one. A computer's code is text
+ * Settings › Environments (the iPhone's DevicesView, the web's Settings › Environments): the server (one per Taskdesk network), then
+ * My devices, each machine once: the person's devices on the server's own Taskdesk network (server/mesh.ts, docs/mesh.md; a
+ * one-time code to add one, removing one) and the computers and SSH machines that run tasks (an admin adds an SSH machine,
+ * removes one and picks the default, as on the web). A computer that is both is one row (DeviceGroups.kt). A computer's code is text
  * to paste into the desktop app, a phone's is a QR code the other phone's app scans. Only the person makes a code.
  */
 @Composable
@@ -89,6 +92,10 @@ fun DevicesScreen(api: Api, me: Me? = null, onBack: () -> Unit) {
     }
     // A new device shows up here once it joined.
     LaunchedEffect(join) { while (join != null) { delay(4000); loadMesh() } }
+    // The code (or an error) shows at the top of the page, while its buttons sit below Places: scroll up to it, or
+    // the tap looks like it did nothing.
+    val list = rememberLazyListState()
+    LaunchedEffect(join, error) { if (join != null || error != null) list.animateScrollToItem(0) }
 
     fun add(kind: String) = scope.launch {
         busy = true
@@ -98,7 +105,7 @@ fun DevicesScreen(api: Api, me: Me? = null, onBack: () -> Unit) {
         busy = false
     }
 
-    Page(tr("Places"), onBack) {
+    Page(tr("Environments"), onBack, list) {
         error?.let { e -> item { Text(e, color = p.danger, modifier = Modifier.padding(16.dp)) } }
         join?.let { j ->
             item { Head(if (j.kind == "phone") tr("Scan it with the other phone's Taskdesk app") else tr("Paste it into the desktop app on the computer")) }
@@ -107,7 +114,7 @@ fun DevicesScreen(api: Api, me: Me? = null, onBack: () -> Unit) {
                     if (j.kind == "phone") {
                         val qr = remember(j.code) { qrBitmap(j.code) }
                         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            Image(qr.asImageBitmap(), tr("Join code for the Taskdesk network"), Modifier.size(240.dp), filterQuality = FilterQuality.None)
+                            Image(qr.asImageBitmap(), tr("Invite link for the Taskdesk network"), Modifier.size(240.dp), filterQuality = FilterQuality.None)
                         }
                     } else {
                         Text(j.code, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, maxLines = 4)
@@ -124,69 +131,38 @@ fun DevicesScreen(api: Api, me: Me? = null, onBack: () -> Unit) {
             }
             item {
                 val until = j.expires?.let { DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault()).format(it) }
-                Foot((if (until != null) tr("Valid once, until {time}. Keep it private: whoever uses it acts as you.", "time" to until) else tr("Valid once. Keep it private: whoever uses it acts as you.")) + if (j.kind == "phone") "" else " " + tr("On the computer: the desktop app's start page, or its menu File › Change Server…"))
+                Foot((if (until != null) tr("Valid once, until {time}. Keep it private: whoever uses it acts as you.", "time" to until) else tr("Valid once. Keep it private: whoever uses it acts as you.")) + if (j.kind == "phone") "" else " " + tr("On the computer: the desktop app's start page, or its menu File › Server › Add Server…"))
             }
         }
 
-        item { Head(tr("Places")) }
-        val list = places
-        if (list == null) item { CircularProgressIndicator(Modifier.padding(16.dp).size(20.dp), strokeWidth = 2.dp) }
-        else {
-            list.forEach { pl ->
-                item(key = "p-" + pl.id) {
-                    Panel {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(pl.name + if (pl.default) " · " + tr("New tasks") else "", color = p.ink)
-                                val sub = listOfNotNull(pl.subtitle.takeIf { it.isNotEmpty() } ?: if (pl.isAuto) tr("Taskdesk picks per task") else null, pl.ssh?.let { "ssh $it" }).joinToString(" · ")
-                                if (sub.isNotEmpty()) Text(sub, style = MaterialTheme.typography.labelSmall, color = if (pl.status?.ok == false) p.danger else p.inkFaint)
-                            }
-                            pl.tasks?.takeIf { it > 0 }?.let { n -> Text(if (n == 1) tr("1 task") else tr("{n} tasks", "n" to n), style = MaterialTheme.typography.labelSmall, color = p.inkFaint) }
-                        }
-                        if (admin && (!pl.default && pl.mac != true || pl.ssh != null && (pl.tasks ?: 0) == 0)) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (!pl.default && pl.mac != true) TextButton(onClick = { placeAction { api.defaultPlace(pl.id) } }) { Text(tr("Default for new tasks")) }
-                            if (pl.ssh != null && (pl.tasks ?: 0) == 0) TextButton(onClick = { removingPlace = pl }) { Text(tr("Remove"), color = p.danger) }
-                        }
-                    }
-                }
-            }
-            item {
-                Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (admin) Button(onClick = { placeName = ""; placeSsh = ""; addingPlace = true }, modifier = Modifier.weight(1f)) { Text(tr("Add a machine over SSH")) }
-                    OutlinedButton(onClick = { scope.launch { checking = true; loadPlaces(fresh = true); checking = false } }, enabled = !checking) { Text(if (checking) tr("Checking…") else tr("Check again")) }
-                }
-            }
-        }
-        item { Foot(if (admin) tr("Where agents run. Make a place the default for new tasks, or remove a machine no task runs on.") else tr("Where agents run. An admin of the server adds machines and picks the default.")) }
-
-        item { Head(tr("Taskdesk network · my devices")) }
+        val placeList = places
         val m = mesh
+        // The server (one per Taskdesk network), then My devices: every machine once, a computer that is both a device of the network and
+        // a place for tasks as one row (DeviceGroups.kt, web/devicegroups.cases.json).
+        val groups = placeList?.let { DeviceGroups.group(it, m?.devices ?: emptyList()) }
+        item { Head(tr("Server")) }
+        if (groups == null) item { CircularProgressIndicator(Modifier.padding(16.dp).size(20.dp), strokeWidth = 2.dp) }
+        else groups.server.forEach { pl -> item(key = "s-" + pl.id) { MachinePanel(pl, null, pl.name, admin, onDefault = { placeAction { api.defaultPlace(pl.id) } }, onRemovePlace = { removingPlace = pl }, onRemoveDevice = {}) } }
+
+        item { Head(tr("My devices")) }
         when {
-            m == null -> item { CircularProgressIndicator(Modifier.padding(16.dp).size(20.dp), strokeWidth = 2.dp) }
-            !m.on -> item { Foot(tr("The Taskdesk network is off on this server. Devices reach it through Tailscale.")) }
+            groups == null || m == null -> item { CircularProgressIndicator(Modifier.padding(16.dp).size(20.dp), strokeWidth = 2.dp) }
             else -> {
-                if (m.devices.isEmpty()) item { Foot(tr("No device yet. Add your computer or a phone.")) }
-                m.devices.forEach { d ->
-                    item(key = "d-" + d.id) {
-                        Panel {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(d.name, color = p.ink)
-                                    d.ip?.let { Text(it, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelSmall, color = p.inkFaint) }
-                                }
-                                Text(stateOf(d), style = MaterialTheme.typography.labelSmall, color = if (d.online) p.live else p.inkFaint)
-                                TextButton(onClick = { removing = d }) { Text(tr("Remove"), color = p.danger) }
-                            }
-                        }
+                if (groups.rows.isEmpty()) item { Foot(if (m.on) tr("No device yet. Add your computer or a phone.") else tr("The Taskdesk network is off on this server. Devices reach it through Tailscale.")) }
+                groups.rows.forEach { r -> item(key = r.key) { MachinePanel(r.place, r.device, r.name, admin, onDefault = { r.place?.let { pl -> placeAction { api.defaultPlace(pl.id) } } }, onRemovePlace = { removingPlace = r.place }, onRemoveDevice = { removing = r.device }) } }
+                item {
+                    Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (m.on) Button(onClick = { add("desktop") }, enabled = !busy, modifier = Modifier.weight(1f)) { Text(tr("Add a computer")) }
+                        if (m.on) OutlinedButton(onClick = { add("phone") }, enabled = !busy, modifier = Modifier.weight(1f)) { Text(tr("Add a phone")) }
                     }
                 }
                 item {
                     Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { add("desktop") }, enabled = !busy, modifier = Modifier.weight(1f)) { Text(tr("Add a computer")) }
-                        OutlinedButton(onClick = { add("phone") }, enabled = !busy, modifier = Modifier.weight(1f)) { Text(tr("Add a phone")) }
+                        if (admin) OutlinedButton(onClick = { placeName = ""; placeSsh = ""; addingPlace = true }, modifier = Modifier.weight(1f)) { Text(tr("Add a machine over SSH")) }
+                        OutlinedButton(onClick = { scope.launch { checking = true; loadPlaces(fresh = true); loadMesh(); checking = false } }, enabled = !checking) { Text(if (checking) tr("Checking…") else tr("Check again")) }
                     }
                 }
-                item { Foot(tr("Your devices on this server's own network. Each one reaches only this server, never another person's devices.")) }
+                item { Foot(if (admin) tr("Make a machine the default for new tasks, or remove one no task runs on. Each device reaches only this server, never another person's devices.") else tr("An admin of the server adds machines and picks the default. Each device reaches only this server, never another person's devices.")) }
             }
         }
 
@@ -241,6 +217,35 @@ fun DevicesScreen(api: Api, me: Me? = null, onBack: () -> Unit) {
     }
 }
 
+/** One machine of the page: the server, a device of the network, a computer or SSH machine that runs tasks, or a computer that is both. */
+@Composable
+private fun MachinePanel(pl: Place?, d: MeshDevice?, name: String, admin: Boolean, onDefault: () -> Unit, onRemovePlace: () -> Unit, onRemoveDevice: () -> Unit) {
+    val p = LocalPalette.current
+    val own = pl != null && (pl.mac == true || pl.ssh != null)
+    Panel {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(name + (if (pl?.default == true) " · " + tr("New tasks") else "") + (if (own && pl?.status?.ok != false) " · " + tr("Runs agents") else ""), color = p.ink)
+                val state = when {
+                    d != null -> stateOf(d)
+                    pl?.status?.ok == false -> pl.status.error ?: tr("Not reachable")
+                    else -> null
+                }
+                val sub = listOfNotNull(state, pl?.let { x -> x.subtitle.takeIf { it.isNotEmpty() && x.status?.ok != false } }, pl?.ssh?.let { "ssh $it" }).joinToString(" · ")
+                if (sub.isNotEmpty()) Text(sub, style = MaterialTheme.typography.labelSmall, color = if (pl?.status?.ok == false || d?.online == false) p.inkFaint else p.live)
+            }
+            pl?.tasks?.takeIf { it > 0 }?.let { n -> Text(if (n == 1) tr("1 task") else tr("{n} tasks", "n" to n), style = MaterialTheme.typography.labelSmall, color = p.inkFaint) }
+        }
+        val canDefault = admin && pl != null && !pl.default && pl.mac != true
+        val canRemovePlace = admin && pl?.ssh != null && (pl.tasks ?: 0) == 0
+        if (canDefault || canRemovePlace || d != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (canDefault) TextButton(onClick = onDefault) { Text(tr("Default for new tasks")) }
+            if (canRemovePlace) TextButton(onClick = onRemovePlace) { Text(tr("Remove"), color = p.danger) }
+            if (d != null) TextButton(onClick = onRemoveDevice) { Text(tr("Remove from the network"), color = p.danger) }
+        }
+    }
+}
+
 private data class Join(val kind: String, val code: String, val expires: Instant?)
 
 private fun stateOf(d: MeshDevice): String {
@@ -254,7 +259,7 @@ private fun stateOf(d: MeshDevice): String {
     }
 }
 
-private fun qrBitmap(text: String): Bitmap {
+internal fun qrBitmap(text: String): Bitmap {
     val m = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 0, 0, mapOf(EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M, EncodeHintType.MARGIN to 2))
     val scale = 8
     val bmp = Bitmap.createBitmap(m.width * scale, m.height * scale, Bitmap.Config.ARGB_8888)

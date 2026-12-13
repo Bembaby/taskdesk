@@ -2,12 +2,13 @@
 // The pure parts (the facts for the model, reading its answer, the name of a new folder) are tested in folderpick.test.ts.
 import fs from 'node:fs';
 import path from 'node:path';
+import { spellLetters } from '../kit/lib/letters.mjs';
 import { readTextSafe } from './safefile.ts';
 import { execFile } from 'node:child_process';
 
 export const AUTO_FOLDER = 'auto';
 
-export type Candidate = { path: string; recent: boolean; about?: string; titles?: string[] };
+export type Candidate = { path: string; recent: boolean; about?: string };
 export type FolderChoice = { cwd: string; reason: string; create?: boolean };
 
 /** The folders of a person's recent tasks, newest first, each once. A folder of a task that ran on this machine
@@ -62,11 +63,10 @@ const ABOUT_MAX = 1_000_000;
 
 /** A short folder name from what the model said: lowercase letters, digits and dashes. */
 export function slug(name: string): string {
-  return name
+  return spellLetters(name)
     .normalize('NFKD')
     .replace(/[̀-ͯ]/g, '')
     .toLowerCase()
-    .replace(/ß/g, 'ss')
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 40)
@@ -82,25 +82,44 @@ export function freePath(root: string, name: string, exists: (p: string) => bool
   }
 }
 
-export function rules(name: string, root: string): string {
+/** The person's default folder (settings `defaultFolder`) as an absolute path, or null: `~/…` and paths inside `home`
+ *  only (never a folder outside the person's home), and only when it exists. */
+export function defaultFolderOf(saved: string | null | undefined, home: string, exists: (p: string) => boolean = fs.existsSync): string | null {
+  const raw = (saved ?? '').trim();
+  if (!raw) return null;
+  const abs = path.resolve(raw === '~' ? home : raw.startsWith('~/') ? path.join(home, raw.slice(2)) : raw);
+  const h = path.resolve(home);
+  if (abs !== h && !abs.startsWith(`${h}${path.sep}`)) return null;
+  return exists(abs) ? abs : null;
+}
+
+/** A path in `home` the way settings keep it (`~/…`), so it means the same on another computer of the person. */
+export function homeRelative(p: string, home: string): string {
+  const abs = path.resolve(p);
+  const h = path.resolve(home);
+  if (abs === h) return '~';
+  return abs.startsWith(`${h}${path.sep}`) ? `~/${abs.slice(h.length + 1)}` : abs;
+}
+
+/** `fallback`: where a task that names no project goes (the person's default folder, else the projects root). */
+export function rules(name: string, root: string, fallback: string = root): string {
+  const none = fallback === root ? `pick the root folder ${root}` : `pick ${name}'s default folder ${fallback}`;
   return `You pick the working folder for a new task of a coding agent. ${name} wrote the task.
 Rules:
-- When the task is about one of the listed folders (it names the project, repo, product, company or a file in it, or it goes on with one of its recent tasks), pick that folder.
-- When the task is about several projects or about no project (an email, research, a document, a question, the machine itself), pick the root folder ${root}.
+- Pick one of the listed folders only when the task names its project, repo, product or company, or a file in it, in so many words. A topic alone (a platform, a store, a release, a bug) is no name: several projects may have it, and similar earlier tasks in a folder do not count.
+- When the task names no project, ${none}.
+- When the task names several projects, or is about no project at all (an email, research, a document, the machine itself), pick the root folder ${root}.
 - Only when the task clearly starts a new project that none of the folders holds, make a new folder: give a short name (1-3 words, English, kebab-case).
 Reply with JSON only: {"folder": "<one of the listed paths>", "reason": "<max 10 words>"} or {"new": "<name>", "reason": "<max 10 words>"}.`;
 }
 
-export function facts(candidates: Candidate[], root: string): string {
-  const lines = candidates.map((c) => {
-    const extra = [c.about ? `about: ${c.about}` : '', c.titles?.length ? `recent tasks: ${c.titles.map((t) => `"${t}"`).join(', ')}` : ''].filter(Boolean).join('; ');
-    return `- ${c.path}${extra ? ` (${extra})` : ''}`;
-  });
-  return `Root folder: ${root}\nFolders:\n${lines.join('\n')}`;
+export function facts(candidates: Candidate[], root: string, fallback: string = root): string {
+  const lines = candidates.map((c) => `- ${c.path}${c.about ? ` (about: ${c.about})` : ''}`);
+  return `Root folder: ${root}${fallback !== root ? `\nDefault folder: ${fallback}` : ''}\nFolders:\n${lines.join('\n')}`;
 }
 
 /** Reads the model's answer. Unknown paths and empty answers give null (the caller falls back). */
-export function readChoice(out: string, candidates: Candidate[], root: string, exists: (p: string) => boolean = fs.existsSync): FolderChoice | null {
+export function readChoice(out: string, candidates: Candidate[], root: string, exists: (p: string) => boolean = fs.existsSync, fallback: string = root): FolderChoice | null {
   let j: { folder?: unknown; new?: unknown; reason?: unknown };
   try {
     j = JSON.parse(/\{[\s\S]*\}/.exec(out)?.[0] ?? '');
@@ -111,6 +130,7 @@ export function readChoice(out: string, candidates: Candidate[], root: string, e
   if (typeof j.folder === 'string') {
     const want = j.folder.trim().replace(/\/+$/, '');
     if (want === root.replace(/\/+$/, '')) return { cwd: root, reason };
+    if (want === fallback.replace(/\/+$/, '')) return { cwd: fallback, reason };
     const hit = candidates.find((c) => c.path === want);
     return hit ? { cwd: hit.path, reason } : null;
   }

@@ -76,7 +76,7 @@ struct AddAccountsView: View {
                         Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Palette.danger)
                     }
                     if !adds {
-                        Text(tr("Here accounts and keys are added on the computer (⇧A in the desktop app). Update Taskdesk there to add them from the phone too."))
+                        Text(tr("Here accounts and keys are added on the computer (Settings › AI models in the desktop app). Update Taskdesk there to add them from the phone too."))
                             .font(.footnote).foregroundStyle(Palette.inkMuted)
                     } else {
                         // Every kind as an equal, in name order (Claude, OpenRouter, the keys added): no special top place.
@@ -106,7 +106,7 @@ struct AddAccountsView: View {
                                     }
                                     .padding(14).raisedCard()
                                 }
-                                .buttonStyle(PressStyle()).disabled(addingKind != nil)
+                                .buttonStyle(PressableStyle()).disabled(addingKind != nil)
                             }
                         }
                         if !signsIn.isEmpty {
@@ -164,7 +164,7 @@ private struct Heading: View {
 }
 
 /// The three steps of the web's AddAccount: email, Claude's sign-in page, the code.
-private struct AddClaudeCard: View {
+struct AddClaudeCard: View {
     @EnvironmentObject var store: Store
     @Environment(\.openURL) private var openURL
     let onDone: (String) -> Void
@@ -187,7 +187,7 @@ private struct AddClaudeCard: View {
                     .submitLabel(.next).onSubmit(start)
                     .padding(10).overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Palette.line))
                 Button(action: start) { Pill(text: busy ? tr("Starting…") : tr("Next##step"), primary: true) }
-                    .buttonStyle(PressStyle()).disabled(busy || !isEmail)
+                    .buttonStyle(PressableStyle()).disabled(busy || !isEmail)
             } else if let f = flow {
                 switch f.state {
                 case "starting", "url" where f.url == nil:
@@ -195,7 +195,7 @@ private struct AddClaudeCard: View {
                 case "url":
                     Step(n: 1, text: tr("Open Claude's sign-in page and allow access with the account you want to add."))
                     Button { if let s = f.url, let u = URL(string: s) { openURL(u) } } label: { Pill(text: tr("Open sign-in page"), primary: true) }
-                        .buttonStyle(PressStyle())
+                        .buttonStyle(PressableStyle())
                     Step(n: 2, text: tr("Paste the code it shows:"))
                     TextField(tr("Code from the sign-in page"), text: $code)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -203,14 +203,14 @@ private struct AddClaudeCard: View {
                         .padding(10).overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Palette.line))
                     HStack(spacing: 10) {
                         Button(action: sendCode) { Pill(text: busy ? tr("Checking…") : tr("Finish"), primary: true) }
-                            .buttonStyle(PressStyle()).disabled(busy || code.trimmingCharacters(in: .whitespaces).isEmpty)
-                        Button(action: cancel) { Pill(text: tr("Cancel"), primary: false) }.buttonStyle(PressStyle())
+                            .buttonStyle(PressableStyle()).disabled(busy || code.trimmingCharacters(in: .whitespaces).isEmpty)
+                        Button(action: cancel) { Pill(text: tr("Cancel"), primary: false) }.buttonStyle(PressableStyle())
                     }
                 case "code-sent":
                     Busy(tr("Checking the code…"))
                 case "failed":
                     Text(f.message?.isEmpty == false ? f.message! : tr("The sign-in did not finish.")).font(.footnote).foregroundStyle(Palette.danger)
-                    Button { flow = nil; code = "" } label: { Pill(text: tr("Try again"), primary: false) }.buttonStyle(PressStyle())
+                    Button { flow = nil; code = "" } label: { Pill(text: tr("Try again"), primary: false) }.buttonStyle(PressableStyle())
                 default:
                     EmptyView()
                 }
@@ -298,7 +298,7 @@ private struct KeyCard: View {
                 Spacer()
                 if !open {
                     Button { open = true } label: { Pill(text: provider.ready ? tr("Replace key") : tr("Add key"), primary: !provider.ready) }
-                        .buttonStyle(PressStyle())
+                        .buttonStyle(PressableStyle())
                 }
             }
             if open {
@@ -308,8 +308,8 @@ private struct KeyCard: View {
                     .padding(10).overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Palette.line))
                 HStack(spacing: 10) {
                     Button(action: save) { Pill(text: busy ? tr("Checking…") : tr("Save"), primary: true) }
-                        .buttonStyle(PressStyle()).disabled(busy || value.trimmingCharacters(in: .whitespaces).isEmpty)
-                    Button { open = false; value = "" } label: { Pill(text: tr("Cancel"), primary: false) }.buttonStyle(PressStyle())
+                        .buttonStyle(PressableStyle()).disabled(busy || value.trimmingCharacters(in: .whitespaces).isEmpty)
+                    Button { open = false; value = "" } label: { Pill(text: tr("Cancel"), primary: false) }.buttonStyle(PressableStyle())
                 }
                 Text(shared ? tr("Your own key, kept on the server for your tasks only and never shown again.") : tr("Kept on the computer for your tasks and never shown again.")).font(.caption).foregroundStyle(Palette.inkFaint)
             }

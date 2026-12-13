@@ -1,0 +1,38 @@
+/* The tour's last screen (Ready in web/Onboarding.tsx): the agent greets, the setup topics line up, and the main
+   action launches the setup session (the orb grows, the card lifts away). */
+.tour-ready .tour-note { margin-top: 2px; }
+.ready-scene { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; margin-bottom: 8px; }
+.ready-orb { position: relative; width: 72px; height: 72px; display: grid; place-items: center; }
+.ready-core { position: relative; z-index: 1; width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; color: var(--on-action); background: radial-gradient(circle at 30% 25%, color-mix(in srgb, var(--info) 70%, var(--action)), var(--action) 70%); box-shadow: 0 6px 20px color-mix(in srgb, var(--info) 35%, transparent); animation: ready-pop 520ms cubic-bezier(.2, 1.4, .4, 1) both; }
+.ready-core svg { width: 26px; height: 26px; }
+.ready-ring { position: absolute; inset: 6px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--info) 45%, transparent); animation: ready-ring 2.4s ease-out infinite 600ms; opacity: 0; }
+.ready-ring.r2 { animation-delay: 1.8s; }
+.ready-say { position: relative; display: inline-flex; align-items: center; min-height: 36px; padding: 8px 14px; border-radius: var(--radius-bubble) var(--radius-bubble) var(--radius-bubble) var(--radius-2xs); background: var(--surface); box-shadow: var(--shadow-card); font-size: var(--fs-md); color: var(--ink); animation: tour-step 300ms ease-out 350ms both; }
+.ready-typing { display: inline-flex; gap: 4px; padding: 0 4px; }
+.ready-text { animation: ready-text 260ms ease-out both; }
+.ready-typing i { width: 6px; height: 6px; border-radius: 50%; background: var(--ink-faint); animation: ready-dot 900ms ease-in-out infinite; }
+.ready-typing i:nth-child(2) { animation-delay: 150ms; }
+.ready-typing i:nth-child(3) { animation-delay: 300ms; }
+.ready-topics { display: flex; flex-wrap: wrap; gap: 6px; }
+.ready-topics span { padding: 3px 10px; border-radius: 999px; background: var(--surface-strong); color: var(--ink-muted); font-size: var(--fs-xs); animation: ready-chip 320ms cubic-bezier(.2, 1.3, .4, 1) both; }
+.ready-go { position: relative; overflow: hidden; }
+.ready-go::after { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 30%, color-mix(in srgb, var(--on-action) 28%, transparent) 50%, transparent 70%); translate: -100% 0; animation: ready-shine 2.8s ease-in-out 2.2s infinite; }
+.tour-ready.launching > :not(.ready-scene) { animation: ready-leave 420ms ease-in forwards; }
+.tour-ready.launching .ready-topics, .tour-ready.launching .ready-say { animation: ready-leave 360ms ease-in forwards; }
+.tour-ready.launching .ready-core { animation: ready-launch 900ms cubic-bezier(.6, 0, .3, 1) forwards; }
+.tour-ready.launching .ready-ring { animation: ready-ring 700ms ease-out infinite; }
+@keyframes ready-pop { from { transform: scale(.4); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes ready-ring { 0% { transform: scale(.8); opacity: .8; } 100% { transform: scale(1.9); opacity: 0; } }
+@keyframes ready-dot { 0%, 100% { transform: translateY(0); opacity: .5; } 50% { transform: translateY(-3px); opacity: 1; } }
+@keyframes ready-text { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+@keyframes ready-chip { from { opacity: 0; transform: translateY(6px) scale(.9); } to { opacity: 1; transform: none; } }
+@keyframes ready-shine { 0% { translate: -100% 0; } 40%, 100% { translate: 100% 0; } }
+@keyframes ready-leave { to { opacity: 0; transform: translateY(-10px); } }
+@keyframes ready-launch { 0% { transform: none; } 30% { transform: scale(.9); } 100% { transform: scale(28); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .ready-core, .ready-ring, .ready-say, .ready-text, .ready-topics span, .ready-go::after, .ready-typing i { animation: none !important; }
+}
+.tour-ready { min-width: 0; }
+.tour-ready h1 { overflow-wrap: anywhere; }
+.tour-ready .tour-cta { flex-wrap: wrap; }
+.wz-card.tour-ready kbd { display: inline-flex; }

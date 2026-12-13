@@ -17,6 +17,13 @@ final class L10n: ObservableObject {
     private(set) var german: [String: String] = [:]
 
     private init() {
+        // Unit tests (the app hosts them) check the English words: a language saved on that simulator before (the German
+        // screenshots, a team Mac that keeps its simulator between runs) must not turn them German.
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
+            lang = .en
+            german = L10n.loadGerman()
+            return
+        }
         let shared = L10n.groupDefaults?.string(forKey: L10n.key)
         let own = UserDefaults.standard.string(forKey: L10n.key)
         // Nothing saved (the notification and AutoFill extensions have no App Group, a fresh install before /api/me):
@@ -46,7 +53,7 @@ final class L10n: ObservableObject {
         return out
     }
 
-    /// The language from the server (loadMe) or the person's pick in Settings › Behavior.
+    /// The language from the server (loadMe) or the person's pick in Settings › Profile.
     func set(_ next: Lang) {
         UserDefaults.standard.set(next.rawValue, forKey: L10n.key)
         L10n.groupDefaults?.set(next.rawValue, forKey: L10n.key)

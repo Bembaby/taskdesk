@@ -1,13 +1,17 @@
+import { addProjectFile, projectFileList, PROJECT_FILE_BYTES, removeProjectFile } from '../projectfiles.ts';
+import { sidebarOf } from '../../web/sidesort.ts';
 // The person's settings: name, the welcome tour, keep awake.
 import { DONE_WINDOWS, doneWindowOf } from '../../web/issues.ts';
 import { featuresOf } from '../../web/features.ts';
 import type { Router } from './router.ts';
 import { json, readBody, route } from './router.ts';
-import { NAME_RULE, favoritesOf, getSettings, languageOf, memoryModeOf, saveSettings, setOwnName, sidebarOf, useMacOf, MAC_TASKS } from '../settings.ts';
+import { NAME_RULE, favoritesOf, getSettings, languageOf, memoryModeOf, saveSettings, setOwnName, useMacOf, MAC_TASKS } from '../settings.ts';
 import { broadcast } from '../store.ts';
 import { fallbackOf } from '../fallback.ts';
 import { awakeSettingChanged } from '../awake.ts';
-import { isAdmin } from '../authz.ts';
+import { ctxPerson, isAdmin, personHome } from '../authz.ts';
+import { defaultFolderOf, homeRelative } from '../folderpick.ts';
+import os from 'node:os';
 import { ROUTE_MODES, type RouteMode } from '../modelroute.ts';
 import { actingPerson } from '../authz.ts';
 import { isMultiplayer } from '../people.ts';
@@ -18,6 +22,31 @@ import { STAR_REPO, isStarred, starRepo } from '../githubstar.ts';
 export function register(router: Router) {
   router.add(async (ctx, req, res, url) => {
     const { parts, method } = route(req, url);
+    // The person's projects and which chat is in which (web/projects.ts): what the phone apps group their list by.
+    if (parts[1] === 'projects' && parts.length === 2 && method === 'GET') return json(res, 200, getSettings(ctx.person).sidebar);
+    if (parts[1] === 'projects' && parts[3] === 'files' && parts.length === 4) {
+      const id = parts[2];
+      const exists = () => getSettings(ctx.person).sidebar.projects.some((p) => p.id === id);
+      if (!exists()) return json(res, 404, { error: 'This project no longer exists.' });
+      if (method === 'GET') return json(res, 200, projectFileList(ctx.person, id));
+      if (method === 'POST') {
+        const body = await readBody(req);
+        if (!exists()) return json(res, 404, { error: 'This project no longer exists.' });
+        if (typeof body.remove === 'string') {
+          removeProjectFile(ctx.person, id, body.remove);
+        } else {
+          // Only a label (the files live by hash in project-files/, never under this name): its last part, no folders.
+          const name = typeof body.name === 'string' ? (body.name.split(/[\\/]/).pop() ?? '').trim().slice(0, 120) : '';
+          if (!name || /[\x00-\x1f\x7f]/.test(name) || typeof body.text !== 'string' || !body.text.trim()
+            || body.text.includes('\0') || Buffer.byteLength(body.text) > PROJECT_FILE_BYTES) {
+            return json(res, 400, { error: 'Choose a non-empty text file under 24 KB.' });
+          }
+          if (!addProjectFile(ctx.person, id, name, body.text)) return json(res, 400, { error: 'A project can hold up to 10 text files.' });
+        }
+        broadcast(ctx.person ? { type: 'settings', person: ctx.person } : { type: 'settings' });
+        return json(res, 200, projectFileList(ctx.person, id));
+      }
+    }
     // The phone's switch for "Working as its own chip" (mobile.ts allows it): each person's own.
     if (parts[1] === 'settings' && parts[2] === 'working-chip' && parts.length === 3 && method === 'POST') {
       const body = await readBody(req);
@@ -35,6 +64,22 @@ export function register(router: Router) {
       const body = await readBody(req);
       if (body.language !== 'en' && body.language !== 'de') return json(res, 400, { error: 'language must be en or de' });
       return json(res, 200, { language: saveSettings({ language: languageOf(body.language) }).language });
+    }
+    // Settings › Profile on the phone apps (mobile.ts allows it): the person's own name. Only the person, never an agent
+    // (as in POST /api/settings): on a shared server a name is how people see each other.
+    if (parts[1] === 'settings' && parts[2] === 'name' && parts.length === 3 && method === 'POST') {
+      if (ctx.actor.kind === 'agent' || ctx.via) return json(res, 403, { error: 'Only the person changes their name.' });
+      if (isMultiplayer() && !actingPerson(ctx)) return json(res, 403, { error: 'You are not a person of this server.' });
+      const body = await readBody(req);
+      if (typeof body.name !== 'string' || !setOwnName(body.name)) return json(res, 400, { error: NAME_RULE });
+      broadcast({ type: 'me', ...(ctx.person ? { person: ctx.person } : {}) });
+      return json(res, 200, { name: getSettings().name });
+    }
+    // Settings › Profile › "Task names in the app's language" on the phone apps (mobile.ts allows it): each person's own.
+    if (parts[1] === 'settings' && parts[2] === 'names-in-app-language' && parts.length === 3 && method === 'POST') {
+      const body = await readBody(req);
+      if (typeof body.on !== 'boolean') return json(res, 400, { error: 'on must be true or false' });
+      return json(res, 200, { on: saveSettings({ namesInAppLanguage: body.on }).namesInAppLanguage });
     }
     // The person's favorite models (the model picker's stars): the whole list in their order. The person and their own
     // agents may set it.
@@ -96,6 +141,17 @@ export function register(router: Router) {
         // The tour's end sends the name together with `onboarded`: the name is then ignored, so the end still counts.
         // "Only my tasks" is each person's own too.
         if (typeof body.onlyMine === 'boolean' && Object.keys(body).length === 1) return json(res, 200, saveSettings({ onlyMine: body.onlyMine }));
+        // The default folder of new tasks (folderpick.ts): each person's own; their agents may change it. Kept as `~/…`.
+        if (body.defaultFolder !== undefined && Object.keys(body).length === 1) {
+          const raw = body.defaultFolder;
+          if (raw === null || raw === '') return json(res, 200, saveSettings({ defaultFolder: null }));
+          if (typeof raw !== 'string') return json(res, 400, { error: 'defaultFolder must be a folder path or null' });
+          const p = ctxPerson(ctx);
+          const home = p ? personHome(p) : os.homedir();
+          const abs = defaultFolderOf(raw, home);
+          if (!abs) return json(res, 400, { error: 'defaultFolder must be an existing folder in your home folder' });
+          return json(res, 200, saveSettings({ defaultFolder: homeRelative(abs, home) }));
+        }
         // "Follow-ups in the same task" is each person's own too.
         if (typeof body.sameTask === 'boolean' && Object.keys(body).length === 1) return json(res, 200, saveSettings({ sameTask: body.sameTask }));
         // "Runs decide what needs you" (quietFyi) is each person's own too.
@@ -159,6 +215,8 @@ export function register(router: Router) {
         // Compact at 400k or 1M (fullContext): each person's own default for their tasks.
         if (typeof body.fullContext === 'boolean' && Object.keys(body).length === 1) return json(res, 200, saveSettings({ fullContext: body.fullContext }));
         // How the sidebar lists tasks (one list, groups, own folders): each person's own.
+        // Projects and which chat is in which (web/sidesort.ts). Agents may change it like every button of the app: the
+        // sibling tools only ever reach chats of the same owner (server/projectcontext.ts), so it widens nothing.
         if (body.sidebar && typeof body.sidebar === 'object' && Object.keys(body).length === 1) return json(res, 200, saveSettings({ sidebar: sidebarOf(body.sidebar) }));
         // Which side products show (web/features.ts): each person's own.
         if (body.features && typeof body.features === 'object' && Object.keys(body).length === 1) return json(res, 200, saveSettings({ features: featuresOf({ ...getSettings().features, ...(body.features as object) }) }));

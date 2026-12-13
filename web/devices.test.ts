@@ -84,7 +84,7 @@ test("desktopReporter: re-reads channel on each call so an external file edit up
   assert.equal(sent.length, 3);
   assert.equal(sent[2].channel, "stable");
 
-  // Opening Settings › General › Versions forces a fresh report before GET /api/devices.
+  // Opening Settings › Updates and system › Versions forces a fresh report before GET /api/devices.
   assert.equal(await report(true), true);
   assert.equal(sent.length, 4);
   assert.equal(sent[3].channel, "stable");

@@ -312,9 +312,9 @@ export class Store {
     const f = `${name}.md`
     if (input.title || !lines.has(f)) {
       // A hashed name says little: the index line keeps the words it came from.
-      const line = indexLine({ ...meta, file: f, title: input.title || (name === slugOf(from) ? undefined : oneLine(from).slice(0, 80)) })
+      const line = indexLine({ ...meta, file: f, title: input.title || (name === slugOf(from) ? undefined : [...oneLine(from)].slice(0, 80).join('')) })
       const idx = this.indexText()
-      const next = lines.has(f) ? idx.replace(lines.get(f), line) : `${idx.replace(/\n*$/, idx ? '\n' : '')}${line}\n`
+      const next = lines.has(f) ? idx.replace(lines.get(f), () => line) : `${idx.replace(/\n*$/, idx ? '\n' : '')}${line}\n`
       writeAtomic(path.join(this.dir, INDEX), next)
     }
     const stones = this.tombstones()
@@ -495,7 +495,7 @@ const excerpt = (body, q) => {
 
 export const indexLine = (n) => {
   const title = oneLine(n.title || titleOf(n.name))
-  return `- [${title}](${n.file ?? `${n.name}.md`}) — ${oneLine(n.description).slice(0, 150)}`
+  return `- [${title}](${n.file ?? `${n.name}.md`}) — ${[...oneLine(n.description)].slice(0, 150).join('')}`
 }
 const titleOf = (name) => {
   const t = String(name).replace(/[-_]+/g, ' ').trim()

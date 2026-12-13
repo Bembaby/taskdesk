@@ -6,6 +6,7 @@ import path from 'node:path';
 import { pipeline } from 'node:stream';
 import { LOCAL_CTX, type Ctx } from '../ctx.ts';
 import { openSafe, type Opened } from '../safefile.ts';
+import { safeFileName } from '../filenames.ts';
 import type { Router } from './router.ts';
 import { allowedHost, json, route } from './router.ts';
 import { DATA_DIR, eventPatches, getTask, listTasks, rawEvents, type ChatEvent } from '../store.ts';
@@ -14,6 +15,20 @@ import { getPerson, isMultiplayer, listPeople } from '../people.ts';
 import { voiceAudio, voiceOf, voiceTask } from '../voice.ts';
 
 const UPLOAD_LIMIT = 50 * 1024 * 1024;
+
+/** Writes `buf` as `dir/name`, or `dir/2-name`, `dir/3-name`... when that name is taken: two files of one name that
+ *  arrive in the same millisecond (two attachments of one email, two pasted screenshots) must not overwrite each other. */
+export function writeUnique(dir: string, name: string, buf: Buffer): string {
+  for (let n = 1; ; n++) {
+    const file = path.join(dir, n === 1 ? name : `${n}-${name}`);
+    try {
+      fs.writeFileSync(file, buf, { flag: 'wx' });
+      return file;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+    }
+  }
+}
 
 /** Saves a dropped or pasted file under ~/.taskdesk/uploads/<day>/ so the agent can read it by path. */
 async function saveUpload(req: http.IncomingMessage, name: string, person: string | null): Promise<{ path: string; name: string; size: number }> {
@@ -24,12 +39,11 @@ async function saveUpload(req: http.IncomingMessage, name: string, person: strin
     if (size > UPLOAD_LIMIT) throw new Error('The file is larger than 50 MB.');
     chunks.push(chunk as Buffer);
   }
-  const safe = path.basename(name).replace(/[^\w.\- ]+/g, '_').slice(-120) || 'file';
+  const safe = safeFileName(name, 'file');
   // Several people: each one's uploads in a folder of their own, so /media knows whose a file is (sendMedia).
   const dir = path.join(uploadsDir(person), new Date().toISOString().slice(0, 10));
   fs.mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, `${Date.now().toString(36)}-${safe}`);
-  fs.writeFileSync(file, Buffer.concat(chunks));
+  const file = writeUnique(dir, `${Date.now().toString(36)}-${safe}`, Buffer.concat(chunks));
   return { path: file, name: safe, size };
 }
 

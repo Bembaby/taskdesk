@@ -14,6 +14,7 @@ import path from 'node:path';
 import { personHome } from './authz.ts';
 import { getPerson } from './people.ts';
 import { DATA_DIR } from './store.ts';
+import { setAside } from './setaside.ts';
 
 export const SHARE_PREFIX = '/s/';
 const SHARE_ID_RE = /^[a-f0-9]{12,32}$/;
@@ -58,16 +59,23 @@ export function resetShareCache() {
 
 function load(): MeshShare[] {
   if (cache) return cache;
+  // Only a missing file is a first start. One that does not read, or is not a list, is kept as
+  // `mesh-shares.json.broken-<time>` (setaside.ts): the next share would otherwise write over every other person's links.
+  const file = FILE();
+  let raw: unknown;
   try {
-    const raw = JSON.parse(fs.readFileSync(FILE(), 'utf8')) as unknown;
-    cache = Array.isArray(raw)
-      ? (raw as MeshShare[]).filter(
-          (s) => s && typeof s.id === 'string' && Number.isInteger(s.port) && typeof s.owner === 'string' && Array.isArray(s.people),
-        )
-      : [];
-  } catch {
-    cache = [];
+    raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') setAside(file, e);
+    return (cache = []);
   }
+  if (!Array.isArray(raw)) {
+    setAside(file, new Error('not a list'));
+    return (cache = []);
+  }
+  cache = (raw as MeshShare[]).filter(
+    (s) => s && typeof s.id === 'string' && Number.isInteger(s.port) && typeof s.owner === 'string' && Array.isArray(s.people),
+  );
   return cache;
 }
 
@@ -131,6 +139,22 @@ export function parseShareHost(rawHost: string, mesh: string | null = null): str
     }
   }
   return null;
+}
+
+/** The header the desktop app's network proxy names a share's own origin with (mesh/meshclient `ShareHeader`). */
+export const SHARE_HEADER = 'x-taskdesk-share';
+
+/**
+ * The share a request of a per-share origin is for: its Host (`<id>.share.localhost`, `<id>.share.<meshName>`), or
+ * SHARE_HEADER from the desktop app's network proxy. The server's network node answers only its own names
+ * (`tailscale serve` has no wildcard), so the proxy sends such a request to the server's own name with the header;
+ * it is routed exactly like the Host form, and the share's access check is the same.
+ */
+export function shareIdOf(rawHost: string, header: string | string[] | undefined, mesh: string | null = null): string | null {
+  const byHost = parseShareHost(rawHost, mesh);
+  if (byHost) return byHost;
+  const id = typeof header === 'string' ? header.trim().toLowerCase() : '';
+  return SHARE_ID_RE.test(id) ? id : null;
 }
 
 /**
@@ -382,17 +406,33 @@ export function proxyShare(
       }
       headers['cache-control'] = headers['cache-control'] ?? 'no-store';
       res.writeHead(upRes.statusCode ?? 502, headers);
+      upRes.on('error', () => {
+        if (!res.destroyed) res.destroy();
+      });
+      upRes.on('close', () => {
+        if (!upRes.complete && !res.writableEnded && !res.destroyed) res.destroy();
+      });
       upRes.pipe(res);
     },
   );
+  req.on('error', () => {
+    up.destroy();
+    if (!res.destroyed) res.destroy();
+  });
   req.on('close', () => {
     if (!req.complete) up.destroy();
   });
+  res.on('close', () => {
+    if (!res.writableEnded) up.destroy();
+  });
   up.on('timeout', () => up.destroy(new Error('Upstream timed out')));
   up.on('error', () => {
+    if (res.destroyed) return;
     if (!res.headersSent) {
       res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' });
       res.end(`Nothing is listening on port ${share.port}.`);
+    } else {
+      res.destroy();
     }
   });
   req.pipe(up);

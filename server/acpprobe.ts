@@ -9,11 +9,12 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { DATA_DIR } from './store.ts';
 import { cleanEnv } from './env.ts';
+import { STATUS_OUT_CAP, capOutput } from './capout.ts';
 import { isServer } from './mode.ts';
 import { getPerson, isMultiplayer } from './people.ts';
 import { engineRelay, runAs, type RunAsChild } from './runas.ts';
 import { Acp, rejectPermission, type AcpChild } from './antigravity.ts';
-import { ACP_SIGNED_OUT, agentEnv, learn, wrapperMode, type AcpAgentSpec, type AcpSession, type Learned } from './acpagents.ts';
+import { ACP_SIGNED_OUT, agentEnv, learn, readPlan, wrapperMode, type AcpAgentSpec, type AcpPlan, type AcpSession, type Learned } from './acpagents.ts';
 import type { OptionDescriptor } from '../web/modeloptions.ts';
 import { acpAuthMethods, type AcpAuthMethod } from './loginmethods.ts';
 
@@ -117,14 +118,12 @@ export function acpRun(spec: AcpAgentSpec, person: string | null | undefined, ar
     } catch (e) {
       return resolve({ ok: false, out: (e as Error).message });
     }
-    let out = '';
     child.stdin?.end();
-    child.stdout?.on('data', (d: Buffer) => (out += d.toString()));
-    child.stderr?.on('data', (d: Buffer) => (out += d.toString()));
+    const out = capOutput(child, [child.stdout, child.stderr], STATUS_OUT_CAP);
     const timer = setTimeout(() => child.kill('SIGTERM'), timeout);
     child.on('exit', (code: number | null) => {
       clearTimeout(timer);
-      resolve({ ok: code === 0, out: out.trim().slice(0, 2000) });
+      resolve({ ok: code === 0 && !out.over, out: out.text.trim().slice(0, 2000) });
     });
     child.on('error', (e: Error) => {
       clearTimeout(timer);
@@ -135,8 +134,10 @@ export function acpRun(spec: AcpAgentSpec, person: string | null | undefined, ar
 
 // ---- Status probe ----
 
-export type ProbeResult = { ok: boolean; signedOut?: boolean; error?: string; models: { id: string; label: string }[] };
+export type ProbeResult = { ok: boolean; signedOut?: boolean; error?: string; models: { id: string; label: string }[]; /** The sign-in's plan and usage (spec `plan`) */ plan?: AcpPlan };
 const probes = new Map<string, { at: number; r: ProbeResult }>();
+/** Probes on their way, by the same key: a check that comes in meanwhile waits for it instead of starting the agent again. */
+const probing = new Map<string, Promise<ProbeResult>>();
 /** The sign-in methods each agent named in its last `initialize` (loginmethods.ts), for the wizard's Sign in step. */
 const auths = new Map<string, AcpAuthMethod[]>();
 /** Per agent and person: one person's probe never decides the commands another person's wizard offers. */
@@ -155,6 +156,17 @@ export async function probe(spec: AcpAgentSpec, person: string | null | undefine
   const key = probeKey(spec.id, person, env);
   const hit = probes.get(key);
   if (hit && Date.now() - hit.at < 10 * 60_000) return hit.r;
+  // The web asks for the providers and the setup at once (and another device may too): one agent for all of them.
+  const running = probing.get(key);
+  if (running) return running;
+  const run = probeNow(spec, person, key, timeout, env).finally(() => {
+    if (probing.get(key) === run) probing.delete(key);
+  });
+  probing.set(key, run);
+  return run;
+}
+
+async function probeNow(spec: AcpAgentSpec, person: string | null | undefined, key: string, timeout: number, env?: Record<string, string>): Promise<ProbeResult> {
   // An agent with a sign-in check of its own: no session without a sign-in (Kiro would open a browser login).
   if (spec.status && !env) {
     const st = await acpRun(spec, person, spec.status);
@@ -180,7 +192,9 @@ export async function probe(spec: AcpAgentSpec, person: string | null | undefine
     const s = await acp.request<AcpSession>('session/new', { cwd, mcpServers: [] });
     remember(spec, s, '', person, true);
     if (s.sessionId) await Promise.race([acp.request('session/close', { sessionId: s.sessionId }).catch(() => null), new Promise((res) => setTimeout(res, 2000))]);
-    r = { ok: true, models: learnedModels(spec.id, person) };
+    // The plan and its usage (Grok: `_x.ai/billing`); an API key has none, and a missing answer only leaves it out.
+    const plan = spec.plan && !env ? readPlan(spec.plan.format, await Promise.race([acp.request(spec.plan.method, {}).catch(() => null), new Promise((res) => setTimeout(() => res(null), 8000))])) : null;
+    r = { ok: true, models: learnedModels(spec.id, person), ...(plan ? { plan } : {}) };
   } catch (e) {
     const text = `${(e as Error).message} ${acp.stderr.slice(-300)}`;
     r = { ok: false, signedOut: ACP_SIGNED_OUT.test(text), error: (e as Error).message.slice(0, 200), models: learnedModels(spec.id, person) };
@@ -212,4 +226,6 @@ export function mayProbe(spec: AcpAgentSpec, person: string | null | undefined):
 /** A sign-in or a finished turn: the next status check probes again (only for `person` when given). */
 export const forgetProbe = (agent: string, person?: string | null) => {
   for (const k of [...probes.keys()]) if (probeKeyOf(k, agent, person)) probes.delete(k);
+  // A probe still on its way started before the sign-in: the next check starts a fresh one.
+  for (const k of [...probing.keys()]) if (probeKeyOf(k, agent, person)) probing.delete(k);
 };

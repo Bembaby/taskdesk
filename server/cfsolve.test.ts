@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkboxPoint, cloudflareCookies, findTurnstileFrame, isChallengeTitle, isCloudflareCookie } from './cfsolve.ts';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { checkboxPoint, cloudflareCookies, findTurnstileFrame, isChallengeTitle, isCloudflareCookie, solveInHeaded } from './cfsolve.ts';
 
 test('the check page is known by its title', () => {
   assert.equal(isChallengeTitle('Just a moment...'), true);
@@ -32,4 +35,21 @@ test('the Turnstile frame is found through shadow roots', () => {
 
 test('the click lands on the checkbox at the left of the widget', () => {
   assert.deepEqual(checkboxPoint([192, 304, 492, 304, 492, 369, 192, 369]), { x: 220, y: 336.5 });
+});
+
+test('solveInHeaded handles helper Chrome spawn errors without an uncaught exception', async () => {
+  const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-xvfb-'));
+  const xvfb = path.join(binDir, 'Xvfb');
+  fs.writeFileSync(xvfb, '#!/bin/sh\nprintf "99\\n" >&3\nsleep 5\n', { mode: 0o755 });
+  const prevPath = process.env.PATH;
+  process.env.PATH = `${binDir}:${prevPath ?? ''}`;
+  try {
+    await assert.rejects(
+      () => solveInHeaded('https://example.com/', { bin: path.join(binDir, 'no-such-chrome'), profile: binDir, userAgent: '', sandbox: false, env: {} }),
+      /the helper browser did not start/,
+    );
+  } finally {
+    process.env.PATH = prevPath;
+    fs.rmSync(binDir, { recursive: true, force: true });
+  }
 });

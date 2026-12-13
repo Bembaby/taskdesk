@@ -1,9 +1,9 @@
 /* side-pane: loaded after styles.css (main.tsx imports every file in web/css). */
 /* Side pane (SidePane.tsx): tabs for Changes, Files and opened files, in the preview's column. Plain classes. */
 .sp-pane .sp-tabs { gap: 2px; padding: 0 6px; overflow-x: auto; scrollbar-width: none; }
-.sp-tab { display: inline-flex; align-items: center; height: 30px; border-radius: var(--radius-sm); color: var(--ink-muted); flex: none; -webkit-app-region: no-drag; }
+.sp-tab { display: inline-flex; align-items: center; height: 30px; border: 1px solid transparent; border-radius: var(--radius-md); color: var(--ink-muted); flex: none; -webkit-app-region: no-drag; }
 .sp-tab:hover { background: var(--surface-hover); }
-.sp-tab.on { background: var(--sidebar-sel); color: var(--ink); }
+.sp-tab.on { background: var(--bg); border-color: var(--line); box-shadow: var(--shadow-xs); color: var(--ink); }
 .sp-tab-name { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 4px 0 9px; border: 0; background: none; color: inherit; font: inherit; font-size: var(--fs-sm); max-width: 180px; }
 .sp-tab-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sp-tab-name svg { width: 14px; height: 14px; flex: none; }

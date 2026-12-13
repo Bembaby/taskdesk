@@ -12,11 +12,16 @@ import { runAs, type RunAsPerson } from './runas.ts';
 export const MAX_READ = 1024 * 1024;
 export const MAX_DIFF = 512 * 1024;
 const MAX_ENTRIES = 2000;
+export const MAX_ALL = 20000;
+export const MAX_HITS = 300;
 
 export type FileEntry = { name: string; dir: boolean; size: number };
 export type FileList = { kind: 'dir'; path: string; entries: FileEntry[]; more: boolean };
 export type FileText = { kind: 'file'; path: string; size: number; text: string | null; binary: boolean; tooBig: boolean; mtime: number };
 export type FileChange = { path: string; status: string };
+export type AllFiles = { paths: string[]; more: boolean };
+export type Hit = { path: string; line: number; text: string };
+export type Hits = { hits: Hit[]; more: boolean };
 export type Changes = { repo: boolean; files: FileChange[]; diff: string; cut: boolean };
 
 export class FileError extends Error {
@@ -88,7 +93,24 @@ p=$(realpath -e -- "$1/$2") || exit 4
 case "$p" in "$root"|"$root"/*) ;; *) exit 3 ;; esac
 printf '%s\n' '${MARK}'`;
 
+// The folder's whole file list (the Files tab's filter and list view): git's own list when it is a repository (no
+// ignored files), else find without .git and node_modules. At most MAX_ALL paths.
+const ALL = `cd -- "$p" || exit 4
+if git -c core.fsmonitor=false rev-parse --is-inside-work-tree >/dev/null 2>&1; then git -c core.fsmonitor=false ls-files -z -co --exclude-standard 2>/dev/null
+else find . -mindepth 1 \\( -name .git -o -name node_modules \\) -prune -o -type f -printf '%P\\0' 2>/dev/null; fi | head -z -n ${MAX_ALL + 1}`;
+// Text search in the folder's files ($3, fixed text, any case): git grep in a repository (tracked and untracked, not
+// ignored), else grep. Each hit: path NUL line NUL text (grep: path NUL line:text), at most MAX_HITS, lines cut.
+const GREP = `cd -- "$p" || exit 4
+if git -c core.fsmonitor=false rev-parse --is-inside-work-tree >/dev/null 2>&1; then git -c core.fsmonitor=false -c grep.fallbackToNoIndex=false grep -z -I -n -i -F --untracked --no-color -e "$3" -- . 2>/dev/null
+else grep -rIniF -Z --exclude-dir=.git --exclude-dir=node_modules -e "$3" . 2>/dev/null; fi | head -n ${MAX_HITS} | cut -c1-600`;
+
 export const SCRIPTS = {
+  all: `${RESOLVE}
+[ -d "$p" ] || exit 5
+${ALL}`,
+  grep: `${RESOLVE}
+[ -d "$p" ] || exit 5
+${GREP}`,
   list: `${RESOLVE}
 [ -d "$p" ] || exit 5
 find "$p" -mindepth 1 -maxdepth 1 -printf '%y\\t%s\\t%f\\0' 2>/dev/null | head -z -n ${MAX_ENTRIES + 1}`,
@@ -309,4 +331,68 @@ export async function changesOf(person: RunAsPerson | undefined, cwd: string): P
   if (d.code !== 0) d = await git(['diff', '--cached', '--no-color', '--no-ext-diff', '--no-textconv']);
   const cut = d.out.length > MAX_DIFF;
   return { repo: true, files, diff: d.out.subarray(0, MAX_DIFF).toString('utf8'), cut };
+}
+
+/** NUL-separated paths (git ls-files -z, find -printf %P\0) to a sorted list, at most MAX_ALL. */
+export function parseAll(out: string): AllFiles {
+  const paths = out.split('\0').map((p) => p.replace(/^\.\//, '')).filter(Boolean);
+  const more = paths.length > MAX_ALL;
+  return { paths: [...new Set(paths.slice(0, MAX_ALL))].sort((a, b) => a.localeCompare(b)), more };
+}
+
+/** git grep -z (path NUL line NUL text) or grep -Z (path NUL line:text) output to hits. */
+export function parseHits(out: string): Hits {
+  const hits: Hit[] = [];
+  const lines = out.split('\n').filter(Boolean);
+  for (const l of lines) {
+    const a = l.indexOf('\0');
+    if (a < 0) continue;
+    const file = l.slice(0, a).replace(/^\.\//, '');
+    const rest = l.slice(a + 1);
+    const b = rest.indexOf('\0');
+    const [num, text] = b >= 0 ? [rest.slice(0, b), rest.slice(b + 1)] : [rest.slice(0, rest.indexOf(':')), rest.slice(rest.indexOf(':') + 1)];
+    const line = Number(num);
+    if (!file || !Number.isInteger(line) || line < 1) continue;
+    hits.push({ path: file, line, text: text.slice(0, 300) });
+  }
+  return { hits, more: lines.length >= MAX_HITS };
+}
+
+/** Run one of the scripts on the folder: as the person on a shared server, else as the service (bash, no keys). */
+async function runScript(person: RunAsPerson | undefined, root: string, name: 'all' | 'grep', arg = ''): Promise<Out> {
+  if (person) return runPerson(person, 'pty', ['-c', SCRIPTS[name], `td-${name}`, root, '', arg], root, undefined, 15_000);
+  return new Promise((resolve) => {
+    const child = spawn('bash', ['-c', SCRIPTS[name], `td-${name}`, root, '', arg], { cwd: root, env: cleanEnv(), stdio: ['ignore', 'pipe', 'ignore'] });
+    const chunks: Buffer[] = [];
+    let size = 0;
+    child.stdout.on('data', (d: Buffer) => {
+      size += d.length;
+      if (size <= MAX_READ * 4) chunks.push(d);
+    });
+    const timer = setTimeout(() => child.kill('SIGKILL'), 15_000);
+    child.once('error', () => {
+      clearTimeout(timer);
+      resolve({ code: null, out: Buffer.alloc(0) });
+    });
+    child.once('close', (code) => {
+      clearTimeout(timer);
+      resolve({ code, out: afterMark(Buffer.concat(chunks), true) });
+    });
+  });
+}
+
+/** Every file of the folder (relative paths), for the Files tab's filter and list view. */
+export async function allFiles(person: RunAsPerson | undefined, root: string): Promise<AllFiles> {
+  const r = await runScript(person, root, 'all');
+  if (r.code !== 0 && r.code !== 141) throw scriptError(r.code);
+  return parseAll(r.out.toString('utf8'));
+}
+
+/** The lines of the folder's text files that hold `q` (any case), for the Files tab's "?" search. */
+export async function grepFiles(person: RunAsPerson | undefined, root: string, q: unknown): Promise<Hits> {
+  const text = typeof q === 'string' ? q.trim() : '';
+  if (!text || text.length > 200 || text.includes('\0') || text.includes('\n')) throw new FileError(400, 'Type what to search for.');
+  const r = await runScript(person, root, 'grep', text);
+  if (r.code !== 0 && r.code !== 141) throw scriptError(r.code);
+  return parseHits(r.out.toString('utf8'));
 }

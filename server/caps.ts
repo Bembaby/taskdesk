@@ -28,7 +28,7 @@ export type UiCaps = {
   incognito: boolean;
   /** Bots (docs/bots.md) for this person: a feature flag while they are new (`TASKDESK_BOTS`, botsOn in bots.ts). */
   bots: boolean;
-  /** The Taskdesk network (mesh.ts, docs/mesh.md) is set up on this server: Settings › Devices › Taskdesk network. */
+  /** The Taskdesk network (mesh.ts, docs/mesh.md) is set up on this server: Settings › Environments › Taskdesk network. */
   mesh: boolean;
 };
 

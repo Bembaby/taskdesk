@@ -20,6 +20,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import QRCode from 'qrcode';
 import type { Ctx } from './ctx.ts';
 import { DATA_DIR, type ChatEvent } from './store.ts';
@@ -27,6 +28,7 @@ import { backfill } from './chatlog.ts';
 import { chatTaskId, inbound, inOrder, newChat as newChatCore, outgoingMd, registerChannel, saveFile, say, startChannels, toChatText, type Channel } from './channels.ts';
 import { MEDIA_MAX, readMediaFor, uploadsDir } from './routes/media.ts';
 import { getPerson } from './people.ts';
+import { setAside } from './setaside.ts';
 
 type Baileys = typeof import('baileys');
 type Socket = ReturnType<Baileys['makeWASocket']>;
@@ -138,12 +140,22 @@ export const chatNotesShown = (person: string | null, home: string) => `~/${path
 // ---------- config ----------
 
 export function readConfig(person: string | null): WaConfig {
+  // Only a missing file is a first start. One that does not read, or is not an object, is kept as
+  // `config.json.broken-<time>` (setaside.ts): the next change would otherwise write over the allowlist and the guests.
+  const file = configFile(person);
+  let raw: unknown;
   try {
-    const c = JSON.parse(fs.readFileSync(configFile(person), 'utf8')) as WaConfig;
-    return { allow: Array.isArray(c.allow) ? c.allow.map(normalizeNumber).filter((x): x is string => !!x) : [], taskId: c.taskId ?? null, replyTo: c.replyTo ?? null, avatar: c.avatar ?? null, guests: c.guests ?? {}, invites: c.invites ?? {}, line: c.line ?? null, notes: typeof c.notes === 'string' ? c.notes : null };
-  } catch {
+    raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') setAside(file, e);
     return { allow: [] };
   }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    setAside(file, new Error('not an object'));
+    return { allow: [] };
+  }
+  const c = raw as WaConfig;
+  return { allow: Array.isArray(c.allow) ? c.allow.map(normalizeNumber).filter((x): x is string => !!x) : [], taskId: c.taskId ?? null, replyTo: c.replyTo ?? null, avatar: c.avatar ?? null, guests: c.guests ?? {}, invites: c.invites ?? {}, line: c.line ?? null, notes: typeof c.notes === 'string' ? c.notes : null };
 }
 
 function writeConfig(person: string | null, patch: Partial<WaConfig>) {
@@ -199,6 +211,9 @@ function dropQrFile(c: Conn) {
 const sent = new Map<string, unknown>(); // message id → content, for WhatsApp's retry requests
 let lib: Baileys | null = null;
 const load = async () => (lib ??= await import('baileys'));
+export function setBaileysForTest(mock: Baileys | null): void {
+  lib = mock;
+}
 
 const quiet = {
   level: 'silent',
@@ -337,12 +352,14 @@ async function connect(person: string | null, opts: { pair?: string | null } = {
   conns.set(key, conn);
   fs.mkdirSync(authDir(person), { recursive: true, mode: 0o700 });
   const { state, saveCreds } = await B.useMultiFileAuthState(authDir(person));
+  if (conn.stopped) return;
   let version: [number, number, number] | undefined;
   try {
     version = (await B.fetchLatestWaWebVersion({})).version as [number, number, number];
   } catch {
     // the library's own version
   }
+  if (conn.stopped) return;
   const sock = B.makeWASocket({
     auth: { creds: state.creds, keys: B.makeCacheableSignalKeyStore(state.keys, quiet as never) },
     logger: quiet as never,
@@ -355,7 +372,9 @@ async function connect(person: string | null, opts: { pair?: string | null } = {
     getMessage: async (k) => sent.get(k.id ?? '') as never,
   });
   conn.sock = sock;
-  sock.ev.on('creds.update', saveCreds);
+  sock.ev.on('creds.update', () => {
+    if (!conn.stopped) void saveCreds();
+  });
   let asked = false;
   sock.ev.on('connection.update', (u) => {
     if (conn.stopped) return;
@@ -405,13 +424,13 @@ async function connect(person: string | null, opts: { pair?: string | null } = {
     }
   });
   sock.ev.on('messages.upsert', ({ messages, type }) => {
-    if (type !== 'notify') return;
+    if (conn.stopped || type !== 'notify') return;
     for (const m of messages) void inOrder(key, () => incoming(person, sock, m)).catch((e) => console.error(`[whatsapp] ${key}: ${(e as Error).message}`));
   });
 }
 
 /** The Taskdesk icon as the agent number's profile picture, once per link (`avatar` in the config). */
-const ICON = path.join(path.dirname(new URL(import.meta.url).pathname), '../ios/Taskdesk/Assets.xcassets/AppIcon.appiconset/icon.png');
+const ICON = path.join(path.dirname(fileURLToPath(import.meta.url)), '../ios/Taskdesk/Assets.xcassets/AppIcon.appiconset/icon.png');
 async function setAvatar(person: string | null, sock: Socket) {
   const me = sock.user?.id;
   if (!me || readConfig(person).avatar === me || !fs.existsSync(ICON)) return;

@@ -2,6 +2,7 @@
 // or "Approve for later" while the Mac is away), the person's Mac state, and ⇧D: pair the Mac, the log of what ran.
 // An agent's run_on_mac asks on a card (Run on my computer / Always run on my computer / Don't run) unless the person switched on
 // "Run on my computer without asking" here (or with "Always run on my computer" on a card).
+import { ariaKeys } from "./keys.ts";
 import { Button, IconButton } from "./ui/parts.tsx";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { record } from "./undo.ts";
@@ -19,6 +20,7 @@ import { Button as UiButton } from "./components/ui/button.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./components/ui/collapsible.tsx";
 import { Label } from "./components/ui/label.tsx";
+import { SetGroup } from "./Settings.tsx";
 
 type Ev<K extends ChatEvent["kind"]> = Extract<ChatEvent, { kind: K }>;
 export const MAC_EVENT = "taskdesk:mac";
@@ -57,7 +59,7 @@ export function SiteLoginRequests({ taskId }: { taskId?: string } = {}) {
       .then((x) => setNote({ id, ok: x.ok, text: x.ok ? ok : bad }))
       .catch((e) => setNote({ id, ok: false, text: (e as Error).message }));
   const phoneButton = (id: string) => (
-    <Button size="sm" tip={tr("Send your phone a notification that opens this approval (fingerprint or face)")} onClick={() => run(id, () => api.siteLoginsAskPhone(id), tr("Sent to your phone: tap the notification, then Approve (fingerprint or face)."), tr("Your phone did not get it: open Taskdesk on the phone (Settings → Protected)."))}>
+    <Button size="sm" tip={tr("Send your phone a notification that opens this approval (fingerprint or face)")} onClick={() => run(id, () => api.siteLoginsAskPhone(id), tr("Sent to your phone: tap the notification, then Approve (fingerprint or face)."), tr("Your phone did not get it: open Taskdesk on the phone (Settings › Protected)."))}>
       <I.phone /> {tr("Open on phone")}
     </Button>
   );
@@ -101,10 +103,10 @@ export function SiteLoginRequests({ taskId }: { taskId?: string } = {}) {
       {(p.phoneOnly ?? []).map((r) => (
         <div className="login-request" key={r.id}>
           <span className="login-request-main">
-            {head(r.id, tr(r.kind === "sms" ? "SMS code?" : "Protected account?"))}
+            {head(r.id, tr(r.kind === "sms" ? "SMS code?" : r.kind === "connector" ? "Connector access?" : "Protected account?"))}
             {detail(r.id, `${r.taskTitle} · ${r.what} · ${r.reason}`)}
           </span>
-          <span className="hint">{tr(r.kind === "sms" ? "Only your phone can approve this: the code arrives there." : "Only your phone can approve this: the sign-in lives there.")}</span>
+          <span className="hint">{tr(r.kind === "sms" ? "Only your phone can approve this: the code arrives there." : r.kind === "connector" ? "Only your phone can approve this: the connector asks you there." : "Only your phone can approve this: the sign-in lives there.")}</span>
           <span className="login-request-actions">{phoneButton(r.id)}</span>
           {status(r.id)}
         </div>
@@ -310,7 +312,7 @@ function ChromeBridgeRow({ online }: { online: boolean }) {
 }
 
 /** ⇧D's part for website logins: whether this Mac approves on-request logins with Touch ID. No step of its own: pairing
- *  the iPhone with the Mac (iPhone → Settings → Your Mac) adds it. */
+ *  the iPhone with the Mac (iPhone → Settings › Your Mac) adds it. */
 function MacLogins() {
   const tr = useT();
   const [p, reload] = useSiteLogins();
@@ -343,7 +345,7 @@ function MacLogins() {
         <Badge tone={p.mac ? (missing.length ? "bad" : "ok") : "neutral"}>{tr(p.mac ? (missing.length ? "Not all vaults" : "On this computer") : p.macToAdd ? "Waits for your phone" : "Phone only")}</Badge>
         <RowMenu
           label={tr("Website logins")}
-          items={p.mac ? [{ label: tr("Remove this computer"), danger: true, confirm: tr("Click again: only the phone approves"), run: () => void run(async () => (await api.siteLoginsRemoveMac(), tr("Removed: only the phone approves now. Pair again on the phone to add it back."))) }] : []}
+          items={p.mac ? [{ label: tr("Remove this computer"), danger: true, confirm: tr("Click again: your other devices keep approving"), run: () => void run(async () => (await api.siteLoginsRemoveMac(p.mac?.publicKey), tr("Removed: its copies are gone, your other devices keep approving. Pair again on the phone to add it back."))) }] : []}
         />
         {busy && <Shimmer className="small">{tr("Working…")}</Shimmer>}
       </div>
@@ -539,8 +541,9 @@ export function MacCmd({
                     ? tr("Runs on {name} now; the agent gets the output and exit code", { name })
                     : tr("Your computer is not connected: approve it now, it runs when the computer is back")
             }
+            aria-keyshortcuts={ariaKeys(!shown && n)}
           >
-            {run ? <I.repeat /> : <I.play />} {shown?.state === "running" ? <span className="td-shimmer-text">{label}</span> : label} {!shown && n && <Kbd>{n}</Kbd>}
+            {run ? <I.repeat /> : <I.play />} {shown?.state === "running" ? <span className="td-shimmer-text">{label}</span> : label} {!shown && n && <Kbd hint>{n}</Kbd>}
           </Button>
         )}
       </div>
@@ -578,14 +581,14 @@ function MacGuard({ guard, online }: { guard: MacGuardState | null; online: bool
     <div className="mrow" data-tip={tip}>
       <div className="mrow-main">
         <span className={`team-state ${guard?.on ? "ok" : guard ? "bad" : "wait"}`} />
-        <span className="set-label">{tr("Computer guard")}</span>
+        <span className="set-label">{tr("Approve commands first")}</span>
         <Badge tone={guard?.on ? "ok" : "neutral"}>{!guard ? tr("Computer offline") : `${tr(guard.on ? "On" : "Off")}${guard.live === false ? ` · ${tr("offline")}` : ""}`}</Badge>
         {can && (
           <Button size="sm" variant={guard.on ? "ghost" : "primary"} busy={busy === "on" || busy === "off"} disabled={!!busy && busy !== "on" && busy !== "off"} onClick={() => void go(guard.on ? "off" : "on")} tip={tr("Your computer asks you to unlock (fingerprint, face or password); only then it changes")}>
             {tr(guard.on ? "Turn off" : "Turn on")}
           </Button>
         )}
-        <RowMenu label={tr("Computer guard")} items={can && guard.paired ? [{ label: tr("Forget the phone"), run: () => void go("forget") }] : []} />
+        <RowMenu label={tr("Approve commands first")} items={can && guard.paired ? [{ label: tr("Forget the phone"), run: () => void go("forget") }] : []} />
       </div>
       {busy && <div className="mrow-note">{tr("Confirm on your computer (fingerprint, face or password)…")}</div>}
       {error && <div className="mrow-note bad">{error}</div>}
@@ -635,7 +638,8 @@ export function MacDialog({ onClose, onImport }: { onClose: () => void; onImport
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
       if (keyAway()) return;
-      if (e.key !== "Escape" || rowMenuOpen()) return;
+      // An open ⓘ card takes Esc first (it closes only the card).
+      if (e.key !== "Escape" || rowMenuOpen() || document.querySelector(".infotip.open")) return;
       e.preventDefault();
       e.stopImmediatePropagation();
       onClose();
@@ -754,15 +758,6 @@ export function MacDialog({ onClose, onImport }: { onClose: () => void; onImport
                   </div>
                 </div>
               ))}
-              <div className="mrow set-row" data-tip={tr("Commands of your agents (shell syntax and file writes too), named actions and moves of a task to your computer run at once, without a card. Offline, they wait for the computer · A")}>
-                <Label htmlFor="mac-auto" className="set-label">
-                  {tr("Run on my {cw} without asking", { cw: cwT })} <Kbd>A</Kbd>
-                </Label>
-                <Switch id="mac-auto" checked={auto.on} onCheckedChange={setAuto} />
-              </div>
-              {rows.some((m) => (m.platform ?? "mac") !== "windows") && <UseMacRow cw={cw} />}
-              <CaptchaOnComputerRow cw={cw} />
-              {rows.some((m) => m.online) && <ClosingRow cw={cw} />}
               {onImport && rows.length > 0 && (
                 <div className="mrow set-row" data-tip={tr("Connectors and their keys, memory, your rules and git from your {cw} · I", { cw: cwT })}>
                   <span className="set-label">
@@ -773,20 +768,36 @@ export function MacDialog({ onClose, onImport }: { onClose: () => void; onImport
                   </Button>
                 </div>
               )}
-              <MacGuard guard={s.guard ?? null} online={s.online} />
+            </div>
+            {/* Where the work goes: new tasks, the browser fallback, and what happens when the computer closes. */}
+            <SetGroup title={tr("Where tasks run")}>
+              {rows.some((m) => (m.platform ?? "mac") !== "windows") && <UseMacRow cw={cw} />}
+              <CaptchaOnComputerRow cw={cw} />
+              {rows.some((m) => m.online) && <ClosingRow cw={cw} />}
+            </SetGroup>
+            {/* What agents may do there without you. */}
+            <SetGroup title={tr("Security")}>
+              <div className="mrow set-row" data-tip={tr("Commands of your agents (shell syntax and file writes too), named actions and moves of a task to your computer run at once, without a card. Offline, they wait for the computer · A")}>
+                <Label htmlFor="mac-auto" className="set-label">
+                  {tr("Run on my {cw} without asking", { cw: cwT })} <Kbd hint>A</Kbd>
+                </Label>
+                <Switch id="mac-auto" aria-keyshortcuts={ariaKeys("A")} checked={auto.on} onCheckedChange={setAuto} />
+              </div>
+              {/* The Computer guard is the Mac's (Touch ID decides there); a Windows or Linux computer has none. */}
+              {rows.some((m) => (m.platform ?? "mac") === "mac") && <MacGuard guard={s.guard ?? null} online={s.online} />}
               <ChromeBridgeRow online={s.online} />
               <MacLogins />
-            </div>
+            </SetGroup>
 
             <Collapsible asChild open={logOpen} onOpenChange={setLogOpen}>
               <div className="mgroup mac-log">
-                <CollapsibleTrigger className={`mgroup-head mac-log-head${logOpen ? " open" : ""}`} data-tip={tr(logOpen ? "Hide the commands that ran on your {cw} · W" : "Show the commands that ran on your {cw} · W", { cw: cwT })}>
+                <CollapsibleTrigger className={`mgroup-head mac-log-head${logOpen ? " open" : ""}`} data-tip={tr(logOpen ? "Hide the commands that ran on your {cw} · W" : "Show the commands that ran on your {cw} · W", { cw: cwT })} aria-keyshortcuts={ariaKeys("W")}>
                   <span className="chev">
                     <I.chevron />
                   </span>
-                  {tr("What ran")}{s.log.length ? ` (${s.log.length})` : ""}
+                  {tr("Command history")}{s.log.length ? ` (${s.log.length})` : ""}
                   <span className="mrow-fill" />
-                  <Kbd>W</Kbd>
+                  <Kbd hint>W</Kbd>
                 </CollapsibleTrigger>
                 <CollapsibleContent className="mac-log-rows">
                   {logOpen && s.log.length === 0 && <div className="mrow muted">{tr("Nothing yet.")}</div>}

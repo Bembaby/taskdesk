@@ -58,7 +58,12 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.taskdesk.mobile.ModelOptions
 import dev.taskdesk.mobile.ModelRows
+import kotlinx.serialization.json.JsonPrimitive
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import dev.taskdesk.mobile.api.Model
 import dev.taskdesk.mobile.api.ProviderUsage
 import dev.taskdesk.mobile.api.TaskItem
@@ -69,22 +74,26 @@ import dev.taskdesk.mobile.tr
  * model, a row of tabs under it (♥ Favorites, then one logo per provider), and the rows of the tab. ♥ shows Automatic,
  * the favourites (the same list on every device), then each ready provider's last used model (kept on this phone) and
  * its recommended one. The rules are ModelRows (the web's, tested with the same cases); the iPhone's ModelPicker is
- * the same picker. A pick posts the task action `model`.
+ * the same picker. A pick posts the task action `model`; the model's options (Reasoning, Speed, Ultracode) sit as
+ * chips under the list (ModelOptions; the task action `traits`). New task uses it too, with its own pick.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ModelSheet(
-    task: TaskItem,
+    /** The model in use: a task's (`currentOf`), or New task's pick; provider "" = none picked yet. */
+    current: ModelRows.Pick,
     models: List<Model>,
     providers: List<ProviderUsage>,
     favorites: List<ModelRows.Pick>,
     onToggleFavorite: (ModelRows.Pick) -> Unit,
     onDismiss: () -> Unit,
+    /** The picks of the model's options; with `onTraits` the sheet shows them as chips under the list. */
+    traits: Map<String, JsonPrimitive>? = null,
+    onTraits: ((Map<String, JsonPrimitive>) -> Unit)? = null,
     onPick: (provider: String, model: String?) -> Unit,
 ) {
     val p = LocalPalette.current
     val ctx = LocalContext.current
-    val current = if (task.route != null) ModelRows.Pick("auto", "auto") else ModelRows.Pick(task.provider ?: "claude", task.model ?: "")
     val withModels = models.map { it.provider }.toSet()
     val shown = providers.filter { it.ready || it.id == current.provider || it.id in withModels }
         .map { ModelRows.Provider(it.id, it.name.ifBlank { it.id }, it.kind, it.ready, it.agent) }
@@ -148,8 +157,10 @@ fun ModelSheet(
             }
         }
         HorizontalDivider(color = p.line)
+        val options = optionsOf(models, current)
+        var picks by remember(current) { mutableStateOf(traits) }
         val inFav = tab == ModelRows.FAV && !searching
-        LazyColumn(Modifier.heightIn(min = 200.dp, max = 560.dp).padding(bottom = 16.dp)) {
+        LazyColumn(Modifier.heightIn(min = 200.dp, max = 520.dp).padding(bottom = if (onTraits != null && options.isNotEmpty()) 0.dp else 16.dp)) {
             if (models.isEmpty()) item { Text(tr("Loading…"), color = p.inkFaint, modifier = Modifier.padding(20.dp)) }
             else if (rows.isEmpty()) item { Text(if (inFav) tr("No favorites yet") else tr("No models found"), color = p.inkFaint, modifier = Modifier.padding(20.dp)) }
             else if (inFav) {
@@ -178,7 +189,82 @@ fun ModelSheet(
                 }
             }
         }
+        if (onTraits != null && options.isNotEmpty()) {
+            HorizontalDivider(color = p.line)
+            OptionsBar(options, picks) { id, v ->
+                val next = ModelOptions.next(options, picks, id, v)
+                picks = next
+                onTraits(next)
+            }
+        }
     }
+}
+
+/** A task's model as the sheet's `current`: Automatic while routing is on, else its provider (Claude when none) and model. */
+fun currentOf(task: TaskItem) = if (task.route != null) ModelRows.Pick("auto", "auto") else ModelRows.Pick(task.provider ?: "claude", task.model ?: "")
+
+/** The options of a model (from its row of `GET /api/models`); none for Automatic or no pick. */
+fun optionsOf(models: List<Model>, current: ModelRows.Pick): List<ModelOptions.Descriptor> {
+    if (current.provider == "auto" || current.provider.isEmpty()) return emptyList()
+    val mine = models.filter { it.provider == current.provider }
+    val m = mine.firstOrNull { it.id == current.model } ?: if (current.model.isEmpty()) mine.firstOrNull { it.isDefault == true } else null
+    return m?.options.orEmpty()
+}
+
+/** The model's options as chips under the list: a select opens a menu of its choices (the default marked Recommended),
+ *  a switch turns on and off (the iPhone's ModelPicker `optionsBar`). */
+@Composable
+private fun OptionsBar(options: List<ModelOptions.Descriptor>, picks: Map<String, JsonPrimitive>?, onSet: (String, JsonPrimitive) -> Unit) {
+    val p = LocalPalette.current
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp).padding(bottom = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        for (d in options) {
+            if (d.isSelect) {
+                val v = ModelOptions.current(d, picks).content
+                val label = tr(d.options.firstOrNull { it.id == v }?.label ?: v)
+                var open by remember { mutableStateOf(false) }
+                Box {
+                    OptionChip(on = false, desc = "${tr(d.label)}: $label", onClick = { open = true }) {
+                        Text(tr(d.label), color = p.inkFaint, style = MaterialTheme.typography.labelLarge)
+                        Text(label, color = p.ink, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge)
+                        Icon(Icons.Filled.ArrowDropDown, null, tint = p.inkFaint, modifier = Modifier.size(18.dp))
+                    }
+                    DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = p.surface) {
+                        for (o in d.options.filter { it.id !in d.promptInjectedValues.orEmpty() }) DropdownMenuItem(
+                            text = {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(tr(o.label), color = p.ink)
+                                    if (o.isDefault == true) Text(tr("Recommended"), style = MaterialTheme.typography.labelSmall, color = p.inkFaint)
+                                }
+                            },
+                            trailingIcon = { if (o.id == v) Icon(Icons.Filled.Check, null, tint = p.info, modifier = Modifier.size(18.dp)) },
+                            onClick = { open = false; onSet(d.id, JsonPrimitive(o.id)) },
+                        )
+                    }
+                }
+            } else {
+                val on = ModelOptions.current(d, picks).content == "true"
+                val name = if (d.id == "fastMode") tr("Fast") else tr(d.label)
+                OptionChip(on = on, desc = d.description?.let { "$name, ${tr(it)}" } ?: name, onClick = { onSet(d.id, JsonPrimitive(!on)) }) {
+                    Text(name, color = if (on) p.onInk else p.ink, style = MaterialTheme.typography.labelLarge)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OptionChip(on: Boolean, desc: String, onClick: () -> Unit, content: @Composable () -> Unit) {
+    val p = LocalPalette.current
+    Row(
+        Modifier.height(36.dp).background(if (on) p.ink else p.surfaceStrong.copy(alpha = 0.5f), RoundedCornerShape(50)).clickable(onClick = onClick)
+            .semantics(mergeDescendants = true) { contentDescription = desc; selected = on }.padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) { content() }
 }
 
 @Composable

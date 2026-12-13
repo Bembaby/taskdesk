@@ -40,26 +40,46 @@ function keepHeavy<T extends Synced>(loaded: T, live: T | undefined): T {
  * pages): archived tasks the app has stay, unless the load has them.
  */
 export function mergeLoaded<T extends Synced>(live: T[], loaded: T[], askedAt: number, withArchive = true): T[] {
-  const byId = new Map(live.map((t) => [t.id, t]));
+  const byId = new Map<string, T>();
+  for (const t of live) if (!byId.has(t.id)) byId.set(t.id, t);
   const ids = new Set(loaded.map((t) => t.id));
-  const fresh = live.filter((t) => !ids.has(t.id) && (t.createdAt >= askedAt || (!withArchive && t.status === 'archived')));
-  const merged = loaded.map((t) => {
+  const seen = new Set<string>();
+  const fresh: T[] = [];
+  for (const t of live) {
+    if (ids.has(t.id) || seen.has(t.id)) continue;
+    if (t.createdAt >= askedAt || (!withArchive && t.status === 'archived')) {
+      seen.add(t.id);
+      fresh.push(t);
+    }
+  }
+  const merged: T[] = [];
+  for (const t of loaded) {
+    if (seen.has(t.id)) continue;
+    seen.add(t.id);
     const l = byId.get(t.id);
-    return l && l.updatedAt > t.updatedAt ? l : keepHeavy(t, l);
-  });
+    merged.push(l && l.updatedAt > t.updatedAt ? l : keepHeavy(t, l));
+  }
   return fresh.length ? [...fresh, ...merged] : merged;
 }
 
 /** Tasks loaded on their own (a page of the archive, one task): added, or put in place of an older copy. */
 export function mergeSome<T extends Synced>(live: T[], got: T[]): T[] {
   if (!got.length) return live;
-  const byId = new Map(got.map((t) => [t.id, t]));
-  const out = live.map((t) => {
+  const byId = new Map<string, T>();
+  for (const g of got) if (!byId.has(g.id)) byId.set(g.id, g);
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const t of live) {
+    if (seen.has(t.id)) continue;
+    seen.add(t.id);
     const g = byId.get(t.id);
-    if (!g) return t;
+    if (!g) {
+      out.push(t);
+      continue;
+    }
     byId.delete(t.id);
-    return g.updatedAt >= t.updatedAt ? keepHeavy(g, t) : t;
-  });
+    out.push(g.updatedAt >= t.updatedAt ? keepHeavy(g, t) : t);
+  }
   return byId.size ? [...out, ...byId.values()] : out;
 }
 
